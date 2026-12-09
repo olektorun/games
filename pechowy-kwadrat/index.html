@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pechowy Kwadrat</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; display: flex; align-items: center; justify-content: center; }
+  canvas { width: min(100vw, calc(100vh * 16 / 9)); aspect-ratio: 16 / 9; background: #ffd60a; }
+</style>
+</head>
+<body>
+<canvas id="c" width="800" height="450"></canvas>
+<script>
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const W = 800, H = 450, FLOOR = 380, PS = 24;
+const GRAV = 1800, SPEED = 220, JUMP = 560, FGRAV = 1100, FLAP = 340, FSPEED = 140;
+const C = { bg: '#ffd60a', solid: '#8a5a00', spike: '#c1121f', ink: '#000' };
+
+const keys = {};
+let L, p, stageIdx = 0, levelIdx = 0, state = 'menu', timer = 0, jumpBuf = 0, shake = 0, particles = [], sel = 0;
+let done = [];
+try { done = JSON.parse(localStorage.getItem('pk-done')) || []; } catch (e) {}
+
+const isJump = c => c === 'Space' || c === 'ArrowUp' || c === 'KeyW';
+const gdir = h => L.grav * h.g;
+const open = i => i === 0 || done.includes(i - 1);
+const tile = i => ({ x: 70 + (i % 3) * 230, y: 130 + Math.floor(i / 3) * 150, w: 200, h: 120 });
+
+function menuKey(c) {
+  const n = STAGES.length;
+  if (c === 'ArrowRight' || c === 'KeyD') sel = (sel + 1) % n;
+  if (c === 'ArrowLeft' || c === 'KeyA') sel = (sel + n - 1) % n;
+  if (['ArrowDown', 'ArrowUp', 'KeyS', 'KeyW'].includes(c)) sel = (sel + 3) % n;
+  if (/^Digit[1-6]$/.test(c)) sel = +c[5] - 1;
+  if ((c === 'Enter' || c === 'Space' || c.startsWith('Digit')) && open(sel)) load(sel, 0);
+}
+
+addEventListener('keydown', e => {
+  if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
+  if (state === 'menu') return menuKey(e.code);
+  if (!keys[e.code] && isJump(e.code)) jumpBuf = 0.12;
+  keys[e.code] = true;
+  if (e.code === 'KeyR' && (state === 'play' || state === 'dead')) load(stageIdx, levelIdx);
+  if (e.code === 'Escape') state = 'menu';
+});
+addEventListener('keyup', e => {
+  keys[e.code] = false;
+  if (isJump(e.code) && state === 'play' && !L.flappy) for (const h of L.heroes) if (h.vy * gdir(h) < 0) h.vy *= 0.45;
+});
+cv.addEventListener('click', e => {
+  if (state !== 'menu') return;
+  const r = cv.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width * W, y = (e.clientY - r.top) / r.height * H;
+  for (let i = 0; i < STAGES.length; i++) {
+    const t = tile(i);
+    if (x >= t.x && x < t.x + t.w && y >= t.y && y < t.y + t.h) { sel = i; if (open(i)) load(i, 0); }
+  }
+});
+
+const solid = (x, y, w, h, o = {}) => { const s = { x, y, w, h, hidden: !!o.hidden }; L.solids.push(s); return s; };
+const lane = (y, h, holes = []) => { let x = 0; for (const [a, b] of [...holes, [W, W]]) { if (a > x) solid(x, y, a - x, h); x = b; } };
+const hero = (x, y, o = {}) => {
+  const h = { x, y, w: PS, h: PS, vx: 0, vy: 0, onGround: false, ground: null, coyote: 0, g: o.g || 1, rev: !!o.rev, done: false };
+  L.heroes.push(h); return h;
+};
+const spike = (x, w, o = {}) => {
+  const s = { x, y: o.y ?? FLOOR - 16, w, h: 16, on: o.on ?? true, down: !!o.down, safe: !!o.safe };
+  L.spikes.push(s); return s;
+};
+const door = (x, y = FLOOR - 44) => { const d = { x, y, w: 28, h: 44 }; L.doors.push(d); return d; };
+const fake = (x, y = FLOOR - 44) => L.fakes.push({ x, y, w: 28, h: 44 });
+const when = (test, fn) => L.triggers.push({ test, fn });
+const after = (t, fn) => L.timers.push({ t, fn });
+const say = (text, t = 2) => { L.msg = text; L.msgT = t; };
+const slide = (o, x, y, spd) => { o.tx = x; o.ty = y; o.spd = spd; };
+const drop = (o, stopY) => { o.fall = true; o.vy = 0; o.stopY = stopY; };
+const pop = s => { s.on = true; s.y += s.h; slide(s, s.x, s.y - s.h, 300); };
+const pipe = (x, gy, gh = 140) => { const o = { t: solid(x, gy - 500, 50, 500), b: solid(x, gy + gh, 50, 500) }; L.pipes.push(o); return o; };
+const shift = (o, dx, dy, spd) => { for (const s of [o.t, o.b]) slide(s, s.x + dx, s.y + dy, spd); };
+const flappy = () => { L.flappy = true; L.wait = true; p.x = 60; p.y = 200; say('spacja = machaj', 99); };
+
+const STAGES = [
+  { name: 'Pułapki', levels: [
+    () => {
+      solid(0, FLOOR, 500, 70);
+      const trap = solid(500, FLOOR, 90, 70);
+      solid(590, FLOOR, 210, 70);
+      door(730);
+      say('← → ruch   ·   spacja skok   ·   R restart', 4);
+      when(() => p.x > 478, () => drop(trap));
+    },
+    () => {
+      solid(0, FLOOR, W, 70);
+      spike(300, 30);
+      const h1 = spike(400, 40, { on: false });
+      const h2 = spike(640, 30, { on: false });
+      door(730);
+      when(() => p.x > 290 && !p.onGround, () => pop(h1));
+      when(() => p.x + PS > 632, () => pop(h2));
+    },
+    () => {
+      solid(0, FLOOR, W, 70);
+      const d = door(730);
+      when(() => p.x > 640, () => {
+        slide(d, 30, d.y, 900);
+        when(() => p.x < 150, () => {
+          slide(d, 400, d.y, 900);
+          const s = spike(362, 30, { on: false });
+          when(() => p.x > 330, () => pop(s));
+        });
+      });
+    },
+    () => {
+      solid(0, FLOOR, 590, 70);
+      solid(680, FLOOR, 120, 70);
+      const block = solid(300, 110, 200, 60);
+      door(745);
+      when(() => p.x > 285, () => drop(block, FLOOR - 60));
+      when(() => p.x > 510, () => {
+        L.reverse = true;
+        when(() => p.x > 620 && !p.onGround, () => { L.reverse = false; });
+      });
+    },
+    () => {
+      const segs = [];
+      for (let i = 0; i < 16; i++) segs.push(solid(i * 50, FLOOR, 50, 70));
+      solid(650, 310, 150, 70);
+      const s1 = spike(300, 30);
+      const s2 = spike(430, 30, { on: false });
+      const d = door(560);
+      when(() => p.x > 60, () => {
+        segs.forEach((s, i) => after(0.3 + 0.28 * i, () => {
+          drop(s);
+          if (i === 6) drop(s1);
+          if (i === 8) drop(s2);
+        }));
+      });
+      when(() => p.x + PS > 422, () => pop(s2));
+      when(() => p.x > 480, () => { slide(d, 745, 266, 900); });
+    },
+  ] },
+  { name: 'Grawitacja', levels: [
+    () => {
+      solid(0, FLOOR, W, 70);
+      solid(0, 0, W, 40);
+      solid(380, 200, 40, 180);
+      spike(360, 60, { down: true, y: 40 });
+      spike(570, 90);
+      door(740);
+      when(() => p.x > 300, () => { L.grav = -1; });
+      when(() => p.x > 470, () => { L.grav = 1; });
+    },
+    () => {
+      solid(0, FLOOR, 520, 70);
+      solid(560, FLOOR, 240, 70);
+      spike(300, 30);
+      spike(0, W, { down: true, y: 60 });
+      door(730);
+      when(() => p.x > 230, () => { L.gmul = 0.25; });
+      when(() => p.x > 450, () => { L.gmul = 2.5; });
+    },
+    () => {
+      solid(0, FLOOR, W, 70);
+      solid(0, 0, W, 40);
+      spike(250, 80);
+      spike(400, 80, { down: true, y: 40 });
+      spike(550, 80);
+      door(730, 40);
+      L.flipJump = true;
+    },
+    () => {
+      solid(0, FLOOR, W, 70);
+      solid(0, 0, W, 40);
+      spike(260, 160);
+      spike(500, 280, { down: true, y: 40 });
+      door(740);
+      const gaps = [1.5, 1.5, 1.5, 1.5, 0.7];
+      const tick = () => after(gaps.shift() || 1.5, () => { L.grav = -L.grav; tick(); });
+      when(() => p.x > 60, tick);
+    },
+    () => {
+      solid(0, FLOOR, W, 70);
+      solid(0, 0, 350, 40);
+      solid(440, 0, 360, 40);
+      spike(640, 100);
+      const d = door(120);
+      when(() => p.x > 70, () => { L.grav = -1; slide(d, 730, 40, 900); });
+      when(() => p.x > 560 && L.grav < 0, () => {
+        L.grav = 1; slide(d, 40, FLOOR - 44, 900);
+        const s = spike(290, 30, { on: false });
+        when(() => p.x < 328 && p.onGround, () => pop(s));
+      });
+    },
+  ] },
+  { name: 'Flappy', levels: [
+    () => {
+      flappy();
+      pipe(250, 150); pipe(450, 220);
+      const c = pipe(650, 230);
+      door(750, 150);
+      when(() => p.x > 560, () => shift(c, 0, -130, 400));
+    },
+    () => {
+      flappy();
+      pipe(250, 200);
+      const b = pipe(500, 120);
+      pipe(640, 250);
+      door(750, 290);
+      when(() => p.x > 300, () => { shift(b, -120, 0, 500); });
+    },
+    () => {
+      flappy();
+      pipe(230, 150); pipe(430, 170); pipe(630, 150);
+      door(750, 200);
+      when(() => p.x > 330, () => { L.grav = -1; });
+      when(() => p.x > 560, () => { L.grav = 1; });
+    },
+    () => {
+      flappy();
+      pipe(220, 160); pipe(420, 200);
+      fake(560, 270);
+      const d = door(750, 100);
+      when(() => p.x > 640, () => {
+        slide(d, 750, 350, 500);
+        when(() => p.y > 240 && p.x > 740, () => slide(d, 750, 60, 500));
+      });
+    },
+    () => {
+      flappy();
+      const a = pipe(250, 140), b = pipe(500, 220);
+      const d = door(750, 240);
+      when(() => p.x > 680, () => {
+        slide(d, 20, 200, 900); L.dir = -1;
+        shift(b, 0, -100, 300); shift(a, 0, 80, 300);
+        when(() => p.x < 130, () => slide(d, 20, 340, 600));
+      });
+    },
+  ] },
+  { name: '3 bohaterów', levels: [
+    () => {
+      lane(140, 6); lane(260, 6); lane(FLOOR, 70, [[540, 620]]);
+      hero(40, 236); hero(40, 116);
+      spike(300, 30, { y: 124 }); spike(420, 30, { y: 244 });
+      door(740, 96); door(740, 216); door(740);
+      const s = spike(670, 30, { y: 124, on: false });
+      when(() => p.x + PS > 662, () => pop(s));
+    },
+    () => {
+      lane(140, 6); lane(260, 6); lane(FLOOR, 70);
+      hero(40, 236); const top = hero(40, 116);
+      const gate = solid(300, 266, 30, 114);
+      spike(600, 30, { y: 124 });
+      spike(470, 30);
+      door(740, 96); door(740, 216); door(740);
+      when(() => top.x > 500, () => { gate.y = 999; });
+    },
+    () => {
+      lane(140, 6); lane(260, 6); lane(FLOOR, 70, [[500, 580]]);
+      const m = hero(736, 236, { rev: true }); hero(40, 116);
+      spike(250, 30, { y: 124 }); spike(400, 30, { y: 244 });
+      door(740, 96); const d = door(30, 216); door(740);
+      when(() => m.x < 150, () => { slide(d, 740, 216, 900); });
+    },
+    () => {
+      lane(140, 6); lane(260, 6); lane(FLOOR, 70);
+      hero(40, 146, { g: -1 }); hero(40, 116);
+      spike(300, 30, { y: 124 }); spike(470, 30, { y: 124 });
+      spike(380, 60, { y: 244 });
+      door(740, 96); door(740, 146); door(740);
+      const s = spike(600, 30, { on: false });
+      when(() => p.x + PS > 592, () => pop(s));
+    },
+    () => {
+      lane(140, 6, [[300, 360]]); lane(260, 6, [[520, 580]]); lane(FLOOR, 70, [[380, 450]]);
+      hero(40, 236); hero(40, 116);
+      fake(740, 96); fake(740, 216); door(740);
+      const s = spike(650, 30, { on: false });
+      when(() => p.x + PS > 642, () => pop(s));
+    },
+  ] },
+  { name: 'Kłamstwa', levels: [
+    () => {
+      solid(0, FLOOR, 300, 70);
+      solid(300, FLOOR, 140, 70, { hidden: true });
+      solid(500, FLOOR, 300, 70);
+      door(730);
+    },
+    () => {
+      solid(0, FLOOR, W, 70);
+      fake(420);
+      const d = door(900);
+      when(() => p.x > 520, () => {
+        d.x = 40;
+        const s = spike(180, 30, { on: false });
+        when(() => p.x < 236, () => pop(s));
+      });
+    },
+    () => {
+      solid(0, FLOOR, 350, 70);
+      solid(440, FLOOR, 360, 70);
+      door(730);
+      when(() => p.x > 600, () => {
+        p.x = 40; p.y = FLOOR - PS; p.vy = 0;
+        pop(spike(250, 30, { on: false }));
+      });
+    },
+    () => {
+      solid(0, FLOOR, 520, 70);
+      solid(600, FLOOR, 200, 70);
+      spike(300, 30, { safe: true });
+      const top = spike(250, 160, { down: true, y: 285, on: false });
+      door(730);
+      when(() => p.x > 240 && p.x < 400 && p.y < 345, () => { top.on = true; });
+    },
+    () => {
+      solid(0, FLOOR, W, 70);
+      const lift = solid(450, FLOOR - 20, 100, 20);
+      solid(600, 200, 200, 20);
+      spike(450, 100, { down: true, y: 0 });
+      const d = door(740, 156);
+      const arm = () => when(() => p.ground === lift, () => {
+        slide(lift, 450, 28, 150);
+        when(() => !lift.spd && p.ground !== lift, () => {
+          slide(lift, 450, FLOOR - 20, 300);
+          when(() => !lift.spd, arm);
+        });
+      });
+      arm();
+      when(() => p.y < 190 && p.x > 650, () => {
+        slide(d, 740, FLOOR - 44, 900);
+        const s = spike(660, 30, { on: false });
+        when(() => p.y > 300 && p.x + PS > 652, () => pop(s));
+      });
+    },
+  ] },
+  { name: 'Chaos', levels: [
+    () => {
+      solid(0, FLOOR, W, 70);
+      solid(250, FLOOR - 50, 40, 50);
+      solid(500, FLOOR - 50, 40, 50);
+      const top = solid(0, -200, W, 240);
+      const sp = spike(0, W, { down: true, y: 40 });
+      door(740);
+      when(() => p.x > 80, () => { slide(top, 0, 160, 60); slide(sp, 0, 400, 60); });
+      when(() => p.x > 400, () => { L.reverse = true; });
+    },
+    () => {
+      solid(0, FLOOR, 600, 70);
+      solid(690, FLOOR, 110, 70);
+      spike(0, 30);
+      door(750);
+      when(() => p.x > 150, () => { L.push = -170; });
+      when(() => p.x > 430, () => { L.push = 300; });
+    },
+    () => {
+      solid(0, FLOOR, 480, 70);
+      solid(560, FLOOR, 240, 70);
+      spike(330, 30);
+      door(730);
+      when(() => p.x > 150, () => { L.dark = true; });
+    },
+    () => {
+      solid(0, FLOOR, W, 70);
+      const d = door(730);
+      when(() => p.x > 120, () => { L.clone = { delay: 0.8 }; });
+      when(() => p.x > 640, () => { slide(d, 30, d.y, 900); });
+    },
+    () => {
+      solid(0, FLOOR, W, 70);
+      spike(300, 30);
+      const d = door(700);
+      when(() => p.x > 600, () => {
+        slide(d, 30, d.y, 900); L.dark = true; L.clone = { delay: 0.8 };
+      });
+    },
+  ] },
+];
+
+function load(s, l) {
+  stageIdx = s; levelIdx = l;
+  L = { solids: [], spikes: [], fakes: [], doors: [], pipes: [], heroes: [], triggers: [], timers: [], msg: '', msgT: 0,
+    grav: 1, gmul: 1, reverse: false, push: 0, dark: false, flipJump: false, clone: null, trail: [], flappy: false, wait: false, dir: 1 };
+  p = hero(40, FLOOR - PS);
+  STAGES[s].levels[l]();
+  state = 'play'; jumpBuf = 0; particles = [];
+}
+
+function win() {
+  if (levelIdx === STAGES[stageIdx].levels.length - 1) {
+    if (!done.includes(stageIdx)) done.push(stageIdx);
+    try { localStorage.setItem('pk-done', JSON.stringify(done)); } catch (e) {}
+    state = 'stagewin'; timer = 2.2;
+  } else if (stageIdx === 0 && levelIdx === 2) { state = 'fakewin'; timer = 3.2; }
+  else load(stageIdx, levelIdx + 1);
+}
+
+const hit = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+function stepMover(o, dt) {
+  if (o.fall) {
+    o.vy += 3000 * dt; o.y += o.vy * dt;
+    if (o.stopY != null && o.y >= o.stopY) { o.y = o.stopY; o.fall = false; shake = 0.2; }
+  }
+  if (o.spd) {
+    const dx = o.tx - o.x, dy = o.ty - o.y, d = Math.hypot(dx, dy), st = o.spd * dt;
+    if (d <= st) { o.x = o.tx; o.y = o.ty; o.spd = 0; }
+    else { o.x += dx / d * st; o.y += dy / d * st; }
+  }
+}
+
+function die(h = p) {
+  if (state !== 'play') return;
+  state = 'dead'; timer = 0.6; shake = 0.15;
+  for (let i = 0; i < 14; i++) {
+    const a = Math.random() * Math.PI * 2, v = 100 + Math.random() * 250;
+    particles.push({ x: h.x + PS / 2, y: h.y + PS / 2, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 150 });
+  }
+}
+
+function update(dt) {
+  shake -= dt;
+  if (state === 'menu') return;
+  if (state === 'fakewin') { timer -= dt; if (timer <= 0) load(stageIdx, levelIdx + 1); return; }
+  if (state === 'stagewin') { timer -= dt; if (timer <= 0) state = 'menu'; return; }
+  if (state === 'dead') {
+    for (const q of particles) { q.vy += GRAV * dt; q.x += q.vx * dt; q.y += q.vy * dt; }
+    timer -= dt; if (timer <= 0) load(stageIdx, levelIdx);
+    return;
+  }
+  if (L.wait) {
+    if (jumpBuf <= 0) return;
+    L.wait = false; L.msgT = 0;
+  }
+  L.msgT -= dt;
+  for (const t of [...L.timers]) { t.t -= dt; if (t.t <= 0) { L.timers.splice(L.timers.indexOf(t), 1); t.fn(); } }
+  for (const t of [...L.triggers]) if (t.test()) { L.triggers.splice(L.triggers.indexOf(t), 1); t.fn(); }
+  const live = L.heroes.filter(h => !h.done);
+  let pushed = false;
+  for (const s of L.solids) {
+    const ox = s.x, oy = s.y;
+    stepMover(s, dt);
+    const dx = s.x - ox, dy = s.y - oy;
+    if (!dx && !dy) continue;
+    for (const h of live) {
+      if (h.ground === s) { h.x += dx; if (dy * gdir(h) < 0) h.y += dy; }
+      else if (!L.flappy && hit(h, s)) {
+        pushed = true;
+        if (dy > 0) h.y = s.y + s.h; else if (dy < 0) h.y = s.y - h.h;
+        else if (dx > 0) h.x = s.x + s.w; else h.x = s.x - h.w;
+      }
+    }
+  }
+  if (pushed) for (const h of live) if (L.solids.some(s => hit(h, s))) return die(h);
+  for (const s of L.spikes) stepMover(s, dt);
+  for (const d of L.doors) stepMover(d, dt);
+  let dir = (keys.ArrowRight || keys.KeyD ? 1 : 0) - (keys.ArrowLeft || keys.KeyA ? 1 : 0);
+  if (L.reverse) dir = -dir;
+  for (const h of live) h.coyote = h.onGround ? 0.08 : h.coyote - dt;
+  jumpBuf -= dt;
+  if (jumpBuf > 0) {
+    let jumped = false;
+    if (L.flappy) { p.vy = -FLAP * L.grav; jumped = true; }
+    else if (L.flipJump) { if (live.some(h => h.coyote > 0)) { L.grav = -L.grav; jumped = true; } }
+    else for (const h of live) if (h.coyote > 0) { h.vy = -JUMP * gdir(h); jumped = true; }
+    if (jumped) { jumpBuf = 0; for (const h of live) h.coyote = 0; }
+  }
+  for (const h of live) {
+    const g = gdir(h);
+    if (L.flappy) {
+      h.vy = clamp(h.vy + FGRAV * g * dt, -900, 900);
+      h.x = clamp(h.x + L.dir * FSPEED * dt, 0, W - PS);
+      h.y += h.vy * dt;
+      if (h.y < 0 || h.y > H - PS || L.solids.some(s => hit(h, s))) return die(h);
+    } else {
+      h.vx = dir * (h.rev ? -1 : 1) * SPEED + (h.onGround ? L.push : 0);
+      h.vy = clamp(h.vy + GRAV * L.gmul * g * dt, -900, 900);
+      h.x = clamp(h.x + h.vx * dt, 0, W - PS);
+      for (const s of L.solids) if (hit(h, s)) {
+        if (h.vx > 0) h.x = s.x - h.w; else if (h.vx < 0) h.x = s.x + s.w;
+      }
+      h.y += h.vy * dt; h.onGround = false; h.ground = null;
+      for (const s of L.solids) if (hit(h, s)) {
+        if (h.vy > 0) { h.y = s.y - h.h; if (g > 0) { h.onGround = true; h.ground = s; } }
+        else if (h.vy < 0) { h.y = s.y + s.h; if (g < 0) { h.onGround = true; h.ground = s; } }
+        h.vy = 0;
+      }
+      if (h.y > H + 60 || h.y < -80) return die(h);
+    }
+    for (const s of L.spikes) {
+      if (s.on && !s.safe && hit(h, { x: s.x + 3, y: s.y + (s.down ? 0 : 4), w: s.w - 6, h: s.h - 4 })) return die(h);
+    }
+    for (const f of L.fakes) if (hit(h, { x: f.x, y: f.y + 8, w: f.w, h: f.h - 8 })) return die(h);
+    if (L.doors.some(d => !d.spd && hit(h, d))) h.done = true;
+  }
+  if (L.clone && !p.done) {
+    L.trail.push({ x: p.x, y: p.y });
+    if (L.trail.length > L.clone.delay / STEP) {
+      Object.assign(L.clone, L.trail.shift(), { live: true });
+      if (hit(p, { x: L.clone.x, y: L.clone.y, w: PS, h: PS })) return die();
+    }
+  }
+  if (L.heroes.every(h => h.done)) win();
+}
+
+function text(str, x, y, size, align = 'center') {
+  ctx.font = `bold ${size}px system-ui, sans-serif`;
+  ctx.textAlign = align;
+  ctx.lineWidth = 4; ctx.strokeStyle = C.bg; ctx.strokeText(str, x, y);
+  ctx.fillStyle = C.ink; ctx.fillText(str, x, y);
+}
+
+function drawMenu() {
+  text('PECHOWY KWADRAT', W / 2, 70, 40);
+  text('strzałki + Enter albo klik', W / 2, 102, 16);
+  STAGES.forEach((s, i) => {
+    const t = tile(i), on = i === sel;
+    ctx.fillStyle = C.ink; ctx.fillRect(t.x, t.y, t.w, t.h);
+    ctx.fillStyle = on ? C.ink : open(i) ? C.bg : C.solid; ctx.fillRect(t.x + 4, t.y + 4, t.w - 8, t.h - 8);
+    ctx.fillStyle = on ? C.bg : C.ink; ctx.textAlign = 'center';
+    ctx.font = 'bold 36px system-ui, sans-serif'; ctx.fillText(i + 1, t.x + t.w / 2, t.y + 54);
+    ctx.font = 'bold 18px system-ui, sans-serif'; ctx.fillText(s.name + (done.includes(i) ? ' ✓' : ''), t.x + t.w / 2, t.y + 92);
+  });
+}
+
+function draw() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+  if (state === 'menu') return drawMenu();
+  if (state === 'stagewin') {
+    text('ETAP UKOŃCZONY!', W / 2, 210, 48);
+    text(STAGES[stageIdx].name, W / 2, 255, 24);
+    return;
+  }
+  if (state === 'fakewin') {
+    const joke = timer < 1.6;
+    text(joke ? '...żartowałem' : 'WYGRAŁEŚ!', W / 2, 200, 56);
+    if (joke) text('Gramy dalej.', W / 2, 250, 24);
+    return;
+  }
+  if (shake > 0) ctx.translate((Math.random() - 0.5) * 8, (Math.random() - 0.5) * 8);
+  ctx.fillStyle = C.spike;
+  for (const s of L.spikes) {
+    if (!s.on) continue;
+    const n = Math.max(1, Math.round(s.w / 10)), tw = s.w / n;
+    const base = s.down ? s.y : s.y + s.h, tip = s.down ? s.y + s.h : s.y;
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      ctx.moveTo(s.x + i * tw, base);
+      ctx.lineTo(s.x + i * tw + tw / 2, tip);
+      ctx.lineTo(s.x + (i + 1) * tw, base);
+    }
+    ctx.fill();
+  }
+  const drawDoor = d => {
+    ctx.fillStyle = C.ink; ctx.fillRect(d.x, d.y, d.w, d.h);
+    ctx.fillStyle = '#fff'; ctx.fillRect(d.x + 4, d.y + 4, d.w - 8, d.h - 4);
+    ctx.fillStyle = C.ink; ctx.fillRect(d.x + d.w - 11, d.y + d.h / 2, 4, 4);
+  };
+  [...L.doors, ...L.fakes].forEach(drawDoor);
+  ctx.fillStyle = C.solid;
+  for (const s of L.solids) if (!s.hidden) ctx.fillRect(s.x, s.y, s.w, s.h);
+  if (L.dark) { ctx.fillStyle = '#000'; ctx.fillRect(-10, -10, W + 20, H + 20); L.doors.forEach(drawDoor); }
+  if (L.clone && L.clone.live) { ctx.fillStyle = C.spike; ctx.fillRect(L.clone.x, L.clone.y, PS, PS); }
+  ctx.fillStyle = L.dark ? C.bg : C.ink;
+  if (state === 'dead') for (const q of particles) ctx.fillRect(q.x - 3, q.y - 3, 6, 6);
+  else for (const h of L.heroes) if (!h.done) ctx.fillRect(h.x, h.y, PS, PS);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  text(`${STAGES[stageIdx].name}  ${levelIdx + 1}/${STAGES[stageIdx].levels.length}`, 14, 28, 18, 'left');
+  text('Esc = menu', W - 14, 28, 14, 'right');
+  if (L.msgT > 0) text(L.msg, W / 2, 110, 26);
+}
+
+const STEP = 1 / 120;
+let last = performance.now(), acc = 0;
+function frame(now) {
+  acc += Math.min(0.1, (now - last) / 1000); last = now;
+  while (acc >= STEP) { update(STEP); acc -= STEP; }
+  draw();
+  requestAnimationFrame(frame);
+}
+
+const start = location.hash.match(/^#(\d)-(\d)$/);
+if (start && STAGES[start[1] - 1] && STAGES[start[1] - 1].levels[start[2] - 1]) load(start[1] - 1, start[2] - 1);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

@@ -2,15 +2,24 @@
 <html lang="pl">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>Pechowy Kwadrat</title>
 <style>
   html, body { margin: 0; height: 100%; background: #111; display: flex; align-items: center; justify-content: center; }
-  canvas { width: min(100vw, calc(100vh * 16 / 9)); aspect-ratio: 16 / 9; background: #ffd60a; }
+  canvas { width: min(100vw, calc(100vh * 16 / 9)); aspect-ratio: 16 / 9; background: #ffd60a; touch-action: none; }
+  .pad { display: none; position: fixed; bottom: 5vh; width: 19vmin; height: 19vmin; border-radius: 50%;
+    border: 3px solid rgba(0, 0, 0, .55); background: rgba(0, 0, 0, .22); color: rgba(255, 255, 255, .9);
+    font: bold 9vmin system-ui, sans-serif; padding: 0; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .pad:active { background: rgba(0, 0, 0, .45); }
+  body.touch:not(.menu) .pad { display: block; }
+  #pl { left: 3vw; } #pr { left: calc(3vw + 22vmin); } #pj { right: 3vw; }
 </style>
 </head>
 <body>
 <canvas id="c" width="800" height="450"></canvas>
+<button class="pad" id="pl" data-k="ArrowLeft">◀</button>
+<button class="pad" id="pr" data-k="ArrowRight">▶</button>
+<button class="pad" id="pj" data-k="Space">▲</button>
 <script>
 const cv = document.getElementById('c'), ctx = cv.getContext('2d');
 const W = 800, H = 450, FLOOR = 380, PS = 24;
@@ -49,14 +58,24 @@ addEventListener('keyup', e => {
   if (isJump(e.code) && state === 'play' && !L.flappy) for (const h of L.heroes) if (h.vy * gdir(h) < 0) h.vy *= 0.45;
 });
 cv.addEventListener('click', e => {
-  if (state !== 'menu') return;
   const r = cv.getBoundingClientRect();
   const x = (e.clientX - r.left) / r.width * W, y = (e.clientY - r.top) / r.height * H;
+  if (state !== 'menu') { if (x > W - 130 && y < 50) state = 'menu'; return; }
   for (let i = 0; i < STAGES.length; i++) {
     const t = tile(i);
     if (x >= t.x && x < t.x + t.w && y >= t.y && y < t.y + t.h) { sel = i; if (open(i)) load(i, 0); }
   }
 });
+
+addEventListener('touchstart', () => document.body.classList.add('touch'), { passive: true });
+addEventListener('keydown', e => { if (e.isTrusted) document.body.classList.remove('touch'); });
+for (const b of document.querySelectorAll('.pad')) {
+  const send = type => e => { e.preventDefault(); dispatchEvent(new KeyboardEvent(type, { code: b.dataset.k })); };
+  b.addEventListener('pointerdown', e => { b.setPointerCapture(e.pointerId); send('keydown')(e); });
+  b.addEventListener('pointerup', send('keyup'));
+  b.addEventListener('pointercancel', send('keyup'));
+  b.addEventListener('contextmenu', e => e.preventDefault());
+}
 
 const solid = (x, y, w, h, o = {}) => { const s = { x, y, w, h, hidden: !!o.hidden }; L.solids.push(s); return s; };
 const lane = (y, h, holes = []) => { let x = 0; for (const [a, b] of [...holes, [W, W]]) { if (a > x) solid(x, y, a - x, h); x = b; } };
@@ -568,7 +587,7 @@ function draw() {
   else for (const h of L.heroes) if (!h.done) ctx.fillRect(h.x, h.y, PS, PS);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   text(`${STAGES[stageIdx].name}  ${levelIdx + 1}/${STAGES[stageIdx].levels.length}`, 14, 28, 18, 'left');
-  text('Esc = menu', W - 14, 28, 14, 'right');
+  text(document.body.classList.contains('touch') ? 'menu' : 'Esc = menu', W - 14, 28, 14, 'right');
   if (L.msgT > 0) text(L.msg, W / 2, 110, 26);
 }
 
@@ -578,6 +597,7 @@ function frame(now) {
   acc += Math.min(0.1, (now - last) / 1000); last = now;
   while (acc >= STEP) { update(STEP); acc -= STEP; }
   draw();
+  document.body.classList.toggle('menu', state === 'menu');
   requestAnimationFrame(frame);
 }
 

@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Black Mask</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none}
+#wrap{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(100vw,160vh);aspect-ratio:16/10}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+#g{image-rendering:pixelated}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="g" width="320" height="200"></canvas>
+  <canvas id="h" width="960" height="600"></canvas>
+</div>
+<script>
+// Low-res canvas "g" holds the 3D world (chunky pixels). Canvas "h" holds sharp text on top.
+// The world is a grid of cells. Walls are drawn with ray casting, people and things are flat pictures.
+const W=320, VH=168, HOR=66;            // VH = height of the 3D view, HOR = row of the horizon
+const g=document.getElementById('g').getContext('2d');
+const h=document.getElementById('h').getContext('2d');
+g.imageSmoothingEnabled=false; h.imageSmoothingEnabled=false;
+const frameImg=g.createImageData(W,VH), buf=new Uint32Array(frameImg.data.buffer), zbuf=new Float32Array(W);
+
+const N=80;                              // the map is N x N cells, one cell is about 2.5 m
+const PLANE=.8, PROJ=W/2/PLANE;          // field of view; PROJ = pixels per unit at distance 1
+const CAMH=.62, CAMD=2.2, SHOULDER=.5;   // camera: height, distance behind me, shift to my right
+const WALLH=3, FOG=[205,185,170];
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+let seed=1234; const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+const rgb=(r,gr,b)=>(255<<24|b<<16|gr<<8|r)>>>0;
+
+// ---------- pictures (drawn in code, no image files) ----------
+function spr(w,hh,draw){const c=document.createElement('canvas');c.width=w;c.height=hh;draw(c.getContext('2d'));return c;}
+function R(x,c,a,b,w,hh){x.fillStyle=c;x.fillRect(a,b,w,hh);}
+// a square texture as numbers, in 8 shades: shade 0 is near, shade 7 is far away in the haze
+function tex(size,draw){
+  const d=new Uint32Array(spr(size,size,draw).getContext('2d').getImageData(0,0,size,size).data.buffer), out=[];
+  for(let L=0;L<8;L++){
+    const f=1-L*.1, a=new Uint32Array(d.length);
+    for(let i=0;i<d.length;i++){const v=d[i];a[i]=rgb((v&255)*f+FOG[0]*(1-f),(v>>8&255)*f+FOG[1]*(1-f),(v>>16&255)*f+FOG[2]*(1-f));}
+    out.push(a);
+  }
+  return out;
+}
+function tint(im,col){return spr(im.width,im.height,x=>{x.drawImage(im,0,0);x.globalCompositeOperation='source-atop';x.fillStyle=col;x.fillRect(0,0,im.width,im.height);});}
+
+// wall parts, 32 x 32
+const brick=x=>{R(x,'#b9a48c',0,0,32,32);for(let r=0;r<8;r++)for(let c=-1;c<4;c++)R(x,(r+c)%3?'#a8523a':'#96452f',c*8+(r%2?4:0)+1,r*4+1,7,3);};
+const panel=x=>{R(x,'#aeb4bc',0,0,32,32);R(x,'#969ca6',0,0,32,1);R(x,'#969ca6',0,0,1,32);};
+const metal=x=>{R(x,'#7d8a84',0,0,32,32);for(let i=0;i<32;i+=4)R(x,'#6c7973',i,0,1,32);};
+const plaster=x=>{R(x,'#e4e6ea',0,0,32,32);R(x,'#cfd2d8',0,31,32,1);};
+const stone=x=>{R(x,'#b8b4a8',0,0,32,32);R(x,'#a09c90',0,15,32,1);R(x,'#a09c90',0,31,32,1);R(x,'#a09c90',15,0,1,15);R(x,'#a09c90',7,16,1,15);R(x,'#a09c90',23,16,1,15);};
+const forest=x=>{R(x,'#1f4a26',0,0,32,32);for(let i=0;i<40;i++)R(x,i%2?'#2a6032':'#173a1d',rnd()*30|0,rnd()*30|0,3,3);};
+const win=(x,c)=>{R(x,'#e8e0d0',8,6,16,20);R(x,c,10,8,12,16);R(x,'#e8e0d0',15,8,2,16);R(x,'#e8e0d0',10,15,12,2);};
+const glass=(x,c)=>{R(x,'#667',3,4,26,24);R(x,c,4,5,24,22);R(x,'rgba(255,255,255,.25)',6,7,6,18);};
+const door=(x,c)=>{R(x,'#3a2a20',10,8,12,24);R(x,c,11,9,10,23);R(x,'#fd3',19,20,1,2);};
+const band=x=>R(x,'#2456a8',0,0,32,5);
+const cap=(x,c)=>R(x,c,0,0,32,3);
+const mk=(...parts)=>tex(32,x=>parts.forEach(p=>p(x)));
+// WT[wall type] = [ground floor looks, middle floor looks, top floor looks]
+const WT=[null,
+  [[mk(brick),mk(brick,x=>door(x,'#5a3a28')),mk(brick,x=>win(x,'#2c3e58'))],
+   [mk(brick,x=>win(x,'#2c3e58')),mk(brick,x=>win(x,'#ffd870')),mk(brick,x=>win(x,'#3a5070'))],
+   [mk(brick,x=>win(x,'#2c3e58'),x=>cap(x,'#6a3a2a')),mk(brick,x=>win(x,'#ffd870'),x=>cap(x,'#6a3a2a'))]],
+  [[mk(panel,x=>glass(x,'#345a78')),mk(panel,x=>door(x,'#4a7aa0'))],
+   [mk(panel,x=>glass(x,'#4a7aa0')),mk(panel,x=>glass(x,'#3a6688'))],
+   [mk(panel,x=>glass(x,'#4a7aa0'),x=>cap(x,'#70767e')),mk(panel,x=>glass(x,'#3a6688'),x=>cap(x,'#70767e'))]],
+  [[mk(metal),mk(metal,x=>{R(x,'#555b58',4,6,24,26);for(let i=8;i<32;i+=4)R(x,'#444a47',4,i,24,1);})],
+   [mk(metal)],
+   [mk(metal,x=>cap(x,'#4c5653')),mk(metal,x=>cap(x,'#4c5653'),x=>R(x,'#333',10,10,12,8))]],
+  [[mk(plaster,band,x=>door(x,'#2456a8')),mk(plaster,band,x=>win(x,'#345a78')),mk(plaster,band,x=>{R(x,'#fd3',13,12,6,8);R(x,'#fd3',11,14,10,4);R(x,'#2456a8',14,14,4,4);})],
+   [mk(plaster,x=>win(x,'#345a78')),mk(plaster,x=>win(x,'#ffd870'))],
+   [mk(plaster,x=>win(x,'#345a78'),x=>cap(x,'#2456a8'))]],
+  [[mk(forest,x=>{R(x,'#3a2a1a',6,10,3,22);R(x,'#3a2a1a',20,6,4,26);})],[mk(forest)],[mk(forest)]],
+  [[mk(stone)],[mk(stone)],[mk(stone,x=>cap(x,'#888478'))]],
+];
+// floor parts, 16 x 16. FT[floor type]
+const speck=(x,a,b)=>{for(let i=0;i<14;i++)R(x,i%2?a:b,rnd()*16|0,rnd()*16|0,1,1);};
+const FT=[
+  tex(16,x=>{R(x,'#4f9a4a',0,0,16,16);speck(x,'#63ad5a','#42863f');}),                          // 0 grass
+  tex(16,x=>{R(x,'#6a6c74',0,0,16,16);speck(x,'#74767e','#606269');}),                          // 1 road
+  tex(16,x=>{R(x,'#b4b0a8',0,0,16,16);R(x,'#9c988f',0,0,16,1);R(x,'#9c988f',0,0,1,16);R(x,'#9c988f',0,8,16,1);R(x,'#9c988f',8,0,1,16);}), // 2 pavement
+  tex(16,x=>{R(x,'#c9b99a',0,0,16,16);R(x,'#b9a888',0,0,8,8);R(x,'#b9a888',8,8,8,8);}),         // 3 square
+  tex(16,x=>{R(x,'#72747c',0,0,16,16);speck(x,'#7c7e86','#686a72');R(x,'#e8e8e8',0,0,1,16);}), // 4 car park
+  tex(16,x=>{R(x,'#6a6c74',0,0,16,16);speck(x,'#74767e','#606269');R(x,'#e8d870',7,2,2,9);}),  // 5 road, line down
+  tex(16,x=>{R(x,'#6a6c74',0,0,16,16);speck(x,'#74767e','#606269');R(x,'#e8d870',2,7,9,2);}),  // 6 road, line across
+];
+// sky: one wide picture that wraps around all 360 degrees
+const SKYW=1024;
+const SKY=new Uint32Array(spr(SKYW,HOR,x=>{
+  for(let y=0;y<HOR;y++){const t=y/HOR;R(x,`rgb(${70+180*t|0},${130+85*t|0},${225-55*t|0})`,0,y,SKYW,1);}
+  R(x,'#fff6c8',696,22,12,18);R(x,'#fff6c8',693,25,18,12);R(x,'#fff6c8',694,23,16,16);
+  for(let i=0;i<14;i++){
+    const cx=rnd()*(SKYW-70)|0, cy=5+rnd()*30|0, w=20+rnd()*40|0;
+    R(x,'rgba(255,255,255,.75)',cx,cy,w,4);R(x,'rgba(255,255,255,.75)',cx+6,cy-3,w-14,3);R(x,'rgba(255,255,255,.5)',cx+3,cy+4,w-8,2);
+  }
+  for(let bx=0;bx<SKYW;){const w=8+rnd()*18|0, hh=4+rnd()*16|0;R(x,'#93a0b8',bx,HOR-hh,w,hh);bx+=w+(rnd()*6|0);}
+}).getContext('2d').getImageData(0,0,SKYW,HOR).data.buffer);
+const skyU=new Int32Array(W);
+for(let x=0;x<W;x++)skyU[x]=Math.round(Math.atan(PLANE*(2*x/W-1))*SKYW/(Math.PI*2));
+
+// me: seen from behind, black clothes and a balaclava. weapon 0 = pistol, 1 = knife
+function playerImg(weapon,step,attack){
+  return spr(28,40,x=>{
+    const J='#17171c', J2='#2a2a32', PT='#101015', GL='#000', SH='#5a5a62';
+    const l1=step===1?2:0, l2=step===2?2:0, a1=step===1?1:0, a2=step===2?1:0;
+    R(x,'rgba(0,0,0,.35)',7,38,14,2);
+    R(x,PT,10,25,4,12-l1);R(x,SH,10,37-l1,4,2);R(x,PT,15,25,4,12-l2);R(x,SH,15,37-l2,4,2);
+    R(x,J,9,12,10,13);R(x,J2,9,12,1,13);R(x,J2,18,12,1,13);R(x,J2,13,14,2,9);R(x,'#3a3a44',9,23,10,2);
+    R(x,'#0b0b0e',11,4,6,8);R(x,'#34343e',11,4,6,1);R(x,'#34343e',11,5,1,5);R(x,'#1c1c22',12,11,4,1);
+    R(x,J,6,13+a1,3,10);R(x,GL,6,23+a1,3,2);
+    if(weapon===0){
+      const up=attack?1:0;   // the arm is bent forward with the gun next to the shoulder
+      R(x,J,19,13,3,6);R(x,J,20,15-up,3,4);R(x,GL,21,12-up,2,3);R(x,'#a8a8b2',21,8-up,2,5);R(x,'#77777f',21,12-up,3,2);
+      if(attack){R(x,'#ff7',19,3,6,5);R(x,'#fff',21,4,2,3);}
+    }else if(attack){
+      R(x,J,19,13,5,3);R(x,GL,24,13,2,3);R(x,'#e8e8f0',26,8,1,6);R(x,'#666',25,13,3,1);
+    }else{
+      R(x,J,19,13+a2,3,10);R(x,GL,19,23+a2,3,2);R(x,'#d8d8e0',22,22+a2,1,6);
+    }
+  });
+}
+const PL=[0,1].map(w=>({walk:[0,1,2].map(s=>playerImg(w,s,false)),atk:playerImg(w,0,true)}));
+
+// police: seen from the front. k = colours
+function copImg(k,pose,step){
+  return spr(28,40,x=>{
+    const l1=step===1?2:0, l2=step===2?2:0, a1=step===1?1:0, a2=step===2?1:0;
+    R(x,'rgba(0,0,0,.35)',7,38,14,2);
+    R(x,k.legs,10,25,4,12-l1);R(x,'#111',10,37-l1,4,2);R(x,k.legs,15,25,4,12-l2);R(x,'#111',15,37-l2,4,2);
+    R(x,k.body,9,12,10,13);R(x,k.dark,13,12,2,11);R(x,'#fd3',16,14,2,2);R(x,'#111',9,23,10,2);R(x,'#cc3',13,23,2,2);
+    R(x,k.skin,11,6,6,6);R(x,'#111',12,8,1,1);R(x,'#111',15,8,1,1);
+    if(k.helmet){R(x,k.hat,10,2,8,6);R(x,'#7ac',11,7,6,2);}
+    else{R(x,k.hat,10,3,8,3);R(x,'#111',9,6,10,1);R(x,'#fd3',13,4,2,1);}
+    if(pose){   // aiming at me: both hands in front, the gun points at the camera
+      R(x,k.body,7,13,4,4);R(x,k.body,17,13,4,4);R(x,k.body,10,15,8,4);R(x,k.skin,12,16,4,3);R(x,'#222',13,15,2,4);R(x,'#000',13,16,2,2);
+      if(pose===2){R(x,'#ff7',11,13,6,7);R(x,'#fff',13,15,2,3);}
+    }else{
+      R(x,k.body,6,13+a1,3,9);R(x,k.skin,6,22+a1,3,2);R(x,k.body,19,13+a2,3,9);R(x,k.skin,19,22+a2,3,2);R(x,'#222',20,24+a2,1,3);
+    }
+  });
+}
+function copDown(k){return spr(36,10,x=>{R(x,'rgba(0,0,0,.3)',1,8,34,2);R(x,k.legs,0,4,10,5);R(x,k.body,9,3,18,6);R(x,k.skin,27,3,5,5);R(x,k.hat,31,2,3,7);});}
+const COPS=[{body:'#2a5cc0',dark:'#1e428a',legs:'#1a2a50',skin:'#e8b890',hat:'#1a2a50'},
+            {body:'#3a3f48',dark:'#22262c',legs:'#22262c',skin:'#e8b890',hat:'#22262c',helmet:1}]
+  .map(k=>{const walk=[0,1,2].map(s=>copImg(k,0,s));return{walk,aim:copImg(k,1,0),fire:copImg(k,2,0),hurt:tint(walk[0],'rgba(255,255,255,.7)'),down:copDown(k)};});
+
+function pine(c1,c2){return spr(24,40,x=>{R(x,'#531',10,28,4,12);for(let t=0;t<3;t++)for(let r=0;r<12;r++){const w=2+r*(1.2+t*.3)|0;R(x,r%4<2?c1:c2,12-(w>>1),t*8+r,w,1);}});}
+function carImg(body,dark,police){
+  return spr(46,18,x=>{
+    R(x,'rgba(0,0,0,.35)',2,16,42,2);
+    R(x,body,1,7,44,7);R(x,body,10,1,24,7);R(x,dark,1,12,44,2);R(x,'#9cc4dc',12,2,9,5);R(x,'#9cc4dc',23,2,9,5);
+    R(x,'#111',6,11,8,7);R(x,'#111',32,11,8,7);R(x,'#888',8,13,4,3);R(x,'#888',34,13,4,3);R(x,'#fe8',43,8,2,2);R(x,'#e33',1,8,1,2);
+    if(police){R(x,'#2456a8',1,9,44,2);R(x,'#e33',19,0,3,1);R(x,'#36f',23,0,3,1);}
+  });
+}
+// things: im = picture, h = height in the world, r = how wide it blocks the way (0 = you can walk through)
+const K={
+  pine:{im:pine('#162','#1a3'),h:2.6,r:.3},
+  leafy:{im:spr(24,36,x=>{R(x,'#531',10,20,4,16);R(x,'#2f8a3a',4,2,16,20);R(x,'#2f8a3a',1,6,22,12);R(x,'#48a852',6,3,10,6);R(x,'#48a852',3,8,6,5);R(x,'#48a852',14,12,6,4);}),h:2.2,r:.3},
+  bush:{im:spr(16,10,x=>{R(x,'#173',2,3,12,7);R(x,'#1a4',4,1,8,4);R(x,'#3c5',5,2,3,2);R(x,'#152',0,6,16,4);}),h:.42,r:0},
+  lamp:{im:spr(12,40,x=>{R(x,'#556',5,5,2,33);R(x,'#556',2,3,8,2);R(x,'#ffc',3,5,6,2);R(x,'#334',4,37,4,3);}),h:1.9,r:.15},
+  crate:{im:spr(14,12,x=>{R(x,'#a67c42',0,0,14,12);R(x,'#7c5a2c',0,0,14,1);R(x,'#7c5a2c',0,11,14,1);R(x,'#7c5a2c',0,0,1,12);R(x,'#7c5a2c',13,0,1,12);R(x,'#7c5a2c',2,5,10,2);}),h:.5,r:.3},
+  barrel:{im:spr(10,14,x=>{R(x,'#b33',1,0,8,14);R(x,'#d55',2,0,2,14);R(x,'#822',1,3,8,1);R(x,'#822',1,10,8,1);}),h:.48,r:.22},
+  bench:{im:spr(20,9,x=>{R(x,'#8a5a30',0,0,20,2);R(x,'#8a5a30',0,4,20,2);R(x,'#444',2,2,2,7);R(x,'#444',16,2,2,7);}),h:.36,r:.3},
+  cars:[['#c33','#822'],['#3a7','#175'],['#dd4','#a92'],['#888','#555'],['#38c','#157']].map(c=>({im:carImg(c[0],c[1]),h:.62,r:.62})),
+  pcar:{im:carImg('#eee','#aaa',1),h:.62,r:.62},
+};
+const IM={
+  ammo:spr(12,10,x=>{R(x,'#3d5a2e',0,2,12,8);R(x,'#56803f',0,2,12,2);R(x,'#fd3',4,5,4,3);}),
+  med:spr(12,10,x=>{R(x,'#eee',0,1,12,9);R(x,'#d22',5,2,2,7);R(x,'#d22',2,5,8,2);}),
+  puff:spr(8,8,x=>{R(x,'#fe8',2,0,4,8);R(x,'#fe8',0,2,8,4);R(x,'#fff',3,3,2,2);}),
+};
+
+// ---------- the map ----------
+const map=new Uint8Array(N*N), flr=new Uint8Array(N*N), objAt=new Array(N*N).fill(null), objs=[];
+const ROADS=[7,23,39,55,71], at=(x,y)=>y*N+x;     // roads start at these cells and are 3 cells wide
+const onRoad=i=>ROADS.some(r=>i>=r&&i<r+3), midRoad=i=>ROADS.some(r=>i===r+1);
+function rect(x0,y0,w,hh,t){for(let y=y0;y<y0+hh;y++)for(let x=x0;x<x0+w;x++)map[at(x,y)]=t;}
+function floorRect(x0,y0,w,hh,f){for(let y=y0;y<y0+hh;y++)for(let x=x0;x<x0+w;x++)flr[at(x,y)]=f;}
+function put(k,x,y){
+  const i=at(x,y); if(map[i]||objAt[i])return;
+  const o={k,x:x+.5+(rnd()-.5)*.4,y:y+.5+(rnd()-.5)*.4};
+  objs.push(o); if(k.r)objAt[i]=o;
+}
+function buildMap(){
+  for(let y=0;y<N;y++)for(let x=0;x<N;x++){
+    const i=at(x,y), rx=onRoad(x), ry=onRoad(y);
+    if(x===0||y===0||x===N-1||y===N-1)map[i]=5;
+    flr[i]=rx&&ry?1:rx?(midRoad(x)?5:1):ry?(midRoad(y)?6:1):0;
+  }
+  // 4 x 4 city blocks between the roads; the 4 in the middle are one big park
+  const B=[10,26,42,58], kinds=['tower','quad','parking','ell','station','depot','quad','tower','parking','ell','depot','quad'];
+  let n=0;
+  B.forEach((y0,by)=>B.forEach((x0,bx)=>{
+    const inside=()=>[x0+1+(rnd()*11|0),y0+1+(rnd()*11|0)];
+    floorRect(x0,y0,13,13,2);
+    if((bx===1||bx===2)&&(by===1||by===2)){
+      floorRect(x0+1,y0+1,11,11,0);
+      for(let k=0;k<16;k++)put(rnd()<.6?K.leafy:K.pine,...inside());
+      for(let k=0;k<6;k++)put(K.bush,...inside());
+      for(let k=0;k<3;k++)put(K.bench,...inside());
+    }else{
+      const kind=kinds[n++], t=n%2?1:2;
+      floorRect(x0+1,y0+1,11,11,3);
+      if(kind==='tower')rect(x0+2,y0+2,9,9,t);
+      if(kind==='quad'){
+        rect(x0+1,y0+1,4,4,1);rect(x0+8,y0+1,4,4,2);rect(x0+1,y0+8,4,4,2);rect(x0+8,y0+8,4,4,1);
+        put(K.leafy,x0+6,y0+6);put(K.bench,x0+6,y0+3);put(K.crate,x0+3,y0+6);put(K.barrel,x0+9,y0+6);
+      }
+      if(kind==='parking'||kind==='station'){
+        const st=kind==='station';
+        floorRect(x0+1,y0+1,11,11,4);
+        if(st)rect(x0+2,y0+1,9,5,4); else rect(x0+10,y0+10,2,2,2);
+        for(const yy of st?[8,10]:[2,5,8])for(let xx=2;xx<=8;xx+=2)
+          if(rnd()<.6)put(st?K.pcar:K.cars[rnd()*K.cars.length|0],x0+xx,y0+yy);
+      }
+      if(kind==='ell'){
+        rect(x0+1,y0+1,11,4,t);rect(x0+1,y0+5,4,7,t);floorRect(x0+5,y0+5,7,7,0);
+        put(K.leafy,x0+7,y0+7);put(K.pine,x0+10,y0+9);put(K.bench,x0+8,y0+10);put(K.bush,x0+10,y0+6);
+      }
+      if(kind==='depot'){
+        rect(x0+1,y0+1,11,4,3);rect(x0+1,y0+8,11,4,3);floorRect(x0+1,y0+5,11,3,4);
+        for(let k=0;k<5;k++)put(rnd()<.5?K.crate:K.barrel,x0+1+(rnd()*11|0),y0+5+(rnd()*3|0));
+      }
+    }
+    for(const [cx,cy] of [[0,0],[12,0],[0,12],[12,12]])put(K.lamp,x0+cx,y0+cy);
+  }));
+  map[at(40,40)]=6;                      // a stone pillar in the middle crossing
+  // a green belt with trees around the city
+  for(let y=1;y<N-1;y++)for(let x=1;x<N-1;x++)
+    if((x<7||y<7||x>73||y>73)&&!onRoad(x)&&!onRoad(y)){
+      const r=rnd();
+      if(r<.07)put(r<.04?K.pine:K.leafy,x,y); else if(r<.1)put(K.bush,x,y);
+    }
+  // some cars parked at the side of the streets
+  for(let k=0;k<16;k++){
+    const r=ROADS[rnd()*5|0], p=10+(rnd()*60|0), c=K.cars[rnd()*K.cars.length|0];
+    if(!onRoad(p)){if(rnd()<.5)put(c,r,p); else put(c,p,r+2);}
+  }
+}
+buildMap();
+// small picture of the map for the corner of the screen
+const WCOL=[0,'#7a4a3a','#8a9098','#66706c','#2456a8','#1f4a26','#bbb'], FCOL=['#3f7f3c','#555860','#9c988f','#a89878','#5d6068','#555860','#555860'];
+const mini=spr(N,N,x=>{for(let y=0;y<N;y++)for(let i=0;i<N;i++)R(x,map[at(i,y)]?WCOL[map[at(i,y)]]:FCOL[flr[at(i,y)]],i,y,1,1);});
+
+// ---------- moving around ----------
+const solid=(x,y)=>{const cx=x|0,cy=y|0;return cx<0||cy<0||cx>=N||cy>=N||map[cy*N+cx]>0;};
+const inWall=(x,y,r)=>solid(x-r,y-r)||solid(x+r,y-r)||solid(x-r,y+r)||solid(x+r,y+r);
+function move(e,dx,dy,r){
+  if(!inWall(e.x+dx,e.y,r))e.x+=dx;
+  if(!inWall(e.x,e.y+dy,r))e.y+=dy;
+  // round things (trees, cars, lamps) push you out, so you slide around them and do not get stuck
+  const cx=e.x|0, cy=e.y|0;
+  for(let j=cy-1;j<=cy+1;j++)for(let i=cx-1;i<=cx+1;i++){
+    const o=objAt[j*N+i]; if(!o)continue;
+    const ox=e.x-o.x, oy=e.y-o.y, d=Math.hypot(ox,oy), rr=o.k.r+r;
+    if(d<rr&&d>0){const nx=e.x+ox/d*(rr-d), ny=e.y+oy/d*(rr-d);if(!inWall(nx,ny,r)){e.x=nx;e.y=ny;}}
+  }
+}
+// distance from a point to the first wall in a direction (the direction has length 1)
+function castDist(ox,oy,rdx,rdy){
+  let mx=ox|0, my=oy|0;
+  const ddx=Math.abs(1/(rdx||1e-9)), ddy=Math.abs(1/(rdy||1e-9));
+  const sx=rdx<0?-1:1, sy=rdy<0?-1:1;
+  let sdx=(rdx<0?ox-mx:mx+1-ox)*ddx, sdy=(rdy<0?oy-my:my+1-oy)*ddy, d=0;
+  for(let i=0;i<400;i++){
+    if(sdx<sdy){d=sdx;sdx+=ddx;mx+=sx;}else{d=sdy;sdy+=ddy;my+=sy;}
+    if(mx<0||my<0||mx>=N||my>=N||map[my*N+mx])return d;
+  }
+  return d;
+}
+function los(ax,ay,bx,by){const dx=bx-ax,dy=by-ay,L=Math.hypot(dx,dy);return L<.01||castDist(ax,ay,dx/L,dy/L)>=L;}
+// "flow": for every cell, how many steps to my cell. The police walk downhill on it to find me.
+const flow=new Int16Array(N*N), queue=new Int32Array(N*N);
+function buildFlow(){
+  flow.fill(-1);
+  const s=at(P.x|0,P.y|0); let qh=0, qt=0;
+  queue[qt++]=s; flow[s]=0;
+  while(qh<qt){
+    const c=queue[qh++], d=flow[c]+1;
+    for(const n of [c-1,c+1,c-N,c+N])if(flow[n]<0&&!map[n]&&!objAt[n]){flow[n]=d;queue[qt++]=n;}
+  }
+}
+
+// ---------- game state ----------
+const P={x:40.5,y:45.5,a:-Math.PI/2,hp:100,weapon:0,mag:12,ammo:36,cool:0,reload:0,walk:0,atk:0,hurt:0,turn:0,moving:false};
+let state='title', cops=[], picks=[], fx=[], score=0, kills=0, stars=0, best=0, time=0;
+let msg='', msgT=0, spawnT=0, flowT=0, pickT=0, aim=null;
+let dirX=0, dirY=-1, rightX=1, rightY=0, camX=40, camY=47, camK=1;
+try{best=+localStorage.getItem('black-mask-best')||0;}catch(e){}
+
+function freeCell(minDist){
+  for(let i=0;i<300;i++){
+    const x=1+(Math.random()*(N-2)|0), y=1+(Math.random()*(N-2)|0);
+    if(!map[at(x,y)]&&!objAt[at(x,y)]&&Math.hypot(x+.5-P.x,y+.5-P.y)>=minDist)return[x+.5,y+.5];
+  }
+  return[P.x,P.y];
+}
+function newCop(swat,alert,minDist){
+  const [x,y]=freeCell(minDist);
+  cops.push({x,y,swat,alert,hp:swat?4:2,state:'walk',t:1+Math.random(),walk:0,hurt:0,dead:0,gone:false,see:false,pose:'walk',tx:x,ty:y,wt:0,stuck:0,side:0,sa:0});
+}
+function newPick(k,x,y){if(x===undefined)[x,y]=freeCell(4);picks.push({k,x,y});}
+function newGame(){
+  Object.assign(P,{x:40.5,y:45.5,a:-Math.PI/2,hp:100,weapon:0,mag:12,ammo:36,cool:0,reload:0,walk:0,atk:0,hurt:0,turn:0});
+  cops=[]; picks=[]; fx=[]; score=kills=stars=0; msgT=0; spawnT=2; flowT=0; pickT=10; camK=1;
+  for(let i=0;i<8;i++)newCop(false,false,16);
+  for(let i=0;i<10;i++)newPick('ammo');
+  for(let i=0;i<6;i++)newPick('med');
+  state='play'; say('The police are looking for you');
+}
+function say(t){msg=t;msgT=1.8;}
+function alertAround(x,y,r){for(const c of cops)if(!c.dead&&Math.hypot(c.x-x,c.y-y)<r)c.alert=true;}
+function hurtPlayer(d){
+  P.hp-=d; P.hurt=.25; tone(120,.15,'sawtooth',.1,60);
+  if(P.hp<=0){
+    P.hp=0; state='dead';
+    if(score>best){best=score;try{localStorage.setItem('black-mask-best',best);}catch(e){}}
+  }
+}
+function hitCop(c,dmg){
+  c.hp-=dmg; c.hurt=.12; c.alert=true; fx.push({puff:1,x:c.x,y:c.y,z:.5,t:.2});
+  if(c.hp>0){alertAround(c.x,c.y,7);return;}   // a quiet knife hit that ends it warns nobody
+  c.dead=5; kills++; score+=c.swat?250:100; tone(200,.25,'square',.06,80);
+  const r=Math.random(); if(r<.55)newPick('ammo',c.x,c.y); else if(r<.7)newPick('med',c.x,c.y);
+  const s=Math.min(5,kills/3|0);
+  if(s>stars){stars=s;say('WANTED LEVEL '+stars);tone(660,.5,'square',.05,990);}
+}
+// who is under the crosshair: nearest officer close to the middle of the view with nothing in the way
+function findShot(){
+  let bestC=null, bd=30;
+  for(const c of cops){
+    if(c.dead)continue;
+    const rx=c.x-camX, ry=c.y-camY, d=rx*dirX+ry*dirY;
+    if(d<.6||d>=bd||Math.abs(rx*rightX+ry*rightY)>.28+d*.05)continue;
+    const L=Math.hypot(rx,ry);
+    if(castDist(camX,camY,rx/L,ry/L)>=L){bestC=c;bd=d;}
+  }
+  return bestC;
+}
+function findStab(){
+  let bestC=null, bd=1.5;
+  for(const c of cops){
+    if(c.dead)continue;
+    const rx=c.x-P.x, ry=c.y-P.y, d=Math.hypot(rx,ry);
+    if(d<bd&&(rx*dirX+ry*dirY)/d>.3){bestC=c;bd=d;}
+  }
+  return bestC;
+}
+function attack(){
+  if(P.weapon===0){
+    if(P.mag<=0){
+      if(P.ammo>0)reload(); else{P.weapon=1;P.cool=.3;say('No ammo - knife out');}
+      return;
+    }
+    P.mag--; P.cool=.28; P.atk=.1; bang(.18,.25); alertAround(P.x,P.y,15);
+    const gx=P.x+dirX*.4+rightX*.25, gy=P.y+dirY*.4+rightY*.25;
+    let ex, ey;
+    if(aim){ex=aim.x;ey=aim.y;hitCop(aim,1);}
+    else{const d=castDist(camX,camY,dirX,dirY)-.05;ex=camX+dirX*d;ey=camY+dirY*d;fx.push({puff:1,x:ex,y:ey,z:CAMH,t:.15});}
+    fx.push({ax:gx,ay:gy,az:.6,bx:ex,by:ey,bz:.55,t:.06,col:'#ffe'});
+    if(P.mag===0&&P.ammo>0)reload();
+  }else{
+    P.cool=.42; P.atk=.2; tone(900,.08,'triangle',.06,300);
+    if(aim)hitCop(aim,3);
+  }
+}
+function reload(){if(P.reload<=0&&P.mag<12&&P.ammo>0){P.reload=1;tone(300,.08,'square',.04);}}
+function swap(w){P.weapon=w===undefined?1-P.weapon:w;P.cool=Math.max(P.cool,.2);P.reload=0;}
+
+// ---------- input ----------
+const keys={}; let stickId=null, stickOX=0, stickOY=0, stickX=0, stickY=0, tAtk=false, touchUsed=false;
+function act(code){
+  audio();
+  if(code==='KeyM')mute=!mute;
+  if(state!=='play'){if(code==='Enter')newGame();return;}
+  if(code==='KeyF'||code==='Tab')swap();
+  if(code==='Digit1')swap(0);
+  if(code==='Digit2')swap(1);
+  if(code==='KeyR')reload();
+  if(code==='Escape')state='title';
+}
+addEventListener('keydown',e=>{
+  if(/^Arrow|Space|Tab/.test(e.code))e.preventDefault();
+  if(!keys[e.code])act(e.code);
+  keys[e.code]=1;
+});
+addEventListener('keyup',e=>keys[e.code]=0);
+// touch: left half of the screen is a stick (walk and turn), right half shoots, the small button swaps the weapon
+const wrap=document.getElementById('wrap');
+const tpos=t=>{const r=wrap.getBoundingClientRect();return[(t.clientX-r.left)/r.width*960,(t.clientY-r.top)/r.height*600];};
+wrap.addEventListener('touchstart',e=>{
+  e.preventDefault(); touchUsed=true; audio();
+  if(state!=='play'){act('Enter');return;}
+  for(const t of e.changedTouches){
+    const [x,y]=tpos(t);
+    if(x<480){stickId=t.identifier;stickOX=x;stickOY=y;stickX=stickY=0;}
+    else if(Math.hypot(x-850,y-250)<55)swap();
+    else tAtk=true;
+  }
+},{passive:false});
+wrap.addEventListener('touchmove',e=>{
+  e.preventDefault();
+  for(const t of e.changedTouches)if(t.identifier===stickId){const [x,y]=tpos(t);stickX=clamp((x-stickOX)/70,-1,1);stickY=clamp((y-stickOY)/70,-1,1);}
+},{passive:false});
+function touchEnd(e){
+  e.preventDefault();
+  for(const t of e.changedTouches)if(t.identifier===stickId){stickId=null;stickX=stickY=0;}
+  tAtk=[...e.touches].some(t=>t.identifier!==stickId&&tpos(t)[0]>=480);
+}
+wrap.addEventListener('touchend',touchEnd,{passive:false});
+wrap.addEventListener('touchcancel',touchEnd,{passive:false});
+wrap.addEventListener('mousedown',()=>{audio();if(state!=='play')act('Enter');});
+
+// ---------- sound ----------
+let ac=null, mute=false, noiseBuf=null;
+function audio(){if(!ac){try{ac=new AudioContext();}catch(e){}}}
+function tone(f,d,type,v,f2){
+  if(!ac||mute)return;
+  const o=ac.createOscillator(), gn=ac.createGain(), t=ac.currentTime;
+  o.type=type; o.frequency.setValueAtTime(f,t); if(f2)o.frequency.exponentialRampToValueAtTime(f2,t+d);
+  gn.gain.setValueAtTime(v,t); gn.gain.exponentialRampToValueAtTime(.001,t+d);
+  o.connect(gn); gn.connect(ac.destination); o.start(t); o.stop(t+d);
+}
+function bang(d,v){
+  if(!ac||mute)return;
+  if(!noiseBuf){noiseBuf=ac.createBuffer(1,Math.floor(ac.sampleRate*.4),ac.sampleRate);const a=noiseBuf.getChannelData(0);for(let i=0;i<a.length;i++)a[i]=Math.random()*2-1;}
+  const s=ac.createBufferSource(), gn=ac.createGain(), t=ac.currentTime;
+  s.buffer=noiseBuf; gn.gain.setValueAtTime(v,t); gn.gain.exponentialRampToValueAtTime(.001,t+d);
+  s.connect(gn); gn.connect(ac.destination); s.start(t); s.stop(t+d);
+}
+
+// ---------- update ----------
+function setCam(dt){
+  dirX=Math.cos(P.a); dirY=Math.sin(P.a); rightX=-dirY; rightY=dirX;
+  // the camera sits behind my right shoulder; a wall behind me pushes it closer
+  const ox=-dirX*CAMD+rightX*SHOULDER, oy=-dirY*CAMD+rightY*SHOULDER, L=Math.hypot(ox,oy);
+  const k=clamp((castDist(P.x,P.y,ox/L,oy/L)-.3)/L,.1,1);
+  camK=k<camK?k:camK+(k-camK)*Math.min(1,dt*8);
+  camX=P.x+ox*camK; camY=P.y+oy*camK;
+}
+function updateCop(c,dt){
+  if(c.dead){c.dead-=dt;if(c.dead<=0)c.gone=true;return;}
+  c.hurt-=dt;
+  const dx=P.x-c.x, dy=P.y-c.y, d=Math.hypot(dx,dy), ox=c.x, oy=c.y;
+  c.see=d<16&&los(c.x,c.y,P.x,P.y);
+  c.pose='walk';
+  if(!c.alert){
+    if(c.see&&d<11){c.alert=true;alertAround(c.x,c.y,6);tone(500,.12,'square',.04,700);}
+    else{   // on patrol: stroll to a random spot near by
+      c.wt-=dt;
+      if(c.wt<=0||Math.hypot(c.tx-c.x,c.ty-c.y)<.3){c.wt=2+Math.random()*4;c.tx=c.x+(Math.random()-.5)*10;c.ty=c.y+(Math.random()-.5)*10;}
+      const l=Math.hypot(c.tx-c.x,c.ty-c.y)||1;
+      move(c,(c.tx-c.x)/l*1.1*dt,(c.ty-c.y)/l*1.1*dt,.22);
+      c.walk+=Math.hypot(c.x-ox,c.y-oy)*3;
+    }
+    return;
+  }
+  c.t-=dt;
+  if(c.state==='aim'){
+    c.pose='aim';
+    if(c.t<=0){
+      c.state='fire'; c.t=.12; bang(.15,.12);
+      fx.push({ax:c.x,ay:c.y,az:.55,bx:P.x,by:P.y,bz:.45,t:.07,col:'#fc6'});
+      // far away or moving targets are harder to hit
+      const chance=clamp(.75-d*.055,.15,.65)*(P.moving?.6:1)*(c.swat?1.2:1);
+      if(los(c.x,c.y,P.x,P.y)&&Math.random()<chance)hurtPlayer(c.swat?8:5);
+    }
+    return;
+  }
+  if(c.state==='fire'){c.pose='fire';if(c.t<=0){c.state='walk';c.t=.8+Math.random()*.8;}return;}
+  if(c.see&&d<9&&c.t<=0){c.state='aim';c.t=c.swat?.4:.6;return;}
+  if(!(c.see&&d<3)){
+    let tx=P.x, ty=P.y;
+    if(!c.see){   // I am out of sight: follow the flow map around the buildings
+      const ci=at(c.x|0,c.y|0); let bd=flow[ci]<0?1e9:flow[ci], bi=ci;
+      for(const n of [ci-1,ci+1,ci-N,ci+N])if(flow[n]>=0&&flow[n]<bd){bd=flow[n];bi=n;}
+      tx=bi%N+.5; ty=(bi/N|0)+.5;
+    }
+    const l=Math.hypot(tx-c.x,ty-c.y)||1, sp=c.swat?2.9:2.5;
+    if(c.side>0){c.side-=dt;move(c,Math.cos(c.sa)*sp*dt,Math.sin(c.sa)*sp*dt,.22);}
+    else move(c,(tx-c.x)/l*sp*dt,(ty-c.y)/l*sp*dt,.22);
+    const went=Math.hypot(c.x-ox,c.y-oy);
+    c.walk+=went*3;
+    // stuck on something for half a second: walk in a random direction for a moment
+    c.stuck=went<sp*dt*.2?c.stuck+dt:0;
+    if(c.stuck>.5){c.stuck=0;c.side=.5;c.sa=Math.random()*Math.PI*2;}
+  }
+}
+function update(dt){
+  time+=dt;
+  if(state==='title'){P.a+=dt*.25;setCam(dt);return;}
+  if(state==='dead'){setCam(dt);return;}
+
+  // --- me ---
+  const dead0=Math.abs(stickX)<.15?0:stickX, dead1=Math.abs(stickY)<.15?0:stickY;
+  const turn=clamp((keys.ArrowRight||keys.KeyD?1:0)-(keys.ArrowLeft||keys.KeyA?1:0)+dead0,-1,1);
+  const fwd=clamp((keys.ArrowUp||keys.KeyW?1:0)-(keys.ArrowDown||keys.KeyS?1:0)-dead1,-1,1);
+  const side=(keys.KeyE?1:0)-(keys.KeyQ?1:0);
+  P.turn=turn?Math.min(1,P.turn+dt*3):0;               // turning starts slow, so a short tap aims finely
+  P.a+=turn*(.35+.65*P.turn)*2.6*dt;
+  const dx=Math.cos(P.a), dy=Math.sin(P.a), sp=fwd<0?2:3.4, ox=P.x, oy=P.y;
+  move(P,(dx*fwd*sp-dy*side*2.6)*dt,(dy*fwd*sp+dx*side*2.6)*dt,.25);
+  const moved=Math.hypot(P.x-ox,P.y-oy);
+  P.walk+=moved*2.2; P.moving=moved>1.5*dt;
+  setCam(dt);
+  P.cool-=dt; P.atk-=dt; P.hurt-=dt;
+  if(P.reload>0){P.reload-=dt;if(P.reload<=0){const n=Math.min(12-P.mag,P.ammo);P.mag+=n;P.ammo-=n;}}
+  aim=P.weapon===0?findShot():findStab();
+  if((keys.Space||tAtk)&&P.cool<=0&&P.reload<=0)attack();
+
+  // --- police ---
+  flowT-=dt; if(flowT<=0){flowT=.35;buildFlow();}
+  for(const c of cops)updateCop(c,dt);
+  for(let i=0;i<cops.length;i++){
+    const a=cops[i]; if(a.dead)continue;
+    for(let j=i+1;j<cops.length;j++){   // officers do not stand inside each other
+      const b=cops[j]; if(b.dead)continue;
+      const ex=b.x-a.x, ey=b.y-a.y, d=Math.hypot(ex,ey);
+      if(d<.5&&d>0){const p=(.5-d)/2/d;move(a,-ex*p,-ey*p,.22);move(b,ex*p,ey*p,.22);}
+    }
+    const ex=a.x-P.x, ey=a.y-P.y, d=Math.hypot(ex,ey);   // and not inside me
+    if(d<.6&&d>0){const p=(.6-d)/d;move(a,ex*p,ey*p,.22);}
+  }
+  cops=cops.filter(c=>!c.gone);
+  spawnT-=dt;
+  if(spawnT<=0){
+    spawnT=2;
+    if(cops.filter(c=>!c.dead).length<6+stars*2)newCop(stars>=3&&Math.random()<.4,stars>0,20);
+  }
+
+  // --- things to pick up ---
+  for(const p of picks){
+    if(Math.hypot(p.x-P.x,p.y-P.y)>.7)continue;
+    if(p.k==='ammo'){P.ammo=Math.min(96,P.ammo+12);say('+12 ammo');}
+    else if(P.hp<100){P.hp=Math.min(100,P.hp+40);say('+40 health');}
+    else continue;
+    p.gone=true; tone(700,.1,'square',.05,1000);
+  }
+  picks=picks.filter(p=>!p.gone);
+  pickT-=dt; if(pickT<=0){pickT=12;if(picks.length<16)newPick(Math.random()<.6?'ammo':'med');}
+  for(const f of fx)f.t-=dt;
+  fx=fx.filter(f=>f.t>0);
+  if(msgT>0)msgT-=dt;
+}
+
+// ---------- 3D drawing ----------
+const list=[];
+function add(im,x,y,hgt,z){
+  const rx=x-camX, ry=y-camY, d=rx*dirX+ry*dirY;
+  if(d<.3||d>34)return;
+  const cx=W/2+(rx*rightX+ry*rightY)/d*PROJ, hw=hgt/d*PROJ*im.width/im.height/2;
+  if(cx+hw<0||cx-hw>W)return;
+  list.push({im,d,cx,h:hgt,z:z||0});
+}
+function project(x,y,z){
+  const rx=x-camX, ry=y-camY, d=rx*dirX+ry*dirY;
+  return d<.1?null:[W/2+(rx*rightX+ry*rightY)/d*PROJ,HOR+(CAMH-z)/d*PROJ];
+}
+function render(){
+  // sky
+  const base=Math.round(P.a*SKYW/(Math.PI*2));
+  for(let y=0,p=0;y<HOR;y++){const row=y*SKYW;for(let x=0;x<W;x++)buf[p++]=SKY[row+((base+skyU[x])&(SKYW-1))];}
+  // ground: every row of the screen is one distance from the camera
+  const lx=dirX-rightX*PLANE, ly=dirY-rightY*PLANE, hazeC=rgb(FOG[0],FOG[1],FOG[2]);
+  for(let y=HOR,p=HOR*W;y<VH;y++){
+    const rd=CAMH*PROJ/(y-HOR+.5), lv=Math.min(7,rd/4|0), sx=rd*2*PLANE*rightX/W, sy=rd*2*PLANE*rightY/W;
+    let fx0=camX+rd*lx, fy0=camY+rd*ly;
+    for(let x=0;x<W;x++,fx0+=sx,fy0+=sy){
+      const cx=fx0|0, cy=fy0|0;
+      buf[p++]=cx<0||cy<0||cx>=N||cy>=N||fx0<0||fy0<0?hazeC:FT[flr[cy*N+cx]][lv][((fy0*16&15)<<4)|(fx0*16&15)];
+    }
+  }
+  // walls: one ray for every column of the screen
+  for(let x=0;x<W;x++){
+    const cxs=PLANE*(2*x/W-1), rdx=dirX+rightX*cxs, rdy=dirY+rightY*cxs;
+    let mx=camX|0, my=camY|0;
+    const ddx=Math.abs(1/(rdx||1e-9)), ddy=Math.abs(1/(rdy||1e-9)), sx=rdx<0?-1:1, sy=rdy<0?-1:1;
+    let sdx=(rdx<0?camX-mx:mx+1-camX)*ddx, sdy=(rdy<0?camY-my:my+1-camY)*ddy, side=0, t=0;
+    for(let i=0;i<400&&!t;i++){
+      if(sdx<sdy){sdx+=ddx;mx+=sx;side=0;}else{sdy+=ddy;my+=sy;side=1;}
+      t=mx<0||my<0||mx>=N||my>=N?5:map[my*N+mx];
+    }
+    const d=Math.max(.05,side?sdy-ddy:sdx-ddx);
+    zbuf[x]=d;
+    let wx=side?camX+d*rdx:camY+d*rdy; wx-=Math.floor(wx);
+    let tx=wx*32|0; if((side===0&&rdx<0)||(side===1&&rdy>0))tx=31-tx;
+    const dh=d/PROJ, y0=Math.max(0,Math.ceil(HOR-(WALLH-CAMH)/dh)), y1=Math.min(VH,Math.ceil(HOR+CAMH/dh));
+    const lv=Math.min(7,(d/4|0)+side), hs=(mx*7+my*13+side*3)>>>0, looks=WT[t||5];
+    const t0=looks[0][hs%looks[0].length][lv], t1=looks[1][(hs>>1)%looks[1].length][lv], t2=looks[2][(hs>>2)%looks[2].length][lv];
+    let hgt=CAMH-(y0-HOR)*dh;   // height above the ground of this screen row
+    for(let y=y0,p=y0*W+x;y<y1;y++,p+=W,hgt-=dh){
+      const fl=hgt|0;
+      buf[p]=(fl<=0?t0:fl===1?t1:t2)[((31-((hgt-fl)*32&31))<<5)|tx];
+    }
+  }
+  g.putImageData(frameImg,0,0);
+
+  // flat pictures: things, police, pick-ups, me. Far ones first.
+  list.length=0;
+  for(const o of objs)add(o.k.im,o.x,o.y,o.k.h,0);
+  for(const c of cops){
+    const S=COPS[c.swat?1:0];
+    if(c.dead)add(S.down,c.x,c.y,.22,0);
+    else add(c.hurt>0?S.hurt:c.pose==='aim'?S.aim:c.pose==='fire'?S.fire:S.walk[c.walk%2<1?1:2],c.x,c.y,.75,0);
+  }
+  for(const p of picks)add(IM[p.k],p.x,p.y,.26,.12+Math.sin(time*4+p.x)*.05);
+  for(const f of fx)if(f.puff)add(IM.puff,f.x,f.y,.3,f.z-.15);
+  const pd=(P.x-camX)*dirX+(P.y-camY)*dirY;
+  if(pd>.7&&state!=='dead'){const S=PL[P.weapon];add(P.atk>0?S.atk:S.walk[P.moving?(P.walk%2<1?1:2):0],P.x,P.y,.75,0);}
+  list.sort((a,b)=>b.d-a.d);
+  for(const s of list){
+    const im=s.im, sh=s.h/s.d*PROJ, sw=sh*im.width/im.height, x0=Math.round(s.cx-sw/2), x1=Math.round(s.cx+sw/2);
+    if(x1<=x0)continue;
+    const yt=Math.round(HOR+(CAMH-s.z)/s.d*PROJ-sh), hh=Math.max(1,Math.round(sh));
+    const a=Math.max(0,x0), b=Math.min(W,x1), k=im.width/(x1-x0);
+    g.globalAlpha=clamp(1.6-s.d/20,.3,1);     // far things fade into the haze
+    let run=-1;
+    for(let x=a;x<=b;x++){                    // draw only the columns that are in front of the walls
+      const vis=x<b&&zbuf[x]>s.d;
+      if(vis&&run<0)run=x;
+      else if(!vis&&run>=0){g.drawImage(im,(run-x0)*k,0,(x-run)*k,im.height,run,yt,x-run,hh);run=-1;}
+    }
+  }
+  g.globalAlpha=1;
+  // bullet lines
+  for(const f of fx){
+    if(f.puff)continue;
+    const a=project(f.ax,f.ay,f.az), b=project(f.bx,f.by,f.bz);
+    if(!a||!b)continue;
+    const n=Math.min(400,Math.max(Math.abs(b[0]-a[0]),Math.abs(b[1]-a[1]))|0);
+    g.fillStyle=f.col;
+    for(let i=0;i<=n;i++){const t=n?i/n:0;g.fillRect(a[0]+(b[0]-a[0])*t|0,a[1]+(b[1]-a[1])*t|0,1,1);}
+  }
+  // crosshair in the middle: red when it is on an officer
+  if(state==='play'){
+    const cx=W/2, cy=HOR, col=aim?'#f33':'#fff';
+    if(P.weapon===0)for(const [a,b,w,hh] of [[-7,0,4,1],[4,0,4,1],[0,-7,1,4],[0,4,1,4]]){R(g,'#000',cx+a+1,cy+b+1,w,hh);R(g,col,cx+a,cy+b,w,hh);}
+    else for(const [a,b] of [[-4,-4],[4,-4],[-4,4],[4,4]]){R(g,'#000',cx+a+1,cy+b+1,2,2);R(g,col,cx+a,cy+b,2,2);}
+    R(g,col,cx,cy,1,1);
+  }
+  R(g,'#000',0,VH,W,200-VH);
+}
+
+// ---------- text, status bar, small map ----------
+function T(t,x,y,size,col,align){
+  h.font='bold '+size+'px monospace'; h.textAlign=align||'center';
+  h.fillStyle='#000'; h.fillText(t,x+3,y+3); h.fillStyle=col; h.fillText(t,x,y);
+}
+function box(x,y,w,hh){R(h,'#4a6a8a',x,y,w,hh);R(h,'#0b1520',x+3,y+3,w-6,hh-6);}
+function star(cx,cy,r,col){
+  h.fillStyle=col; h.beginPath();
+  for(let i=0;i<10;i++){const a=-Math.PI/2+i*Math.PI/5, rr=i%2?r*.45:r;h.lineTo(cx+Math.cos(a)*rr,cy+Math.sin(a)*rr);}
+  h.fill();
+}
+function ring(x,y,r,label){
+  h.strokeStyle='rgba(255,255,255,.5)'; h.lineWidth=4; h.beginPath(); h.arc(x,y,r,0,Math.PI*2); h.stroke();
+  if(label)T(label,x,y+6,18,'#fff');
+}
+function hud(){
+  h.clearRect(0,0,960,600);
+  if(P.hurt>0&&state==='play')R(h,'rgba(255,0,0,'+Math.min(.4,P.hurt*1.6)+')',0,0,960,504);
+  R(h,'#1c2b3a',0,504,960,96); R(h,'#4a6a8a',0,504,960,4); R(h,'#0d1620',0,596,960,4);
+  ['HEALTH','WEAPON','AMMO','WANTED','SCORE'].forEach((l,i)=>{const x=10+i*190;box(x,516,180,72);T(l,x+90,540,16,'#8ac');});
+  R(h,'#345',24,556,152,18); R(h,P.hp>30?'#3c6':'#e33',24,556,152*P.hp/100,18);
+  T(P.weapon?'KNIFE':'PISTOL',290,576,26,'#fd4');
+  T(P.weapon?'-':P.reload>0?'RELOAD':P.mag+' / '+P.ammo,480,576,26,'#fd4');
+  for(let i=0;i<5;i++)star(670+(i-2)*31,566,12,i<stars?'#fd4':'#345');
+  T(score,860,576,26,'#fd4');
+
+  // small map: north is up
+  R(h,'#000',786,6,168,168); h.drawImage(mini,790,10,160,160);
+  for(const p of picks)R(h,p.k==='ammo'?'#fd3':'#fff',790+p.x*2-1,10+p.y*2-1,3,3);
+  for(const c of cops)if(!c.dead)R(h,c.alert&&time%.5<.25?'#f33':'#6af',790+c.x*2-2,10+c.y*2-2,5,5);
+  const mx=790+P.x*2, my=10+P.y*2;
+  h.strokeStyle='#fd4'; h.lineWidth=2; h.beginPath(); h.moveTo(mx,my); h.lineTo(mx+dirX*10,my+dirY*10); h.stroke();
+  R(h,'#000',mx-4,my-4,8,8); R(h,'#fd4',mx-3,my-3,6,6);
+
+  if(state==='play'){
+    if(msgT>0)T(msg,480,60,26,'#fd4');
+    if(time<8&&!touchUsed)T('WASD / arrows: move   SPACE: attack   F: switch weapon',400,490,16,'#fff');
+    if(touchUsed){
+      if(stickId!==null){ring(stickOX,stickOY,70);ring(stickOX+stickX*70,stickOY+stickY*70,26);}
+      else ring(150,400,70,'MOVE');
+      ring(850,400,62,'ATTACK'); ring(850,250,45,'SWAP');
+    }
+  }else{
+    R(h,'rgba(0,0,0,.6)',0,0,960,504);
+    if(state==='title'){
+      T('BLACK MASK',480,120,84,'#fd4');
+      T('The whole city police is after you. How long can you last?',480,170,20,'#8ac');
+      T('W / S  or  up / down : walk',480,230,20,'#fff');
+      T('A / D  or  left / right : turn      Q / E : step to the side',480,260,20,'#fff');
+      T('SPACE : shoot the pistol or stab with the knife',480,290,20,'#fff');
+      T('F : switch weapon      R : reload      M : sound      ESC : this screen',480,320,20,'#fff');
+      T('The knife is quiet. The pistol brings more police.',480,365,18,'#8ac');
+      T(touchUsed?'TAP to start':'ENTER to start',480,430,36,'#fd4');
+      if(best)T('Best score: '+best,480,470,20,'#8ac');
+    }else{
+      T('CAUGHT!',480,180,96,'#f44');
+      T('Score: '+score,480,260,40,'#fff');
+      T('Best: '+best,480,305,28,'#8ac');
+      T(touchUsed?'TAP to play again':'ENTER to play again',480,390,30,'#fd4');
+    }
+  }
+}
+
+let last=performance.now();
+function loop(now){
+  // the first frame time can be a bit before "last", so never go below 0
+  const dt=Math.max(0,Math.min(.05,(now-last)/1000)); last=now;
+  update(dt); render(); hud();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

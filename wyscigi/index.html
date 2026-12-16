@@ -279,7 +279,7 @@ function build(t,idx){
       if(both)segs[i].sprites.push({s,o:-side*(a+rnd()*(b-a))});
     }
   // nitro bottles on the road; t = race time when the bottle comes back after a pick-up
-  for(let i=70;i<n-20;i+=170)segs[i].pick={o:[-.6,0,.6][rnd()*3|0],t:0};
+  for(let i=200;i<n-20;i+=450)segs[i].pick={o:[-.6,0,.6][rnd()*3|0],t:0};
   t.segs=segs; t.TL=n*SEG;
 
   // minimap: walk the road from above, then spread the small gap at the end over the whole lap

@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="pl">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
-<title>Wyścigi</title>
+<title>Racing</title>
 <style>
 html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none}
 #wrap{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(100vw,160vh);aspect-ratio:16/10}
@@ -211,44 +211,46 @@ const THEMES={
 // ---------- tracks ----------
 // part = segments going in, holding, going out, curve (+ right, - left), hill
 // Each track turns one full circle in total, so the minimap closes into a loop.
+// STRETCH makes every part of every track longer. Hills grow with it, so the slopes stay the same.
+const STRETCH=1.5;
 const TRACKS=[
-  {name:'LEŚNA PĘTLA',desc:'Łatwa trasa na początek',theme:THEMES.las,diff:.93,parts:[
+  {name:'FOREST LOOP',desc:'An easy track to start with',theme:THEMES.las,diff:.93,parts:[
     [20,40,20,0,0],[30,40,30,3,15],[15,30,15,0,-15],[30,50,30,3,0],[25,20,25,-2,20],
     [15,40,15,0,-20],[30,60,30,4,10],[15,30,15,0,0],[30,30,30,3,0],[20,40,20,0,0]]},
-  {name:'PUSTYNIA',desc:'Długie proste i ostre zakręty',theme:THEMES.pustynia,diff:.97,parts:[
+  {name:'DESERT',desc:'Long straights and sharp turns',theme:THEMES.pustynia,diff:.97,parts:[
     [20,60,20,0,0],[30,30,30,-5,0],[15,50,15,0,30],[30,40,30,-3,-10],[25,25,25,4,-20],[25,25,25,-4,10],
     [15,60,15,0,20],[30,50,30,-5,0],[15,30,15,0,-30],[30,30,30,-3,0],[20,30,20,0,0]]},
-  {name:'ZIMA',desc:'Ślisko! Zwolnij przed zakrętem',theme:THEMES.zima,diff:1,parts:[
+  {name:'WINTER',desc:'Slippery! Slow down before turns',theme:THEMES.zima,diff:1,parts:[
     [20,40,20,0,0],[30,40,30,4,30],[30,30,30,-3,-30],[30,60,30,5,20],[15,30,15,0,-40],[25,25,25,3,25],
     [25,25,25,-4,-25],[30,50,30,4,30],[15,30,15,0,-20],[30,30,30,2,0],[20,40,20,0,0]]},
-  {name:'NOCNE MIASTO',desc:'Dużo ciasnych zakrętów',theme:THEMES.miasto,diff:1.03,parts:[
+  {name:'NIGHT CITY',desc:'Many tight turns',theme:THEMES.miasto,diff:1.03,parts:[
     [20,40,20,0,0],[20,20,20,6,0],[10,30,10,0,10],[20,20,20,6,0],[10,20,10,0,-10],[20,20,20,-6,0],
     [10,30,10,0,0],[20,20,20,6,0],[10,40,10,0,15],[20,20,20,6,0],[10,20,10,0,-15],[20,15,20,-5,0],
     [20,30,20,6,0],[10,30,10,0,0],[20,20,20,5,0],[20,40,20,0,0]]},
-  {name:'WYBRZEŻE',desc:'Szybkie łuki i duże górki',theme:THEMES.wybrzeze,diff:1.06,parts:[
+  {name:'COAST',desc:'Fast bends and big hills',theme:THEMES.wybrzeze,diff:1.06,parts:[
     [20,50,20,0,0],[40,40,40,3,40],[30,20,30,-4,-40],[30,20,30,5,30],[30,20,30,-5,-30],[40,60,40,4,50],
     [15,30,15,0,-50],[30,40,30,6,0],[25,15,25,-3,20],[30,30,30,3,-20],[20,40,20,0,0]]},
-  {name:'KANION',desc:'Ciasno między skałami',theme:THEMES.kanion,diff:1.08,parts:[
+  {name:'CANYON',desc:'A tight road between the rocks',theme:THEMES.kanion,diff:1.08,parts:[
     [20,40,20,0,0],[25,30,25,5,-20],[25,20,25,-4,20],[25,20,25,4,-20],[10,30,10,0,30],[30,50,30,6,0],
     [25,20,25,-5,-30],[25,20,25,5,30],[10,40,10,0,-40],[30,40,30,4,0],[20,20,20,-3,20],[25,25,25,3,0],[20,40,20,0,0]]},
-  {name:'JESIENNY PARK',desc:'Płynne zakręty w lewo',theme:THEMES.jesien,diff:1.09,parts:[
+  {name:'AUTUMN PARK',desc:'Smooth left turns',theme:THEMES.jesien,diff:1.09,parts:[
     [20,50,20,0,0],[35,40,35,-4,20],[10,20,10,0,-20],[30,30,30,-5,0],[30,30,30,5,25],[30,60,30,-6,-25],
     [10,30,10,0,30],[25,15,25,4,0],[30,40,30,-5,-30],[10,30,10,0,20],[25,25,25,-3,0],[20,40,20,0,0]]},
-  {name:'WULKAN',desc:'Strome górki i nawroty',theme:THEMES.wulkan,diff:1.10,parts:[
+  {name:'VOLCANO',desc:'Steep hills and hairpin turns',theme:THEMES.wulkan,diff:1.10,parts:[
     [20,40,20,0,0],[30,30,30,6,50],[10,20,10,0,-50],[30,25,30,-6,40],[30,60,30,6,-40],[10,30,10,0,60],
     [25,25,25,5,-60],[25,25,25,-5,30],[30,40,30,6,0],[10,30,10,0,-30],[20,20,20,-4,20],[30,30,30,4,0],[20,40,20,0,0]]},
-  {name:'KSIĘŻYC',desc:'Księżycowy pył. Trochę ślisko',theme:THEMES.ksiezyc,diff:1.11,parts:[
+  {name:'MOON',desc:'Moon dust. A bit slippery',theme:THEMES.ksiezyc,diff:1.11,parts:[
     [20,60,20,0,0],[40,60,40,-4,30],[25,15,25,6,-30],[25,15,25,-6,0],[10,40,10,0,40],[30,40,30,-6,-40],
     [25,20,25,5,20],[30,50,30,-5,0],[10,30,10,0,-20],[20,20,20,4,30],[30,40,30,-5,0],[20,40,20,0,0]]},
-  {name:'CUKIERKOWO',desc:'Ostatnia trasa. Zakręt za zakrętem',theme:THEMES.cukierki,diff:1.12,parts:[
+  {name:'CANDY TOWN',desc:'Turn after turn after turn',theme:THEMES.cukierki,diff:1.12,parts:[
     [20,40,20,0,0],[20,25,20,6,20],[20,20,20,-6,-20],[20,20,20,6,30],[20,20,20,-6,-30],[30,50,30,6,0],
     [10,30,10,0,40],[25,30,25,5,-40],[25,15,25,-5,0],[30,40,30,6,30],[10,20,10,0,-30],[20,20,20,-4,0],
     [30,30,30,5,20],[20,40,20,0,0]]},
 ];
 // long tracks: two short layouts that turn the same way, joined into one lap (about twice as long)
-[['WIELKA PĘTLA','Długa trasa przez las',THEMES.las,1,0,4],
- ['MARATON PUSTYNNY','Długa trasa. Dużo zakrętów w lewo',THEMES.pustynia,1.05,1,6],
- ['NOCNY MARATON','Najdłuższa i najtrudniejsza',THEMES.miasto,1.1,3,7]]
+[['GRAND LOOP','A long track through the forest',THEMES.las,1,0,4],
+ ['DESERT MARATHON','A long track. Many left turns',THEMES.pustynia,1.05,1,6],
+ ['NIGHT MARATHON','The longest and the hardest',THEMES.miasto,1.1,3,7]]
   .forEach(([name,desc,theme,diff,a,b])=>TRACKS.push({name,desc,theme,diff,parts:[...TRACKS[a].parts,...TRACKS[b].parts]}));
 let segs=[], TL=0, tr=null;
 const lastY=()=>segs.length?segs[segs.length-1].p2.y:0;
@@ -266,7 +268,8 @@ function road(enter,hold,leave,curve,hill){
 function build(t,idx){
   segs=[]; seed=7+idx;
   // the last part goes back to height 0 so the lap closes
-  t.parts.forEach((p,i)=>road(p[0],p[1],p[2],p[3],i===t.parts.length-1?-lastY()/SEG:p[4]));
+  const r=v=>Math.round(v*STRETCH);
+  t.parts.forEach((p,i)=>road(r(p[0]),r(p[1]),r(p[2]),p[3],i===t.parts.length-1?-lastY()/SEG:p[4]*STRETCH));
   const n=segs.length;
   segs[5].finish=segs[6].finish=true;
   for(const [s,every,a,b,both] of t.theme.deco)
@@ -298,14 +301,14 @@ const findSeg=z=>segs[Math.max(0,Math.floor(z/SEG))%segs.length];
 // ---------- cars to choose ----------
 // st = bars in the menu: speed, acceleration, steering, off-road
 const CARS=[
-  {name:'ISKRA',   desc:'Dobra we wszystkim',              body:'#d22',dark:'#711',type:'std',   max:12200,acc:1.0, turn:1.0, off:1.0, st:[3,3,3,2]},
-  {name:'BYK',     desc:'Bardzo szybki, ale ciężko skręca',body:'#e90',dark:'#850',type:'muscle',max:13200,acc:0.85,turn:0.8, off:0.9, st:[4,2,1,2]},
-  {name:'STRZAŁA', desc:'Szybko rusza i lekko skręca',     body:'#28d',dark:'#125',type:'sport', max:11900,acc:1.35,turn:1.25,off:0.7, st:[2,4,4,1]},
-  {name:'KOLOS',   desc:'Wolniejszy, ale dobry poza drogą',body:'#3a4',dark:'#152',type:'truck', max:11600,acc:0.95,turn:0.95,off:2.2, st:[2,3,3,5]},
-  {name:'BOLID',   desc:'Najszybszy. Poza drogą staje',    body:'#eee',dark:'#b22',type:'bolid', max:13800,acc:1.2, turn:1.05,off:0.35,st:[5,4,3,0]},
-  {name:'PCHEŁKA', desc:'Mała i zwinna, ale wolna',        body:'#fd3',dark:'#a80',type:'mini',  max:11200,acc:1.5, turn:1.45,off:1.0, st:[1,5,5,2]},
-  {name:'FURGON',  desc:'Ciężki. Rozpycha inne auta',      body:'#ccc',dark:'#667',type:'van',   max:11800,acc:0.8, turn:0.85,off:1.4, st:[2,1,2,3],ram:1},
-  {name:'RADIOWÓZ',desc:'Szybki i pewny na drodze',        body:'#223',dark:'#000',type:'police',max:12700,acc:1.1, turn:0.95,off:0.8, st:[4,3,3,2]},
+  {name:'SPARK',   desc:'Good at everything',              body:'#d22',dark:'#711',type:'std',   max:12200,acc:1.0, turn:1.0, off:1.0, st:[3,3,3,2]},
+  {name:'BULL',    desc:'Very fast, but hard to turn',     body:'#e90',dark:'#850',type:'muscle',max:13200,acc:0.85,turn:0.8, off:0.9, st:[4,2,1,2]},
+  {name:'ARROW',   desc:'Quick start and easy turning',    body:'#28d',dark:'#125',type:'sport', max:11900,acc:1.35,turn:1.25,off:0.7, st:[2,4,4,1]},
+  {name:'TITAN',   desc:'Slower, but good off the road',   body:'#3a4',dark:'#152',type:'truck', max:11600,acc:0.95,turn:0.95,off:2.2, st:[2,3,3,5]},
+  {name:'FORMULA', desc:'The fastest. Stops off the road', body:'#eee',dark:'#b22',type:'bolid', max:13800,acc:1.2, turn:1.05,off:0.35,st:[5,4,3,0]},
+  {name:'FLEA',    desc:'Small and nimble, but slow',      body:'#fd3',dark:'#a80',type:'mini',  max:11200,acc:1.5, turn:1.45,off:1.0, st:[1,5,5,2]},
+  {name:'VAN',     desc:'Heavy. Pushes other cars away',   body:'#ccc',dark:'#667',type:'van',   max:11800,acc:0.8, turn:0.85,off:1.4, st:[2,1,2,3],ram:1},
+  {name:'POLICE',  desc:'Fast and steady on the road',     body:'#223',dark:'#000',type:'police',max:12700,acc:1.1, turn:0.95,off:0.8, st:[4,3,3,2]},
 ];
 CARS.forEach(c=>c.imgs=[carSprite(c,-2),carSprite(c,0),carSprite(c,2)]);
 const TYPES=['muscle','sport','truck','mini','van','police','bolid','std'];
@@ -316,7 +319,7 @@ const RIV=[['#ddd','#777'],['#a3c','#515'],['#333','#000'],['#fd3','#a80'],['#2c
 let state='menu', sel=0, tsel=0, car=CARS[0], pos=0, px=0, speed=0, lap=0, time=0, count=0, place=1, skyOff=0, frame=0, steer=0;
 let cars=[], best={}, newRec=false;
 let nitro=100, nitroOn=false, pickFx=0, touchUsed=false;
-try{best=JSON.parse(localStorage.getItem('wyscigi-rekordy'))||{};}catch(e){}
+try{best=JSON.parse(localStorage.getItem('racing-records-2'))||{};}catch(e){}
 
 function setTrack(i){tsel=i; tr=TRACKS[i]; segs=tr.segs; TL=tr.TL; pos=0; skyOff=0;}
 setTrack(0);
@@ -517,7 +520,7 @@ function update(dt){
     if(lap>=LAPS){
       state='finish';
       const b=best[tsel]; newRec=!b||time<b.time;
-      if(newRec){best[tsel]={time,car:car.name};try{localStorage.setItem('wyscigi-rekordy',JSON.stringify(best));}catch(e){}}
+      if(newRec){best[tsel]={time,car:car.name};try{localStorage.setItem('racing-records-2',JSON.stringify(best));}catch(e){}}
     }
   }
 }
@@ -613,8 +616,8 @@ function hud(){
   h.clearRect(0,0,960,600);
   R(h,'#1c2b3a',0,504,960,96); R(h,'#4a6a8a',0,504,960,4); R(h,'#0d1620',0,596,960,4);
   const inGame=state!=='menu';
-  const vals=[['KM/H',Math.round(speed/50)],['OKRĄŻENIE',inGame?Math.min(lap+1,LAPS)+'/'+LAPS:'-'],
-              ['MIEJSCE',inGame?place+'/'+(RIVALS+1):'-'],['CZAS',inGame?fmt(time):'-'],['AUTO',car.name],['NITRO',null]];
+  const vals=[['KM/H',Math.round(speed/50)],['LAP',inGame?Math.min(lap+1,LAPS)+'/'+LAPS:'-'],
+              ['PLACE',inGame?place+'/'+(RIVALS+1):'-'],['TIME',inGame?fmt(time):'-'],['CAR',car.name],['NITRO',null]];
   vals.forEach((v,i)=>{
     const x=8+i*158;
     box(x,516,150,72);
@@ -629,37 +632,37 @@ function hud(){
 
   if(state==='menu'){
     R(h,'rgba(0,0,0,.6)',0,0,960,504);
-    T('WYŚCIGI',480,58,48,'#fd4');
+    T('RACING',480,58,48,'#fd4');
     const c=CARS[sel];
     h.drawImage(c.imgs[1],340,72,280,168);
     T('◄',285,170,50,'#fff'); T('►',675,170,50,'#fff');
     T(c.name,480,276,34,'#fff'); T(c.desc,480,302,18,'#8ac');
-    ['PRĘDKOŚĆ','START','SKRĘT','TEREN'].forEach((n,i)=>{
+    ['SPEED','ACCEL','TURN','OFF-ROAD'].forEach((n,i)=>{
       const x=150+i*170;
       T(n,x+70,328,14,'#8ac');
       for(let k=0;k<5;k++)R(h,k<c.st[i]?'#fd4':'#345',x+k*29,336,25,12);
     });
     box(180,366,600,64);
     T('▼',212,406,24,'#fff'); T('▲',748,406,24,'#fff');
-    T('TRASA '+(tsel+1)+'/'+TRACKS.length+': '+tr.name,480,394,24,'#fd4');
+    T('TRACK '+(tsel+1)+'/'+TRACKS.length+': '+tr.name,480,394,24,'#fd4');
     const b=best[tsel];
-    T(tr.desc+'  |  '+(b?'Rekord '+fmt(b.time)+' ('+b.car+')':'Brak rekordu'),480,418,14,'#8ac');
-    T('◄ ► auto     ▲ ▼ trasa     ENTER start',480,466,20,'#fff');
-    T(touchUsed?'Nitro: dotknij obu stron ekranu naraz. Zbieraj niebieskie butle!':'Nitro: SPACJA. Zbieraj niebieskie butle!',480,492,14,'#3cf');
+    T(tr.desc+'  |  '+(b?'Best '+fmt(b.time)+' ('+b.car+')':'No record yet'),480,418,14,'#8ac');
+    T('◄ ► car     ▲ ▼ track     ENTER start',480,466,20,'#fff');
+    T(touchUsed?'Nitro: touch both sides of the screen. Pick up the blue bottles!':'Nitro: SPACE. Pick up the blue bottles!',480,492,14,'#3cf');
   }
-  if(state==='count')T(count>.5?Math.ceil(count-.5):'START!',480,220,120,'#fd4');
-  if(state==='race'&&time<5)T(touchUsed?'Skręt: lewa/prawa strona   Nitro: obie strony naraz':'Strzałki: jazda   SPACJA: nitro   M: dźwięk',485,40,18,'#fff');
+  if(state==='count')T(count>.5?Math.ceil(count-.5):'GO!',480,220,120,'#fd4');
+  if(state==='race'&&time<5)T(touchUsed?'Steer: left/right side   Nitro: both sides':'Arrows: drive   SPACE: nitro   M: sound',485,40,18,'#fff');
   if(state==='race'&&pickFx>0)T('+ NITRO',480,130,36,'#3cf');
   if(state==='finish'){
     R(h,'rgba(0,0,0,.6)',0,0,960,504);
-    T(place===1?'WYGRANA!':'META!',480,170,90,'#fd4');
-    T('Miejsce '+place+' z '+(RIVALS+1),480,240,40,'#fff');
-    T('Czas '+fmt(time),480,290,40,'#fff');
-    if(newRec)T('NOWY REKORD TRASY!',480,330,24,'#fd4');
-    T(place===1?'ENTER - następna trasa':'ENTER - jeszcze raz',480,385,24,'#8ac');
+    T(place===1?'YOU WIN!':'FINISH!',480,170,90,'#fd4');
+    T('Place '+place+' of '+(RIVALS+1),480,240,40,'#fff');
+    T('Time '+fmt(time),480,290,40,'#fff');
+    if(newRec)T('NEW TRACK RECORD!',480,330,24,'#fd4');
+    T(place===1?'ENTER - next track':'ENTER - try again',480,385,24,'#8ac');
     T('ESC - menu',480,418,24,'#8ac');
   }
-  if(inGame){box(10,10,170,40);T('WYJŚCIE [ESC]',95,37,18,'#fd4');}
+  if(inGame){box(10,10,170,40);T('EXIT [ESC]',95,37,18,'#fd4');}
   minimap();
 }
 

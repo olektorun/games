@@ -25,6 +25,8 @@ g.imageSmoothingEnabled=false; h.imageSmoothingEnabled=false;
 
 const SEG=200, ROAD=2000, CAMH=1000, DEPTH=1/Math.tan(50*Math.PI/180);
 const PZ=CAMH*DEPTH, DRAW=160, LAPS=3, CARW=520, RIVALS=9;
+// cars are solid boxes: CARLEN long (world units), CARWID wide (road half-widths)
+const LANES=[-.7,0,.7], CARLEN=600, CARWID=.27;
 const lerp=(a,b,t)=>a+(b-a)*t, clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 let seed=7; const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
 
@@ -243,6 +245,11 @@ const TRACKS=[
     [10,30,10,0,40],[25,30,25,5,-40],[25,15,25,-5,0],[30,40,30,6,30],[10,20,10,0,-30],[20,20,20,-4,0],
     [30,30,30,5,20],[20,40,20,0,0]]},
 ];
+// long tracks: two short layouts that turn the same way, joined into one lap (about twice as long)
+[['WIELKA PĘTLA','Długa trasa przez las',THEMES.las,1,0,4],
+ ['MARATON PUSTYNNY','Długa trasa. Dużo zakrętów w lewo',THEMES.pustynia,1.05,1,6],
+ ['NOCNY MARATON','Najdłuższa i najtrudniejsza',THEMES.miasto,1.1,3,7]]
+  .forEach(([name,desc,theme,diff,a,b])=>TRACKS.push({name,desc,theme,diff,parts:[...TRACKS[a].parts,...TRACKS[b].parts]}));
 let segs=[], TL=0, tr=null;
 const lastY=()=>segs.length?segs[segs.length-1].p2.y:0;
 function addSeg(curve,y){
@@ -319,12 +326,24 @@ function start(){
   nitro=100; nitroOn=false; pickFx=0; resetPicks();
   cars=[];
   for(let i=0;i<RIVALS;i++){
-    const lane=[-.6,0,.6][i%3];
-    cars.push({z:PZ+(i+1)*SEG*3,o:lane,base:lane,speed:0,top:(9500+i*260)*tr.diff,lap:0,ph:rnd()*6,ghost:0,col:RIV[i].col,img:RIV[i].img});
+    const lane=LANES[i%3];
+    cars.push({z:PZ+(i+1)*SEG*3,o:lane,base:lane,speed:0,top:(9500+i*260)*tr.diff,lap:0,ph:rnd()*6,pdz:0,col:RIV[i].col,img:RIV[i].img});
   }
 }
 function resetPicks(){for(const s of segs)if(s.pick)s.pick.t=0;}
 function toMenu(){state='menu';cars=[];pos=0;nitroOn=false;resetPicks();}
+// distance along the track from a to b, the short way round (+ = b is ahead)
+function gap(a,b){let d=b-a;if(d<-TL/2)d+=TL;if(d>TL/2)d-=TL;return d;}
+// send a rival to the nearest lane that is clear of the thing at ox, and of the player when side by side
+function pickLane(c,ox){
+  const beside=Math.abs(gap((pos+PZ)%TL,c.z))<CARLEN;
+  let bestD=1e9;
+  for(const l of LANES){
+    if(Math.abs(l-ox)<.45||(beside&&Math.abs(l-px)<.45))continue;
+    const d=Math.abs(l-c.o);
+    if(d<bestD){bestD=d;c.base=l;}
+  }
+}
 function getPlace(){
   const mine=lap*TL+pos+PZ;
   return 1+cars.filter(c=>c.lap*TL+c.z>mine).length;
@@ -339,8 +358,8 @@ function act(code){
   if(state==='menu'){
     if(code==='ArrowLeft'||code==='KeyA')sel=(sel+CARS.length-1)%CARS.length;
     if(code==='ArrowRight'||code==='KeyD')sel=(sel+1)%CARS.length;
-    if(code==='ArrowUp'||code==='KeyW')setTrack((tsel+N-1)%N);
-    if(code==='ArrowDown'||code==='KeyS')setTrack((tsel+1)%N);
+    if(code==='ArrowUp'||code==='KeyW')setTrack((tsel+1)%N);       // up = next level
+    if(code==='ArrowDown'||code==='KeyS')setTrack((tsel+N-1)%N);
     if(go)start();
   }else if(code==='Escape')toMenu();
   else if(state==='finish'&&go){
@@ -362,7 +381,7 @@ const onExit=(fx,fy)=>fx<.2&&fy<.1;
 function tap(fx,fy){
   const x=fx*960, y=fy*600;
   if(state==='menu'){
-    if(y>366&&y<430)act(x<480?'ArrowUp':'ArrowDown');
+    if(y>366&&y<430)act(x<480?'ArrowDown':'ArrowUp');
     else act(x<320?'ArrowLeft':x>640?'ArrowRight':'Enter');
   }else if(onExit(fx,fy))act('Escape');
   else if(state==='finish')act('Enter');
@@ -378,7 +397,16 @@ wrap.addEventListener('touchend',e=>touch(e,0),{passive:false});
 wrap.addEventListener('mousedown',e=>tap(...frac(e)));
 
 // ---------- sound: one engine tone ----------
-let ac,osc,gain,mute=false;
+let ac,osc,gain,mute=false,shake=0;
+function bump(){
+  if(shake>0)return;   // one thump per hit, not one per frame
+  shake=.25;
+  if(!ac||mute)return;
+  const o=ac.createOscillator(), v=ac.createGain(), t=ac.currentTime;
+  o.type='square'; o.frequency.value=70;
+  v.gain.setValueAtTime(.12,t); v.gain.exponentialRampToValueAtTime(.001,t+.15);
+  o.connect(v); v.connect(ac.destination); o.start(t); o.stop(t+.15);
+}
 function audio(){
   if(ac)return;
   try{ac=new AudioContext();osc=ac.createOscillator();osc.type='sawtooth';gain=ac.createGain();gain.gain.value=0;
@@ -398,6 +426,7 @@ function update(dt){
   nitroOn=racing&&nitro>0&&!!(keys.Space||keys.ShiftLeft||keys.ShiftRight||both);
   if(nitroOn)nitro=Math.max(0,nitro-30*dt);
   if(pickFx>0)pickFx-=dt;
+  if(shake>0)shake-=dt;
 
   steer=left?-1:right?1:0;
   px+=steer*dt*2*sp*car.turn;
@@ -413,15 +442,6 @@ function update(dt){
     for(const s of ps.sprites)
       if(Math.abs(px-s.o)<.13+s.s.w/ROAD*.2){speed=Math.min(speed,car.max/8);pos=(ps.p1.z-PZ+TL)%TL;break;}
   }
-  for(const c of cars){
-    if(c.ghost>0){c.ghost-=dt;continue;}
-    let dz=c.z-(pos+PZ)%TL; if(dz<-TL/2)dz+=TL; if(dz>TL/2)dz-=TL;
-    if(dz>0&&dz<SEG*1.2&&speed>c.speed&&Math.abs(px-c.o)<.27){
-      // a heavy car pushes the rival to the side and drives on
-      if(car.ram){speed*=.93;c.ghost=1;c.base=clamp(c.base+(c.o>=px?.6:-.6),-.8,.8);}
-      else speed=c.speed*.7;
-    }
-  }
   px=clamp(px,-2.5,2.5);
   const top=car.max*(nitroOn?1.5:1);
   if(speed>top)speed=Math.max(top,speed-car.max*.4*dt);   // after nitro the extra speed fades out
@@ -436,11 +456,61 @@ function update(dt){
   if(pos>=TL){pos-=TL;if(racing)lap++;}
   skyOff+=ps.curve*sp*dt*40;
 
+  const myZ=(pos+PZ)%TL;
   for(const c of cars){
-    const target=c.top*(1-Math.abs(findSeg(c.z).curve)*.02);
-    c.speed+=Math.sign(target-c.speed)*2200*dt;
-    c.o+=(c.base+Math.sin(time*.4+c.ph)*.2-c.o)*Math.min(1,dt*5);
+    let target=c.top*(1-Math.abs(findSeg(c.z).curve)*.02);
+    // a slower car ahead in my lane: change lane, and hold back while it is close
+    for(const o of cars){
+      const d=gap(c.z,o.z);
+      if(o!==c&&d>0&&d<CARLEN*2.5&&Math.abs(o.o-c.o)<.4&&o.speed<c.speed){
+        pickLane(c,o.o);
+        if(d<CARLEN*1.2)target=Math.min(target,o.speed*.95);
+      }
+    }
+    // the same for me, but the crash code below does the stopping
+    const d=gap(c.z,myZ);
+    if(d>0&&d<CARLEN*2.5&&Math.abs(px-c.o)<.4&&speed<c.speed)pickLane(c,px);
+    c.speed+=clamp(target-c.speed,-5000*dt,2200*dt);
+    c.o+=(c.base+Math.sin(time*.4+c.ph)*.12-c.o)*Math.min(1,dt*5);
     c.z+=c.speed*dt; if(c.z>=TL){c.z-=TL;c.lap++;}
+  }
+  // ---- my car against the rivals: no driving through each other ----
+  // (done after everybody moved, so the picture never shows two cars inside each other)
+  for(const c of cars){
+    const dz=gap(myZ,c.z), lat=Math.abs(px-c.o);   // dz + = the rival is ahead of me
+    // very fast car: it was behind the rival last frame and is in front now, so it went through
+    const through=lat<CARWID&&c.pdz>0&&c.pdz<1500&&dz<=0;
+    const ahead=through||dz>0;
+    c.pdz=through?CARLEN:dz;
+    if(lat>=CARWID||(!through&&Math.abs(dz)>=CARLEN))continue;
+    // how deep the cars are inside each other, sideways and along the road; fix the smaller one
+    const penX=(CARWID-lat)*ROAD, penZ=ahead?CARLEN-dz:CARLEN+dz;
+    if(penX<penZ&&!through){
+      // side by side: push the two cars apart (a heavy car does not move, the rival does)
+      const dir=px>=c.o?1:-1, pen=CARWID-lat, mine=car.ram?0:.5;
+      px+=dir*pen*mine; c.o-=dir*pen*(1-mine); c.base=clamp(c.base-dir*pen*2,-.85,.85);
+      speed-=car.max*.15*dt;
+    }else if(ahead){
+      // I hit the rival from behind: I slow down, the rival gets a push
+      if(speed>c.speed){
+        const v=speed;
+        speed=car.ram?v*.97:c.speed*.9;
+        c.speed=Math.min(c.speed+(v-c.speed)*(car.ram?1:.5),c.top*1.3);
+        if(car.ram)c.base=clamp(c.base+(c.o>=px?.6:-.6),-.85,.85);
+        bump();
+      }
+      c.z+=penZ; if(c.z>=TL){c.z-=TL;c.lap++;}
+    }else{
+      // the rival hit me from behind: it slows down, I get a push, then it tries another lane
+      if(c.speed>speed){
+        const v=c.speed;
+        c.speed=speed*.9;
+        speed=Math.min(speed+(v-speed)*.3,car.max);
+        pickLane(c,px);
+        bump();
+      }
+      c.z-=penZ; if(c.z<0){c.z+=TL;c.lap--;}
+    }
   }
   if(racing){
     time+=dt; place=getPlace();
@@ -505,7 +575,8 @@ function render(){
     }
     if(s===ps&&state!=='menu'){
       const bounce=speed>500&&frame%6<3?1:0;
-      drawSprite(car.imgs[steer+1],CARW,DEPTH/PZ,W/2,VH-2+bounce,VH+9);
+      const sh=shake>0?(frame%4<2?2:-2):0;   // the car shakes after a hit
+      drawSprite(car.imgs[steer+1],CARW,DEPTH/PZ,W/2+sh,VH-2+bounce,VH+9);
       if(nitroOn){   // blue flames at the exhaust pipes
         const f=frame%4<2?1:0, fy=VH-11+bounce;
         for(const ex of car.type==='bolid'?[20]:[12,27]){
@@ -569,7 +640,7 @@ function hud(){
       for(let k=0;k<5;k++)R(h,k<c.st[i]?'#fd4':'#345',x+k*29,336,25,12);
     });
     box(180,366,600,64);
-    T('▲',212,406,24,'#fff'); T('▼',748,406,24,'#fff');
+    T('▼',212,406,24,'#fff'); T('▲',748,406,24,'#fff');
     T('TRASA '+(tsel+1)+'/'+TRACKS.length+': '+tr.name,480,394,24,'#fd4');
     const b=best[tsel];
     T(tr.desc+'  |  '+(b?'Rekord '+fmt(b.time)+' ('+b.car+')':'Brak rekordu'),480,418,14,'#8ac');

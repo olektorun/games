@@ -50,7 +50,9 @@ function tint(im,col){return spr(im.width,im.height,x=>{x.drawImage(im,0,0);x.gl
 function flip(im){return spr(im.width,im.height,x=>{x.translate(im.width,0);x.scale(-1,1);x.drawImage(im,0,0);});}
 
 // wall parts, 32 x 32
-const brick=x=>{R(x,'#b9a48c',0,0,32,32);for(let r=0;r<8;r++)for(let c=-1;c<4;c++)R(x,(r+c)%3?'#a8523a':'#96452f',c*8+(r%2?4:0)+1,r*4+1,7,3);};
+const bricks=(m,a,b)=>x=>{R(x,m,0,0,32,32);for(let r=0;r<8;r++)for(let c=-1;c<4;c++)R(x,(r+c)%3?a:b,c*8+(r%2?4:0)+1,r*4+1,7,3);};
+const brick=bricks('#b9a48c','#a8523a','#96452f'), brown=bricks('#8a7a6a','#6e4a3a','#5e3e30');
+const concrete=x=>{R(x,'#b6b7b2',0,0,32,32);R(x,'#a2a39e',0,0,32,1);R(x,'#a2a39e',0,16,32,1);R(x,'#c6c7c2',0,1,32,1);};
 const panel=x=>{R(x,'#aeb4bc',0,0,32,32);R(x,'#969ca6',0,0,32,1);R(x,'#969ca6',0,0,1,32);};
 const metal=x=>{R(x,'#7d8a84',0,0,32,32);for(let i=0;i<32;i+=4)R(x,'#6c7973',i,0,1,32);};
 const plaster=x=>{R(x,'#e4e6ea',0,0,32,32);R(x,'#cfd2d8',0,31,32,1);};
@@ -82,18 +84,21 @@ const WT=[null,
   [[mk(stone,pillars)],[mk(stone,pillars),mk(stone,W1)],[mk(stone,pillars,x=>cap(x,'#c9a227'))]],                                                 // 8 bank
   null,                                                                                                                                            // 9 door (see DT)
   [[mk(x=>R(x,'#3f8fbf',0,0,32,32))],[mk(x=>R(x,'#c4d6e8',0,0,32,32))],[mk(x=>R(x,'#b4cce6',0,0,32,32))]],                                        // 10 far sea and sky
-  pastel('#f2a6b8'), pastel('#8fd3c8'), pastel('#f6dc8a'),                                                                                         // 11 12 13 pastel houses
+  pastel('#f2a6b8'), pastel('#8fd3c8'), pastel('#f6dc8a'),                                                                                         // 11 12 13 pastel houses by the sea
+  [[mk(concrete),mk(concrete,W1)],[mk(concrete,W1),mk(concrete,W2),mk(concrete,W3)],[mk(concrete,W1,x=>cap(x,'#77787a')),mk(concrete,W2,x=>cap(x,'#77787a'))]],   // 14 concrete flats
+  [[mk(brown),mk(brown,W1)],[mk(brown,W1),mk(brown,W2)],[mk(brown,W1,x=>cap(x,'#3e2a20')),mk(brown,W2,x=>cap(x,'#3e2a20'))]],                         // 15 dark brick houses
 ];
 // DT[wall type] = the door of that kind of building
 const DT={1:mk(leaf('#6a4428','#7c5232')),2:mk(leaf('#4a7aa0','#8ec0e0')),3:mk(leaf('#555b58','#676d6a')),4:mk(leaf('#2456a8','#3a6cc0')),
-  7:mk(leaf('#e4e6ea','#d22')),8:mk(leaf('#c9a227','#e0bc4a')),11:mk(leaf('#f4f0e8','#d8d2c4')),12:mk(leaf('#f4f0e8','#d8d2c4')),13:mk(leaf('#f4f0e8','#d8d2c4'))};
+  7:mk(leaf('#e4e6ea','#d22')),8:mk(leaf('#c9a227','#e0bc4a')),11:mk(leaf('#f4f0e8','#d8d2c4')),12:mk(leaf('#f4f0e8','#d8d2c4')),13:mk(leaf('#f4f0e8','#d8d2c4')),
+  14:mk(leaf('#3a4a5a','#4a5c6e')),15:mk(leaf('#4a2e1c','#5c3a24'))};
 // floor parts, 16 x 16. FT[floor type]
 const speck=(x,a,b)=>{for(let i=0;i<14;i++)R(x,i%2?a:b,rnd()*16|0,rnd()*16|0,1,1);};
 const FT=[
   tex(16,x=>{R(x,'#4f9a4a',0,0,16,16);speck(x,'#63ad5a','#42863f');}),                          // 0 grass
   tex(16,x=>{R(x,'#6a6c74',0,0,16,16);speck(x,'#74767e','#606269');}),                          // 1 road
   tex(16,x=>{R(x,'#b4b0a8',0,0,16,16);R(x,'#9c988f',0,0,16,1);R(x,'#9c988f',0,0,1,16);R(x,'#9c988f',0,8,16,1);R(x,'#9c988f',8,0,1,16);}), // 2 pavement
-  tex(16,x=>{R(x,'#c9b99a',0,0,16,16);R(x,'#b9a888',0,0,8,8);R(x,'#b9a888',8,8,8,8);}),         // 3 square
+  tex(16,x=>{R(x,'#a9aab0',0,0,16,16);R(x,'#9b9ca3',0,0,8,8);R(x,'#9b9ca3',8,8,8,8);}),         // 3 square
   tex(16,x=>{R(x,'#72747c',0,0,16,16);speck(x,'#7c7e86','#686a72');R(x,'#e8e8e8',0,0,1,16);}), // 4 car park
   tex(16,x=>{R(x,'#6a6c74',0,0,16,16);speck(x,'#74767e','#606269');R(x,'#e8d870',7,2,2,9);}),  // 5 road, line down
   tex(16,x=>{R(x,'#6a6c74',0,0,16,16);speck(x,'#74767e','#606269');R(x,'#e8d870',2,7,9,2);}),  // 6 road, line across
@@ -262,7 +267,7 @@ function put(k,x,y){
 // a building you can walk into: walls around, a room inside, a door in the middle of one side (N, S, W or E)
 function house(x0,y0,w,hh,t,side,special){
   rect(x0,y0,w,hh,t);
-  const fl=t===2||t===4||t===7||t===8?9:8;
+  const fl=t===2||t===4||t===7||t===8||t===14?9:8;
   for(let y=y0+1;y<y0+hh-1;y++)for(let x=x0+1;x<x0+w-1;x++){map[at(x,y)]=0;flr[at(x,y)]=fl;}
   const mx=x0+(w>>1), my=y0+(hh>>1);
   const [dx,dy,ox,oy]=side==='N'?[mx,y0,mx,y0-1]:side==='S'?[mx,y0+hh-1,mx,y0+hh]:side==='W'?[x0,my,x0-1,my]:[x0+w-1,my,x0+w,my];
@@ -279,15 +284,17 @@ function buildMap(){
     flr[i]=rx&&ry?1:rx?(midRoad(x)?5:1):ry?(midRoad(y)?6:1):0;
     if(y>121)flr[i]=y>123?SEA:SAND;   // the south edge is a beach and the sea
   }
-  const PAL=[1,11,12,13,1,12]; let n=0;
+  let n=0;
   BL.forEach((y0,by)=>BL.forEach((x0,bx)=>{
+    // offices and concrete in the north, brick in the middle, pastel houses and palms only next to the beach
+    const PAL=by<2?[2,14,2,15,14,1]:by<5?[1,15,14,1,15,2]:[11,12,13,11,12,13], sea=by>=5;
     const kind=CITY[by][bx], t=PAL[n++%PAL.length];
     const inside=()=>[x0+1+(rnd()*11|0),y0+1+(rnd()*11|0)];
     floorRect(x0,y0,13,13,2);
     if(kind==='G'){
       floorRect(x0+1,y0+1,11,11,0);
       if(bx!==3){JOBSPOTS.push([x0+6.5,y0+6.5]);reserved.add(at(x0+6,y0+6));}
-      for(let k=0;k<12;k++)put(rnd()<.5?K.leafy:rnd()<.5?K.palm:K.pine,...inside());
+      for(let k=0;k<12;k++)put(rnd()<.6?K.leafy:K.pine,...inside());
       for(let k=0;k<6;k++)put(K.bush,...inside());
       for(let k=0;k<3;k++)put(K.bench,...inside());
     }else if(kind==='b'){
@@ -298,7 +305,7 @@ function buildMap(){
     }else{
       floorRect(x0+1,y0+1,11,11,3);
       if(kind==='T'||kind==='B'||kind==='H'){
-        const tt=kind==='B'?8:kind==='H'?7:n%2?2:t;
+        const tt=kind==='B'?8:kind==='H'?7:t;
         house(x0+2,y0+2,9,9,tt,'S',kind==='B'?'bank':kind==='H'?'hospital':undefined);
         for(let x=x0+3;x<=x0+9;x++)if(x!==x0+4&&x!==x0+8)map[at(x,y0+6)]=tt;   // a wall across the middle with two gaps: a front room and a back room
         put(K.plant,x0+3,y0+9);put(K.plant,x0+9,y0+9);
@@ -319,7 +326,7 @@ function buildMap(){
       }
       if(kind==='E'){
         house(x0+1,y0+1,11,4,t,'N');house(x0+1,y0+5,4,7,t,'W');floorRect(x0+5,y0+5,7,7,0);
-        put(K.leafy,x0+7,y0+7);put(K.palm,x0+10,y0+9);put(K.bench,x0+8,y0+10);put(K.bush,x0+10,y0+6);
+        put(K.leafy,x0+7,y0+7);put(sea?K.palm:K.pine,x0+10,y0+9);put(K.bench,x0+8,y0+10);put(K.bush,x0+10,y0+6);
       }
       if(kind==='D'){
         house(x0+1,y0+1,11,4,3,'S');house(x0+1,y0+8,11,4,3,'N');floorRect(x0+1,y0+5,11,3,4);
@@ -328,13 +335,13 @@ function buildMap(){
       }
     }
     for(const [cx,cy] of [[0,0],[12,0],[0,12],[12,12]])put(K.lamp,x0+cx,y0+cy);
-    for(const [cx,cy] of [[3,0],[9,0],[3,12],[9,12],[0,3],[0,9],[12,3],[12,9]])if(rnd()<.6)put(K.palm,x0+cx,y0+cy);   // palms along the streets
+    for(const [cx,cy] of [[3,0],[9,0],[3,12],[9,12],[0,3],[0,9],[12,3],[12,9]])if(rnd()<(sea?.7:.3))put(sea?K.palm:K.leafy,x0+cx,y0+cy);   // trees along the streets, palms by the sea
   }));
   // a green belt around the city (the south side is the beach)
   for(let y=1;y<122;y++)for(let x=1;x<N-1;x++)
     if((x<7||y<7||x>121)&&!onRoad(x)&&!onRoad(y)){
       const r=rnd();
-      if(r<.07)put(r<.025?K.pine:r<.05?K.leafy:K.palm,x,y); else if(r<.1)put(K.bush,x,y);
+      if(r<.07)put(y>100?K.palm:r<.035?K.pine:K.leafy,x,y); else if(r<.1)put(K.bush,x,y);
     }
   for(let x=1;x<N-1;x++)if(rnd()<.2)put(rnd()<.6?K.palm:K.parasol,x,122+(rnd()*2|0));
   // cars parked on the pavement next to the streets (the road lanes stay free for traffic)
@@ -357,8 +364,8 @@ function buildMap(){
 }
 buildMap();
 // small picture of the map for the corner of the screen
-const WCOL=[0,'#7a4a3a','#8a9098','#66706c','#2456a8','#1f4a26','#bbb','#f4f4f4','#c9a227','#fff','#3f8fbf','#e08a9c','#6dbdb0','#e0c468'];
-const FCOL=['#3f7f3c','#555860','#9c988f','#a89878','#5d6068','#555860','#555860','#2f86c8','#8a7a6a','#aab4c0','#e8d49a'];
+const WCOL=[0,'#7a4a3a','#8a9098','#66706c','#2456a8','#1f4a26','#bbb','#f4f4f4','#c9a227','#fff','#3f8fbf','#e08a9c','#6dbdb0','#e0c468','#9a9b96','#6e4a3a'];
+const FCOL=['#3f7f3c','#555860','#9c988f','#8f9096','#5d6068','#555860','#555860','#2f86c8','#8a7a6a','#aab4c0','#e8d49a'];
 const mini=spr(N,N,x=>{for(let y=0;y<N;y++)for(let i=0;i<N;i++)R(x,map[at(i,y)]?WCOL[map[at(i,y)]]:FCOL[flr[at(i,y)]],i,y,1,1);});
 
 // ---------- moving around ----------

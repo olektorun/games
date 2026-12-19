@@ -30,6 +30,7 @@ const N=128;                             // the map is N x N cells, one cell is 
 const PLANE=.8, PROJ=W/2/PLANE;          // field of view; PROJ = pixels per unit at distance 1
 const CAMH=.62, WALLH=3, CEIL=1.35, FOG=[205,185,170];   // CEIL = height of the ceiling in a room
 const DOOR=9, SEA=7, SAND=10;            // DOOR is a wall type, SEA and SAND are floor types
+const DJ=.19, DL=1-2*DJ;                 // a door cell: wall of width DJ on both sides, the door leaf of width DL between them
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 let seed=1234; const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
 const rgb=(r,gr,b)=>(255<<24|b<<16|gr<<8|r)>>>0;
@@ -163,14 +164,16 @@ const PL=[0,1,2].map(w=>({walk:[0,1,2].map(s=>playerImg(w,s,false)),atk:playerIm
 
 // other people: seen from the front. k = colours. Police have a cap or a helmet, the rest have hair.
 // pose 0 = walking, 1 = aiming, 2 = shooting, 3 = on the phone
-function personImg(k,pose,step){
+function personImg(k,pose,step,back){
   return spr(28,40,x=>{
     const l1=step===1?2:0, l2=step===2?2:0, a1=step===1?1:0, a2=step===2?1:0;
     R(x,'rgba(0,0,0,.35)',7,38,14,2);
     R(x,k.legs,10,25,4,12-l1);R(x,'#111',10,37-l1,4,2);R(x,k.legs,15,25,4,12-l2);R(x,'#111',15,37-l2,4,2);
     R(x,k.body,9,12,10,13);R(x,k.dark,13,12,2,11);
     if(!k.hair){R(x,'#fd3',16,14,2,2);R(x,'#111',9,23,10,2);R(x,'#cc3',13,23,2,2);}
-    R(x,k.skin,11,6,6,6);R(x,'#111',12,8,1,1);R(x,'#111',15,8,1,1);
+    R(x,k.skin,11,6,6,6);
+    if(back){R(x,k.hair||k.hat,11,6,6,4);R(x,k.body,16,14,2,2);R(x,k.dark,13,12,2,11);}   // from behind: no face, no badge
+    else{R(x,'#111',12,8,1,1);R(x,'#111',15,8,1,1);}
     if(k.hair){R(x,k.hair,10,3,8,4);R(x,k.hair,10,6,1,3);R(x,k.hair,17,6,1,3);}
     else if(k.helmet){R(x,k.hat,10,2,8,6);R(x,'#7ac',11,7,6,2);}
     else{R(x,k.hat,10,3,8,3);R(x,'#111',9,6,10,1);R(x,'#fd3',13,4,2,1);}
@@ -186,7 +189,7 @@ function personImg(k,pose,step){
   });
 }
 function personDown(k){return spr(36,10,x=>{R(x,'rgba(0,0,0,.3)',1,8,34,2);R(x,k.legs,0,4,10,5);R(x,k.body,9,3,18,6);R(x,k.skin,27,3,5,5);R(x,k.hair||k.hat,31,2,3,7);});}
-const people=k=>{const walk=[0,1,2].map(s=>personImg(k,0,s));return{walk,aim:personImg(k,1,0),fire:personImg(k,2,0),call:personImg(k,3,0),hurt:tint(walk[0],'rgba(255,255,255,.7)'),down:personDown(k)};};
+const people=k=>{const walk=[0,1,2].map(s=>personImg(k,0,s));return{walk,back:[0,1,2].map(s=>personImg(k,0,s,true)),aim:personImg(k,1,0),fire:personImg(k,2,0),call:personImg(k,3,0),hurt:tint(walk[0],'rgba(255,255,255,.7)'),down:personDown(k)};};
 const COPS=[{body:'#2a5cc0',dark:'#1e428a',legs:'#1a2a50',skin:'#e8b890',hat:'#1a2a50'},
             {body:'#3a3f48',dark:'#22262c',legs:'#22262c',skin:'#e8b890',hat:'#22262c',helmet:1}].map(people);
 const PEDS=[{body:'#c44',dark:'#922',legs:'#345',skin:'#e8b890',hair:'#421'},{body:'#4a4',dark:'#272',legs:'#543',skin:'#b07848',hair:'#111'},
@@ -242,24 +245,25 @@ const K={
   lamp:{im:spr(12,40,x=>{R(x,'#556',5,5,2,33);R(x,'#556',2,3,8,2);R(x,'#ffc',3,5,6,2);R(x,'#334',4,37,4,3);}),h:1.9,r:.15,soft:1},
   crate:{im:spr(14,12,x=>{R(x,'#a67c42',0,0,14,12);R(x,'#7c5a2c',0,0,14,1);R(x,'#7c5a2c',0,11,14,1);R(x,'#7c5a2c',0,0,1,12);R(x,'#7c5a2c',13,0,1,12);R(x,'#7c5a2c',2,5,10,2);}),h:.5,r:.3,soft:1},
   barrel:{im:spr(10,14,x=>{R(x,'#b33',1,0,8,14);R(x,'#d55',2,0,2,14);R(x,'#822',1,3,8,1);R(x,'#822',1,10,8,1);}),h:.48,r:.22,soft:1},
-  bench:{im:spr(20,9,x=>{R(x,'#8a5a30',0,0,20,2);R(x,'#8a5a30',0,4,20,2);R(x,'#444',2,2,2,7);R(x,'#444',16,2,2,7);}),h:.36,r:.3,soft:1},
+  bench:{im:spr(20,9,x=>{R(x,'#8a5a30',0,0,20,2);R(x,'#8a5a30',0,4,20,2);R(x,'#444',2,2,2,7);R(x,'#444',16,2,2,7);}),h:.36,r:.3,soft:1,dp:0.35},
   parasol:{im:spr(20,20,x=>{R(x,'#ddd',9,6,2,14);R(x,'#e33',1,4,18,3);R(x,'#e33',4,2,12,2);R(x,'#e33',7,0,6,2);R(x,'#fff',5,2,3,5);R(x,'#fff',12,2,3,5);}),h:1.1,r:.15,soft:1},
   plant:{im:spr(12,18,x=>{R(x,'#8a4a2a',3,12,6,6);R(x,'#2a9a4a',1,2,10,10);R(x,'#3bb85c',3,0,6,6);}),h:.55,r:.2,soft:1},
   // furniture for the rooms
-  bed:{im:spr(26,12,x=>{R(x,'#6a4428',0,2,2,10);R(x,'#6a4428',24,6,2,6);R(x,'#4a2e1c',2,9,22,2);R(x,'#eee',2,5,22,4);R(x,'#c44',9,4,15,5);R(x,'#fff',3,3,6,3);}),h:.42,r:.4},
-  hbed:{im:spr(26,12,x=>{R(x,'#aab',0,2,2,10);R(x,'#aab',24,6,2,6);R(x,'#889',2,9,22,2);R(x,'#fff',2,5,22,4);R(x,'#8cd',9,4,15,5);R(x,'#eef',3,3,6,3);}),h:.42,r:.4},
-  sofa:{im:spr(24,12,x=>{R(x,'#356',0,3,24,7);R(x,'#467',2,1,20,5);R(x,'#245',0,2,3,8);R(x,'#245',21,2,3,8);R(x,'#222',2,10,2,2);R(x,'#222',20,10,2,2);}),h:.42,r:.4},
-  table:{im:spr(18,11,x=>{R(x,'#8a5a30',0,2,18,3);R(x,'#6a4428',2,5,2,6);R(x,'#6a4428',14,5,2,6);R(x,'#eee',5,0,3,2);R(x,'#c33',10,0,3,2);}),h:.38,r:.32},
+  bed:{im:spr(26,12,x=>{R(x,'#6a4428',0,2,2,10);R(x,'#6a4428',24,6,2,6);R(x,'#4a2e1c',2,9,22,2);R(x,'#eee',2,5,22,4);R(x,'#c44',9,4,15,5);R(x,'#fff',3,3,6,3);}),h:.42,r:.4,dp:0.5},
+  hbed:{im:spr(26,12,x=>{R(x,'#aab',0,2,2,10);R(x,'#aab',24,6,2,6);R(x,'#889',2,9,22,2);R(x,'#fff',2,5,22,4);R(x,'#8cd',9,4,15,5);R(x,'#eef',3,3,6,3);}),h:.42,r:.4,dp:0.5},
+  sofa:{im:spr(24,12,x=>{R(x,'#356',0,3,24,7);R(x,'#467',2,1,20,5);R(x,'#245',0,2,3,8);R(x,'#245',21,2,3,8);R(x,'#222',2,10,2,2);R(x,'#222',20,10,2,2);}),h:.42,r:.4,dp:0.45},
+  table:{im:spr(18,11,x=>{R(x,'#8a5a30',0,2,18,3);R(x,'#6a4428',2,5,2,6);R(x,'#6a4428',14,5,2,6);R(x,'#eee',5,0,3,2);R(x,'#c33',10,0,3,2);}),h:.38,r:.32,dp:0.7},
   tv:{im:spr(16,16,x=>{R(x,'#4a2e1c',1,10,14,6);R(x,'#111',0,0,16,10);R(x,'#3ad',1,1,14,8);R(x,'#8ef',3,2,5,3);R(x,'#fd3',10,5,3,3);}),h:.6,r:.28},
   wardrobe:{im:spr(14,26,x=>{R(x,'#6a4428',0,0,14,26);R(x,'#7c5232',1,1,5,24);R(x,'#7c5232',8,1,5,24);R(x,'#fd3',6,12,2,3);}),h:1.05,r:.3},
   locker:{im:spr(14,26,x=>{R(x,'#6a7480',0,0,14,26);R(x,'#7c8894',1,1,5,24);R(x,'#7c8894',8,1,5,24);R(x,'#333',3,4,2,1);R(x,'#333',10,4,2,1);}),h:1.05,r:.3},
   fridge:{im:spr(10,22,x=>{R(x,'#e8eef2',0,0,10,22);R(x,'#aab',0,7,10,1);R(x,'#889',8,2,1,4);R(x,'#889',8,9,1,6);}),h:.95,r:.26},
-  desk:{im:spr(20,14,x=>{R(x,'#8a6a48',0,6,20,3);R(x,'#6a4a30',1,9,2,5);R(x,'#6a4a30',17,9,2,5);R(x,'#222',6,0,8,6);R(x,'#7cf',7,1,6,4);R(x,'#444',9,6,2,1);}),h:.55,r:.34},
-  counter:{im:spr(24,12,x=>{R(x,'#555b62',0,2,24,10);R(x,'#8a9098',0,0,24,3);R(x,'#333',4,5,16,5);R(x,'#fd3',6,6,3,2);R(x,'#aaa',12,6,6,2);}),h:.5,r:.4},
+  desk:{im:spr(20,14,x=>{R(x,'#8a6a48',0,6,20,3);R(x,'#6a4a30',1,9,2,5);R(x,'#6a4a30',17,9,2,5);R(x,'#222',6,0,8,6);R(x,'#7cf',7,1,6,4);R(x,'#444',9,6,2,1);}),h:.55,r:.34,dp:0.5},
+  counter:{im:spr(24,12,x=>{R(x,'#555b62',0,2,24,10);R(x,'#8a9098',0,0,24,3);R(x,'#333',4,5,16,5);R(x,'#fd3',6,6,3,2);R(x,'#aaa',12,6,6,2);}),h:.5,r:.4,dp:0.35},
   safe:{im:spr(16,18,x=>{R(x,'#5a6068',0,0,16,18);R(x,'#7a8088',1,1,14,16);R(x,'#333',7,7,3,3);R(x,'#c9a227',11,8,2,2);R(x,'#444',2,2,1,14);}),h:.8,r:.34},
 };
 // a tall light that marks a place
 function beacon(c){return spr(6,48,x=>{for(let y=0;y<48;y++)R(x,`rgba(${c},${(.12+.6*y/48).toFixed(2)})`,0,y,6,1);R(x,`rgba(${c},.95)`,0,45,6,3);});}
+for(const k of Object.values(K))if(k.dp)k.imL=flip(k.im);   // the same picture the other way round
 const IM={
   ammo:spr(12,10,x=>{R(x,'#3d5a2e',0,2,12,8);R(x,'#56803f',0,2,12,2);R(x,'#fd3',4,5,4,3);}),
   med:spr(12,10,x=>{R(x,'#eee',0,1,12,9);R(x,'#d22',5,2,2,7);R(x,'#d22',2,5,8,2);}),
@@ -293,7 +297,7 @@ function floorRect(x0,y0,w,hh,f){for(let y=y0;y<y0+hh;y++)for(let x=x0;x<x0+w;x+
 function put(k,x,y,indoor){
   const i=at(x,y); if(map[i]||objAt[i]||reserved.has(i)||flr[i]===SEA)return;
   if(!indoor&&(flr[i]===8||flr[i]===9))return;   // no trees inside the houses
-  const o={k,x:x+.5+(rnd()-.5)*.4,y:y+.5+(rnd()-.5)*.4,broken:false};
+  const o={k,x:x+.5+(rnd()-.5)*.4,y:y+.5+(rnd()-.5)*.4,broken:false,a:(rnd()*4|0)*Math.PI/2};   // a = the way it faces
   objs.push(o); if(k.r)objAt[i]=o;
 }
 // a building you can walk into: walls around, a room inside, a door in the middle of one side (N, S, W or E)
@@ -489,15 +493,14 @@ function buildFlow(x,y){
     for(const n of [c-1,c+1,c-N,c+N])if(flow[n]<0&&(!map[n]||map[n]===DOOR)&&!objAt[n]&&flr[n]!==SEA){flow[n]=d;queue[qt++]=n;}
   }
 }
-// doors: E opens and closes them, they close alone after a while
+// doors: E opens and closes them
 function openDoor(i){const d=doorAt.get(i);if(!d)return;if(!d.want)tone(170,.2,'sawtooth',.04,90);d.want=1;d.t=4;}
 function updateDoors(dt){
   for(const d of doors){
-    if(d.want||door[d.i]>0){
-      // never shut on somebody who stands in the doorway, also not when E was pressed to close it
+    // Doors stay the way they were left: they never close alone. One rule: a door does not shut on somebody who stands in it.
+    if(!d.want&&door[d.i]>0){
       const busy=e=>Math.abs(e.x-d.x-.5)<.9&&Math.abs(e.y-d.y-.5)<.9;
-      if((!P.car&&busy(P))||cops.some(busy)||peds.some(busy)){d.want=1;d.t=Math.max(d.t,1);}
-      else if(d.want){d.t-=dt;if(d.t<=0)d.want=0;}
+      if((!P.car&&busy(P))||cops.some(busy)||peds.some(busy))d.want=1;
     }
     if(door[d.i]!==d.want)door[d.i]=clamp(door[d.i]+(d.want?1:-1)*dt*2.5,0,1);
   }
@@ -529,11 +532,11 @@ function freeCell(minD,pave,maxD){
 }
 function newCop(swat,alert,minD,x,y){
   if(x===undefined)[x,y]=freeCell(minD,false,50);
-  cops.push({x,y,swat,alert,hp:swat?4:2,state:'walk',t:1+Math.random(),walk:0,hurt:0,dead:0,gone:false,see:false,pose:'walk',tx:x,ty:y,wt:0,stuck:0,side:0,sa:0});
+  cops.push({x,y,swat,alert,hp:swat?4:2,state:'walk',t:1+Math.random(),walk:0,hurt:0,dead:0,gone:false,see:false,pose:'walk',tx:x,ty:y,wt:0,stuck:0,side:0,sa:0,hx:0,hy:1});
 }
 function newPed(x,y,flee){
   if(x===undefined)[x,y]=freeCell(12,true,45);
-  peds.push({ped:true,x,y,k:Math.random()*PEDS.length|0,tx:x,ty:y,wt:0,walk:0,flee:flee||0,call:0,report:0,dead:0,gone:false});
+  peds.push({ped:true,x,y,k:Math.random()*PEDS.length|0,tx:x,ty:y,wt:0,walk:0,flee:flee||0,call:0,report:0,dead:0,gone:false,hx:0,hy:1});
 }
 function newPick(k,x,y){if(x===undefined)[x,y]=freeCell(4,true,60);picks.push({k,x,y});}
 function newCar(x,y,a,k){return{x,y,a,v:0,k,ai:0,d:0,band:0,nd:-1,turnAt:0,wait:0,ramT:0,hp:5,smokeT:0,wreck:false,gone:0,sink:0};}   // ai: 0 parked, 1 traffic, 2 police
@@ -928,7 +931,7 @@ function marks(){
   else if(j.type==='bank'){if(j.step<2)m.push({k:'goal',x:SPOT.bank[0],y:SPOT.bank[1]});}
   else m.push({k:'goal',x:j.cps[j.step].x,y:j.cps[j.step].y});
   for(const s of SPOT.guns)m.push({k:'guns',x:s.out[0],y:s.out[1]},{k:'guns',x:s.in[0],y:s.in[1],hide:1});
-  m.push({k:'paint',x:SPOT.paint[0],y:SPOT.paint[1]},{k:'home',x:SPOT.start[0],y:SPOT.start[1]});
+  m.push({k:'paint',x:SPOT.paint[0],y:SPOT.paint[1]},{k:'home',x:SPOT.start[0]+1,y:SPOT.start[1]});
   return m;
 }
 function updateShops(dt){
@@ -1063,6 +1066,12 @@ function bang(d,v){
 }
 
 // ---------- update ----------
+// run the update of one person and remember which way they walked (hx, hy)
+function step(fn,e,dt){
+  const x0=e.x, y0=e.y; fn(e,dt);
+  const dx=e.x-x0, dy=e.y-y0, l=Math.hypot(dx,dy);
+  if(l>.004){e.hx=dx/l;e.hy=dy/l;}
+}
 function setCam(dt){
   dirX=Math.cos(P.a); dirY=Math.sin(P.a); rightX=-dirY; rightY=dirX;
   hor=Math.round(HOR+pitch);
@@ -1171,7 +1180,7 @@ function updatePed(p,dt){
 }
 function update(dt){
   time+=dt; bumpT-=dt;
-  if(state==='title'){clock=(clock+dt/25)%24;P.a+=dt*.25;setCam(dt);updateCars(dt);for(const p of peds)updatePed(p,dt);return;}
+  if(state==='title'){clock=(clock+dt/25)%24;P.a+=dt*.25;setCam(dt);updateCars(dt);for(const p of peds)step(updatePed,p,dt);return;}
   if(state==='down'){down.t-=dt;setCam(dt);if(down.t<=0)wakeUp();return;}
   if(state==='brief'||state==='pause')return;
 
@@ -1223,7 +1232,7 @@ function update(dt){
   // --- everybody else ---
   flowT-=dt; if(flowT<=0){flowT=.35;buildFlow(lastX,lastY);}
   seenNow=false;
-  for(const c of cops)updateCop(c,dt);
+  for(const c of cops)step(updateCop,c,dt);
   if(state!=='play')return;   // arrested or knocked out in this frame
   for(let i=0;i<cops.length;i++){
     const a=cops[i]; if(a.dead)continue;
@@ -1235,7 +1244,7 @@ function update(dt){
     const ex=a.x-P.x, ey=a.y-P.y, d=Math.hypot(ex,ey);   // and not inside me
     if(!P.car&&d<.6&&d>0){const p=(.6-d)/d;move(a,ex*p,ey*p,.22);}
   }
-  for(const p of peds)updatePed(p,dt);
+  for(const p of peds)step(updatePed,p,dt);
   updateCars(dt);
   if(state!=='play')return;
   updateDoors(dt);
@@ -1287,12 +1296,12 @@ function update(dt){
 
 // ---------- 3D drawing ----------
 const list=[];
-function add(im,x,y,hgt,z,far){
+function add(im,x,y,hgt,z,far,wid){   // wid = width in the world, if it is not the natural width of the picture
   const rx=x-camX, ry=y-camY, d=rx*dirX+ry*dirY;
   if(d<.3||d>(far?90:34))return;
-  const cx=W/2+(rx*rightX+ry*rightY)/d*PROJ, hw=hgt/d*PROJ*im.width/im.height/2;
+  const cx=W/2+(rx*rightX+ry*rightY)/d*PROJ, hw=(wid?wid:hgt*im.width/im.height)/d*PROJ/2;
   if(cx+hw<0||cx-hw>W)return;
-  list.push({im,d,cx,h:hgt,z:z||0,far});
+  list.push({im,d,cx,h:hgt,z:z||0,far,w:wid});
 }
 function project(x,y,z){
   const rx=x-camX, ry=y-camY, d=rx*dirX+ry*dirY;
@@ -1303,7 +1312,7 @@ const wallTop=new Int16Array(W);   // for every screen column: the row where the
 function drawList(){
   list.sort((a,b)=>b.d-a.d);
   for(const s of list){
-    const im=s.im, sh=s.h/s.d*PROJ, sw=Math.max(1,sh*im.width/im.height), x0=Math.round(s.cx-sw/2), x1=Math.round(s.cx+sw/2);
+    const im=s.im, sh=s.h/s.d*PROJ, sw=Math.max(1,s.w?s.w/s.d*PROJ:sh*im.width/im.height), x0=Math.round(s.cx-sw/2), x1=Math.round(s.cx+sw/2);
     if(x1<=x0)continue;
     const yt=Math.round(hor+(CAMH-s.z)/s.d*PROJ-sh), hh=Math.max(1,Math.round(sh));
     const a=Math.max(0,x0), b=Math.min(W,x1), k=im.width/(x1-x0);
@@ -1346,7 +1355,7 @@ function render(){
     const cxs=PLANE*(2*x/W-1), rdx=dirX+rightX*cxs, rdy=dirY+rightY*cxs;
     let mx=camX|0, my=camY|0;
     const ddx=Math.abs(1/(rdx||1e-9)), ddy=Math.abs(1/(rdy||1e-9)), sx=rdx<0?-1:1, sy=rdy<0?-1:1;
-    let sdx=(rdx<0?camX-mx:mx+1-camX)*ddx, sdy=(rdy<0?camY-my:my+1-camY)*ddy, side=0, t=0, ci=0, d=0, fr=0;
+    let sdx=(rdx<0?camX-mx:mx+1-camX)*ddx, sdy=(rdy<0?camY-my:my+1-camY)*ddy, side=0, t=0, ci=0, d=0, fr=0, fF=0, leaf=0;
     let lin=0, linD=0, linF=0, linT=0, linIn=false;   // the wall above an open door that this ray went through
     for(let i=0;i<500;i++){
       if(sdx<sdy){sdx+=ddx;mx+=sx;side=0;}else{sdy+=ddy;my+=sy;side=1;}
@@ -1354,31 +1363,35 @@ function render(){
       ci=my*N+mx; t=map[ci];
       if(!t)continue;
       if(t!==DOOR)break;
-      // a door is a thin wall in the middle of its cell. It slides to the side when it opens.
+      // A door stands in the middle of its cell: a bit of wall on both sides and the door leaf between them.
+      // The leaf turns on its left edge. Seen from the front that makes it narrower, until only its thin edge is left.
       t=0;
       if(dDir[ci]!==side)continue;
       const dm=side?sdy-ddy*.5:sdx-ddx*.5, w=side?camX+dm*rdx:camY+dm*rdy, f=w-Math.floor(w);
       if(Math.floor(w)!==(side?mx:my))continue;
-      if(f>=door[ci]){t=DOOR;d=dm;fr=f-door[ci];break;}
+      const lw=DL*(1-door[ci]*.93);
+      if(f<DJ||f>=1-DJ){t=DOOR;d=dm;fF=f;leaf=0;break;}               // the wall beside the door
+      if(f<DJ+lw){t=DOOR;d=dm;fF=f;fr=(f-DJ)/lw;leaf=1;break;}        // the leaf
       if(!lin){lin=1;linD=dm;linF=f;linT=dWall[ci];const q=flr[side?ci-sy*N:ci-sx];linIn=q===8||q===9;}
     }
     if(!t)t=5;
     if(t!==DOOR)d=side?sdy-ddy:sdx-ddx;
     d=Math.max(.05,d);
     zbuf[x]=d;
-    let tx;
-    if(t===DOOR)tx=fr*32|0;
-    else{let wx=side?camX+d*rdx:camY+d*rdy;wx-=Math.floor(wx);tx=wx*32|0;if((side===0&&rdx<0)||(side===1&&rdy>0))tx=31-tx;}
+    // tx = column of the wall picture, tx0 = column for the ground floor part (the door leaf has its own)
+    let tx, tx0;
+    if(t===DOOR){tx=fF*32|0;tx0=leaf?Math.min(31,fr*32|0):tx;}
+    else{let wx=side?camX+d*rdx:camY+d*rdy;wx-=Math.floor(wx);tx=wx*32|0;if((side===0&&rdx<0)||(side===1&&rdy>0))tx=31-tx;tx0=tx;}
     // a wall seen from a room has its inside look and ends at the ceiling
     const pf=flr[side?ci-sy*N:ci-sx], ins=(pf===8||pf===9)&&t!==5&&t!==10;
     const dh=d/PROJ, y0=Math.max(0,Math.ceil(hor-((ins?CEIL:WALLH)-CAMH)/dh)), y1=Math.min(VH,Math.ceil(hor+CAMH/dh));
     wallTop[x]=y0;
     const lv=Math.min(7,(d/4|0)+side), hs=(mx*7+my*13+side*3)>>>0, wt=t===DOOR?dWall[ci]:t, looks=ins?IWT[wt]||IWT[2]:WT[wt];
-    const t0=t===DOOR?DT[wt][lv]:looks[0][hs%looks[0].length][lv], t1=looks[1][(hs>>1)%looks[1].length][lv], t2=ins?t1:looks[2][(hs>>2)%looks[2].length][lv];
+    const t0=t===DOOR?(leaf?DT[wt]:looks[0][0])[lv]:looks[0][hs%looks[0].length][lv], t1=looks[1][(hs>>1)%looks[1].length][lv], t2=ins?t1:looks[2][(hs>>2)%looks[2].length][lv];
     let hgt=CAMH-(y0-hor)*dh;   // height above the ground of this screen row
     for(let y=y0,p=y0*W+x;y<y1;y++,p+=W,hgt-=dh){
-      const fl=hgt|0;
-      buf[p]=(fl<=0?t0:fl===1?t1:t2)[((31-((hgt-fl)*32&31))<<5)|tx];
+      const fl=hgt|0, ty=(31-((hgt-fl)*32&31))<<5;
+      buf[p]=fl<=0?t0[ty|tx0]:(fl===1?t1:t2)[ty|tx];   // the wall above a door never moves with the door
     }
     if(lin){   // draw the wall above the open door over what is behind it
       const dh2=linD/PROJ, ya=Math.max(0,Math.ceil(hor-((linIn?CEIL:WALLH)-CAMH)/dh2)), yb=Math.min(VH,Math.ceil(hor-(1-CAMH)/dh2));
@@ -1402,23 +1415,34 @@ function render(){
 
   // flat pictures: things, cars, people, pick-ups, lights, me. Far ones first.
   list.length=0;
-  for(const o of objs)if(!o.broken)add(o.k.im,o.x,o.y,o.k.h,0);
+  // How I see a thing depends on where I stand, not on where I look. vs = how much of its long side I see,
+  // ve = how much of its end. So a car or a bed gets narrow when I look along it, and nothing turns with my head.
+  for(const o of objs){
+    if(o.broken)continue;
+    if(!o.k.dp){add(o.k.im,o.x,o.y,o.k.h,0);continue;}
+    const vx=o.x-camX, vy=o.y-camY, vl=Math.hypot(vx,vy)||1, hx=Math.cos(o.a), hy=Math.sin(o.a);
+    const vs=(hy*vx-hx*vy)/vl, ve=(hx*vx+hy*vy)/vl, len=o.k.h*o.k.im.width/o.k.im.height;
+    add(vs>0?o.k.im:o.k.imL,o.x,o.y,o.k.h,0,false,len*(Math.abs(vs)+o.k.dp*Math.abs(ve)));
+  }
   for(const c of cars){
-    // which side of the car do I see? hr = how much it points to my right, hf = how much it points away from me
-    const hr=Math.cos(c.a)*rightX+Math.sin(c.a)*rightY, hf=Math.cos(c.a)*dirX+Math.sin(c.a)*dirY;
-    add(Math.abs(hr)>.6?(hr>0?c.k.side:c.k.sideL):hf>0?c.k.rear:c.k.front,c.x,c.y,.62,-Math.min(.5,c.sink*.13));   // a car in the sea goes down
+    // a car is a box: I see a part of its side and a part of its front or back, next to each other
+    const vx=c.x-camX, vy=c.y-camY, vl=Math.hypot(vx,vy)||1, hx=Math.cos(c.a), hy=Math.sin(c.a);
+    const vs=(hy*vx-hx*vy)/vl, ve=(hx*vx+hy*vy)/vl, z=-Math.min(.5,c.sink*.13);   // a car in the sea goes down
+    const sw=1.58*Math.abs(vs), ew=.76*Math.abs(ve), tot=sw+ew, endRight=(ve>0)!==(vs>0)?1:-1;
+    if(sw>.1){const off=-endRight*(tot-sw)/2;add(vs>0?c.k.side:c.k.sideL,c.x+rightX*off,c.y+rightY*off,.62,z,false,sw);}
+    if(ew>.08){const off=endRight*(tot-ew)/2;add(ve>0?c.k.rear:c.k.front,c.x+rightX*off,c.y+rightY*off,.62,z,false,ew);}
     if(c.ai===2)add(IM.siren[time%.4<.2?0:1],c.x,c.y,.06,.6);
   }
   for(const c of cops){
     const S=COPS[c.swat?1:0];
     if(c.dead)add(S.down,c.x,c.y,.22,0);
-    else add(c.hurt>0?S.hurt:c.pose==='aim'?S.aim:c.pose==='fire'?S.fire:S.walk[c.walk%2<1?1:2],c.x,c.y,.75,0);
+    else add(c.hurt>0?S.hurt:c.pose==='aim'?S.aim:c.pose==='fire'?S.fire:(c.hx*(c.x-camX)+c.hy*(c.y-camY)>0&&!c.see?S.back:S.walk)[c.walk%2<1?1:2],c.x,c.y,.75,0);
   }
   for(const p of peds){
     const S=PEDS[p.k];
     if(p.dead)add(S.down,p.x,p.y,.22,0);
     else if(p.call>0){add(S.call,p.x,p.y,.75,0);if(time%.5<.3)add(IM.phone,p.x,p.y,.2,.8);}
-    else add(S.walk[p.walk%2<1?1:2],p.x,p.y,.75,0);
+    else add((p.hx*(p.x-camX)+p.hy*(p.y-camY)>0?S.back:S.walk)[p.walk%2<1?1:2],p.x,p.y,.75,0);   // from behind when they walk away
   }
   for(const p of picks)add(IM[p.k],p.x,p.y,.26,.12+Math.sin(time*4+p.x)*.05);
   for(const f of fx){

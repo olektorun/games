@@ -20,6 +20,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
 // An open city game. Low-res canvas "g" holds the 3D world (chunky pixels), canvas "h" holds sharp text on top.
 // The world is a grid of cells. Walls are drawn with ray casting, people, cars and things are flat pictures.
 const W=320, VH=168, HOR=66;            // VH = height of the 3D view, HOR = row of the horizon
+let hor=HOR, pitch=0;                   // looking up or down with the mouse moves the horizon on the screen
 const g=document.getElementById('g').getContext('2d');
 const h=document.getElementById('h').getContext('2d');
 g.imageSmoothingEnabled=false; h.imageSmoothingEnabled=false;
@@ -240,7 +241,10 @@ const IM={
   med:spr(12,10,x=>{R(x,'#eee',0,1,12,9);R(x,'#d22',5,2,2,7);R(x,'#d22',2,5,8,2);}),
   cash:spr(12,10,x=>{R(x,'#333',4,0,4,2);R(x,'#2e7d32',0,2,12,8);R(x,'#43a047',0,2,12,2);R(x,'#fd3',5,4,2,5);R(x,'#fd3',4,5,4,1);R(x,'#fd3',4,7,4,1);}),
   puff:spr(8,8,x=>{R(x,'#fe8',2,0,4,8);R(x,'#fe8',0,2,8,4);R(x,'#fff',3,3,2,2);}),
+  smoke:spr(8,8,x=>{R(x,'rgba(60,60,60,.7)',2,0,4,8);R(x,'rgba(60,60,60,.7)',0,2,8,4);R(x,'rgba(110,110,110,.7)',3,2,3,3);}),
+  boom:spr(16,16,x=>{R(x,'#e40',3,1,10,14);R(x,'#e40',1,3,14,10);R(x,'#f80',4,3,8,10);R(x,'#f80',3,5,10,6);R(x,'#fd3',6,5,4,6);R(x,'#fd3',5,6,6,4);R(x,'#fff',7,7,2,2);}),
   phone:spr(10,10,x=>{R(x,'#fff',0,0,10,7);R(x,'#fff',2,7,3,2);R(x,'#d22',4,1,2,3);R(x,'#d22',4,5,2,1);}),   // "!" bubble over somebody who calls the police
+  exit:spr(14,6,x=>{R(x,'#1c8a40',0,0,14,6);R(x,'#fff',2,2,7,2);R(x,'#fff',8,1,2,4);R(x,'#fff',10,2,2,2);}),
   siren:[spr(8,2,x=>{R(x,'#f33',0,0,4,2);R(x,'#124',4,0,4,2);}),spr(8,2,x=>{R(x,'#411',0,0,4,2);R(x,'#48f',4,0,4,2);})],
   job:beacon('80,200,255'), goal:beacon('255,220,60'), guns:beacon('255,140,40'), paint:beacon('200,90,255'), home:beacon('120,255,140'),
 };
@@ -271,7 +275,7 @@ function house(x0,y0,w,hh,t,side,special){
   for(let y=y0+1;y<y0+hh-1;y++)for(let x=x0+1;x<x0+w-1;x++){map[at(x,y)]=0;flr[at(x,y)]=fl;}
   const mx=x0+(w>>1), my=y0+(hh>>1);
   const [dx,dy,ox,oy]=side==='N'?[mx,y0,mx,y0-1]:side==='S'?[mx,y0+hh-1,mx,y0+hh]:side==='W'?[x0,my,x0-1,my]:[x0+w-1,my,x0+w,my];
-  const i=at(dx,dy), d={i,x:dx,y:dy,want:0,t:0};
+  const i=at(dx,dy), d={i,x:dx,y:dy,want:0,t:0,sx:dx+.5+(dx-ox)*.35,sy:dy+.5+(dy-oy)*.35};   // sx, sy = where the EXIT sign hangs, inside
   map[i]=DOOR; flr[i]=fl; dDir[i]=side==='N'||side==='S'?1:0; dWall[i]=t;
   doors.push(d); doorAt.set(i,d); reserved.add(at(ox,oy));
   const room={x:x0+1,y:y0+1,w:w-2,h:hh-2,ox:ox+.5,oy:oy+.5,special};
@@ -421,12 +425,11 @@ function buildFlow(x,y){
 function openDoor(i){const d=doorAt.get(i);if(!d)return;if(!d.want)tone(170,.2,'sawtooth',.04,90);d.want=1;d.t=4;}
 function updateDoors(dt){
   for(const d of doors){
-    if(d.want){
-      d.t-=dt;
-      if(d.t<=0){   // close, but not while somebody stands in the doorway
-        const busy=e=>Math.abs(e.x-d.x-.5)<.9&&Math.abs(e.y-d.y-.5)<.9;
-        if(busy(P)||cops.some(busy)||peds.some(busy))d.t=1; else d.want=0;
-      }
+    if(d.want||door[d.i]>0){
+      // never shut on somebody who stands in the doorway, also not when E was pressed to close it
+      const busy=e=>Math.abs(e.x-d.x-.5)<.9&&Math.abs(e.y-d.y-.5)<.9;
+      if((!P.car&&busy(P))||cops.some(busy)||peds.some(busy)){d.want=1;d.t=Math.max(d.t,1);}
+      else if(d.want){d.t-=dt;if(d.t<=0)d.want=0;}
     }
     if(door[d.i]!==d.want)door[d.i]=clamp(door[d.i]+(d.want?1:-1)*dt*2.5,0,1);
   }
@@ -442,7 +445,7 @@ const CAP=[12,0,30], WNAME=['PISTOL','KNIFE','SMG'];
 let state='title', cops=[], peds=[], cars=[], picks=[], fx=[], time=0;
 let money=0, best=0, heat=0, stars=0, unseen=0, seenNow=false, lastX=0, lastY=0;
 let job=null, brief=null, jobN=0, jobSpot=0, jobWait=0, shopT=0, down=null;
-let msg='', msgT=0, spawnT=0, flowT=0, pickT=0, aim=null, bumpT=0, pcarT=0;
+let msg='', msgT=0, spawnT=0, flowT=0, pickT=0, aim=null, aimCar=null, bumpT=0, pcarT=0;
 let dirX=0, dirY=-1, rightX=1, rightY=0, camX=40, camY=47, camK=1, camD=2.2, camS=.5;
 try{best=+localStorage.getItem('black-mask-best')||0;}catch(e){}
 
@@ -464,7 +467,7 @@ function newPed(x,y,flee){
   peds.push({ped:true,x,y,k:Math.random()*PEDS.length|0,tx:x,ty:y,wt:0,walk:0,flee:flee||0,call:0,report:0,dead:0,gone:false});
 }
 function newPick(k,x,y){if(x===undefined)[x,y]=freeCell(4,true,60);picks.push({k,x,y});}
-function newCar(x,y,a,k){return{x,y,a,v:0,k,ai:0,d:0,band:0,nd:-1,turnAt:0,wait:0,ramT:0};}   // ai: 0 parked, 1 traffic, 2 police
+function newCar(x,y,a,k){return{x,y,a,v:0,k,ai:0,d:0,band:0,nd:-1,turnAt:0,wait:0,ramT:0,hp:5,smokeT:0,wreck:false,gone:0};}   // ai: 0 parked, 1 traffic, 2 police
 // a random spot on a driving lane, with the direction of that lane (0 east, 1 south, 2 west, 3 north)
 function roadPoint(){
   const d=Math.random()*4|0, band=ROADS[Math.random()*ROADS.length|0], along=ROADS[0]+Math.random()*(ROADS[RL]+3-ROADS[0]);
@@ -486,7 +489,7 @@ function resetWorld(){
   for(const d of doors){d.want=0;door[d.i]=0;}
   cars=carSpots.map(s=>newCar(s.x,s.y,s.a,s.police?PCK:CK[Math.random()*CK.length|0]));
   for(let i=0;i<16;i++)newTraffic(0);
-  for(let i=0;i<10;i++)newCop(false,false,14);
+  for(let i=0;i<4;i++)newCop(false,false,20);
   for(let i=0;i<26;i++)newPed();
   for(let i=0;i<8;i++)newPick('ammo');
   for(let i=0;i<5;i++)newPick('med');
@@ -561,6 +564,7 @@ function findShot(){
     if(c.dead)continue;
     const rx=c.x-camX, ry=c.y-camY, d=rx*dirX+ry*dirY;
     if(d<.6||d>=bd||Math.abs(rx*rightX+ry*rightY)>.28+d*.05)continue;
+    if(HOR<hor+(CAMH-.8)/d*PROJ-5||HOR>hor+CAMH/d*PROJ+5)continue;   // I look over or under this person
     const L=Math.hypot(rx,ry);
     if(castDist(camX,camY,rx/L,ry/L)>=L){bestE=c;bd=d;}
   }
@@ -593,6 +597,7 @@ function attack(){
   const gx=P.x+dirX*.4+rightX*.25, gy=P.y+dirY*.4+rightY*.25;
   let ex, ey;
   if(aim){ex=aim.x;ey=aim.y;hit(aim,1);}
+  else if(aimCar){ex=aimCar.x;ey=aimCar.y;fx.push({puff:1,x:ex,y:ey,z:.4,t:.15});shootCar(aimCar,1);}
   else{const d=castDist(camX,camY,dirX,dirY)-.05;ex=camX+dirX*d;ey=camY+dirY*d;fx.push({puff:1,x:ex,y:ey,z:CAMH,t:.15});}
   fx.push({ax:gx,ay:gy,az:.6,bx:ex,by:ey,bz:.55,t:.06,col:'#ffe'});
   if(P.mags[w]===0&&P.ammo>0)reload();
@@ -607,7 +612,7 @@ function swap(w){
 // ---------- cars ----------
 const DX=[1,0,-1,0], DY=[0,1,0,-1];
 function crash(v){if(bumpT<=0){bumpT=.3;bang(.2,v||.2);}}
-function nearestCar(){let bc=null,bd=1.6;for(const c of cars){const d=Math.hypot(c.x-P.x,c.y-P.y);if(d<bd){bd=d;bc=c;}}return bc;}
+function nearestCar(){let bc=null,bd=1.6;for(const c of cars){if(c.wreck)continue;const d=Math.hypot(c.x-P.x,c.y-P.y);if(d<bd){bd=d;bc=c;}}return bc;}
 // the E key: a door in front of me, or a car
 function useKey(){
   if(P.car){
@@ -668,6 +673,41 @@ function drive(c,dt,gas,steer){
     for(const p of peds)if(!p.dead&&Math.hypot(p.x-c.x,p.y-c.y)<.75){hitPed(p);c.v*=.85;crash(.12);}
   }
 }
+// the car in the line of fire, not further away than maxD
+function findCarShot(maxD){
+  let bc=null, bd=maxD;
+  for(const c of cars){
+    if(c===P.car||c.wreck)continue;
+    const rx=c.x-camX, ry=c.y-camY, d=rx*dirX+ry*dirY;
+    if(d<.8||d>=bd||Math.abs(rx*rightX+ry*rightY)>.5)continue;
+    if(HOR<hor+(CAMH-.62)/d*PROJ-4||HOR>hor+CAMH/d*PROJ+4)continue;   // I look over or under the car
+    bc=c; bd=d;
+  }
+  return bc;
+}
+// a burnt car: the same pictures, but black
+function wreckOf(k){
+  const dark=im=>tint(im,'rgba(15,15,15,.85)');
+  return k.burnt||(k.burnt={side:dark(k.side),sideL:dark(k.sideL),rear:dark(k.rear),front:dark(k.front),max:0,police:false});
+}
+// bullets hurt a car. At 2 hits left it smokes, at 0 it blows up.
+function shootCar(c,dmg){
+  if(c.wreck)return;
+  c.hp-=dmg;
+  if(c.ai===1){c.ai=0;c.v=0;newPed(c.x+Math.sin(c.a)*.9,c.y-Math.cos(c.a)*.9,6);}   // the driver jumps out and runs
+  if(c.hp<=0)explode(c);
+}
+function explode(c){
+  if(c.wreck)return;
+  c.wreck=true; c.k=wreckOf(c.k); c.ai=0; c.v=0; c.gone=30;   // the wreck stays for 30 seconds
+  fx.push({boom:1,x:c.x,y:c.y,t:.7}); bang(.5,.4); tone(90,.5,'sawtooth',.12,40);
+  if(P.car===c){P.car=null;hurtPlayer(60);}
+  else if(near(c.x,c.y,2.4))hurtPlayer(P.car?60:30);
+  for(const p of cops)if(!p.dead&&Math.hypot(p.x-c.x,p.y-c.y)<2.4)hitCop(p,9);
+  for(const p of peds)if(!p.dead&&Math.hypot(p.x-c.x,p.y-c.y)<2.4)hitPed(p);
+  scare(c.x,c.y,16); crime(3,c.x,c.y);
+  for(const o of cars)if(o!==c&&Math.hypot(o.x-c.x,o.y-c.y)<2.2)shootCar(o,3);   // the fire can jump to the next car
+}
 // traffic and police cars drive on the lanes like on rails. At a crossing they pick a new way.
 function plan(c,rc){
   const horiz=c.d%2===0, xb=horiz?rc:c.band, yb=horiz?c.band:rc, opts=[];
@@ -700,6 +740,8 @@ function blockedAhead(c){
 }
 function updateCars(dt){
   for(const c of cars){
+    if(c.wreck)c.gone-=dt;
+    if(c.hp<=2&&(!c.wreck||c.gone>18)){c.smokeT-=dt;if(c.smokeT<=0){c.smokeT=.25;fx.push({puff:2,x:c.x,y:c.y,z:.6,t:.6});}}
     if(c===P.car||c.ai===0)continue;
     if(c.ai===1){
       // wait behind whatever is in the way; after 5 s of waiting squeeze past so the street never stays jammed
@@ -711,7 +753,7 @@ function updateCars(dt){
       if(sees){lastX=P.x;lastY=P.y;seenNow=true;}
       // the car stops near me (if I am slow) or near the last place I was seen, and two officers get out
       const here=(sees&&d<6&&(!P.car||Math.abs(P.car.v)<3))||Math.hypot(c.x-lastX,c.y-lastY)<4;
-      if(here&&cops.filter(p=>!p.dead).length<8+stars*2){
+      if(here&&cops.filter(p=>!p.dead).length<5+stars*2){
         c.ai=0; c.v=0;
         for(const s of [1,-1])newCop(stars>=4,true,0,c.x+Math.sin(c.a)*s*.9,c.y-Math.cos(c.a)*s*.9);
         continue;
@@ -721,6 +763,7 @@ function updateCars(dt){
     }
     rail(c,dt);
   }
+  if(cars.some(c=>c.wreck&&c.gone<=0))cars=cars.filter(c=>!(c.wreck&&c.gone<=0));
 }
 
 // ---------- missions ----------
@@ -735,7 +778,7 @@ function startJob(){
   let type=JOBS[jobN++%JOBS.length];
   job={type,step:0,t:0};
   if(type==='steal'){
-    const list=cars.filter(c=>c.ai===0&&!c.k.police&&c!==P.car&&Math.hypot(c.x-P.x,c.y-P.y)>12&&Math.hypot(c.x-P.x,c.y-P.y)<60);
+    const list=cars.filter(c=>c.ai===0&&!c.wreck&&!c.k.police&&c!==P.car&&Math.hypot(c.x-P.x,c.y-P.y)>12&&Math.hypot(c.x-P.x,c.y-P.y)<60);
     if(list.length)job.car=list[Math.random()*list.length|0]; else type=job.type='delivery';
   }
   if(type==='delivery'){job.a=roadSpot(14,P.x,P.y,45);job.b=roadSpot(28,job.a.x,job.a.y,60);}
@@ -761,7 +804,7 @@ function updateJob(dt){
     else{j.t-=dt;if(near(j.b.x,j.b.y,1.6))jobDone();else if(j.t<=0)jobFail();}
   }
   if(j.type==='steal'){
-    if(!cars.includes(j.car)){jobFail();return;}
+    if(!cars.includes(j.car)||j.car.wreck){jobFail();return;}
     if(j.step===0){if(P.car===j.car){j.step=1;say('Now drive it to the garage');}}
     else if(P.car===j.car&&near(SPOT.garage[0],SPOT.garage[1],1.8)){
       P.car=null; P.x=SPOT.garage[0]+1; P.y=SPOT.garage[1]; cars=cars.filter(c=>c!==j.car); jobDone();
@@ -838,6 +881,11 @@ function act(code){
   if(code==='KeyM')mute=!mute;
   if(state==='title'){if(code==='Enter')newGame();return;}
   if(state==='brief'){if(code==='Enter'||code==='Space'||code==='KeyE'){state='play';brief=null;}return;}
+  if(state==='pause'){
+    if(code==='Enter'||code==='Space'){state='play';if(mouseOn)grab();}
+    else if(code==='Escape'&&performance.now()-unlockAt>400)state='title';   // not the same ESC press that let the mouse go
+    return;
+  }
   if(state!=='play')return;
   if(code==='KeyE'||code==='KeyF')useKey();
   if(code==='KeyQ'||code==='Tab')swap();
@@ -845,7 +893,7 @@ function act(code){
   if(code==='Digit2')swap(1);
   if(code==='Digit3')swap(2);
   if(code==='KeyR')reload();
-  if(code==='Escape')state='title';
+  if(code==='Escape'){state='pause';mAtk=false;}
 }
 addEventListener('keydown',e=>{
   if(/^Arrow|Space|Tab/.test(e.code))e.preventDefault();
@@ -878,7 +926,33 @@ function touchEnd(e){
 }
 wrap.addEventListener('touchend',touchEnd,{passive:false});
 wrap.addEventListener('touchcancel',touchEnd,{passive:false});
-wrap.addEventListener('mousedown',()=>{audio();if(state==='title'||state==='brief')act('Enter');});
+// mouse: click the game to catch the mouse. Then moving it looks around, the left button shoots, the wheel changes the weapon.
+let mouseOn=false, locked=false, mAtk=false, unlockAt=0, wheelAt=0;
+function grab(){
+  mouseOn=true;
+  try{const p=wrap.requestPointerLock&&wrap.requestPointerLock();if(p&&p.catch)p.catch(()=>{});}catch(e){}   // without a lock the mouse still works over the game
+}
+wrap.addEventListener('mousedown',e=>{
+  audio();
+  if(e.button!==0)return;
+  if(state==='title'||state==='brief'){act('Enter');grab();return;}
+  if(state==='pause'){state='play';grab();return;}
+  if(!mouseOn){grab();return;}   // the first click only catches the mouse
+  if(!locked)grab();             // try again to hold the mouse, for example after ESC
+  mAtk=true;
+});
+addEventListener('mouseup',e=>{if(e.button===0)mAtk=false;});
+addEventListener('mousemove',e=>{
+  if(!mouseOn||state!=='play'||(!locked&&!wrap.contains(e.target)))return;
+  if(!P.car)P.a+=e.movementX*.0028;
+  pitch=clamp(pitch-e.movementY*.5,-46,64);
+});
+document.addEventListener('pointerlockchange',()=>{
+  const was=locked; locked=document.pointerLockElement===wrap;
+  if(was&&!locked){unlockAt=performance.now();mAtk=false;if(state==='play')state='pause';}   // ESC lets the mouse go and pauses the game
+});
+wrap.addEventListener('wheel',e=>{e.preventDefault();if(state==='play'&&performance.now()-wheelAt>200){wheelAt=performance.now();swap();}},{passive:false});
+wrap.addEventListener('contextmenu',e=>e.preventDefault());
 
 // ---------- sound ----------
 let ac=null, mute=false, noiseBuf=null, eng=null, engGain=null;
@@ -907,6 +981,7 @@ function bang(d,v){
 // ---------- update ----------
 function setCam(dt){
   dirX=Math.cos(P.a); dirY=Math.sin(P.a); rightX=-dirY; rightY=dirX;
+  hor=Math.round(HOR+pitch);
   // on foot the camera sits behind my right shoulder, in a car it is further back and in the middle
   camD+=((P.car?3.6:2.2)-camD)*Math.min(1,dt*5); camS+=((P.car?0:.5)-camS)*Math.min(1,dt*5);
   const ox=-dirX*camD+rightX*camS, oy=-dirY*camD+rightY*camS, L=Math.hypot(ox,oy);
@@ -967,6 +1042,36 @@ function updateCop(c,dt){
   c.stuck=went<sp*dt*.2?c.stuck+dt:0;
   if(c.stuck>.5){c.stuck=0;c.side=.5;c.sa=Math.random()*Math.PI*2;}
 }
+// people walk on pavements, squares and the beach, not on the road
+const PAVE=f=>f===2||f===3||f===SAND;
+function paveLine(x0,y0,x1,y1){
+  const n=Math.ceil(Math.hypot(x1-x0,y1-y0)*2);
+  for(let i=1;i<=n;i++){const k=at(x0+(x1-x0)*i/n|0,y0+(y1-y0)*i/n|0);if(map[k]||!PAVE(flr[k]))return false;}
+  return true;
+}
+function pedWalk(p,dt){
+  p.wt-=dt;
+  if(p.wt<=0||Math.hypot(p.tx-p.x,p.ty-p.y)<.3){
+    p.wt=3+Math.random()*5;
+    let ok=false;
+    for(let i=0;i<10&&!ok;i++){   // mostly straight along the street, and only if the whole way is pavement
+      const along=Math.random()<.5, d=(Math.random()<.5?-1:1)*(2+Math.random()*9);
+      const tx=clamp(p.x+(along?d:Math.random()-.5),1.5,N-1.5), ty=clamp(p.y+(along?Math.random()-.5:d),1.5,N-1.5);
+      if(paveLine(p.x,p.y,tx,ty)){p.tx=tx;p.ty=ty;ok=true;}
+    }
+    if(!ok){   // standing on the road (after running away): go to the nearest pavement
+      let bd=1e9; const cx=p.x|0, cy=p.y|0;
+      for(let j=-5;j<=5;j++)for(let i=-5;i<=5;i++){
+        const x=cx+i, y=cy+j; if(x<1||y<1||x>N-2||y>N-2)continue;
+        const k=at(x,y), d=i*i+j*j;
+        if(d<bd&&!map[k]&&!objAt[k]&&PAVE(flr[k])){bd=d;p.tx=x+.5;p.ty=y+.5;}
+      }
+      p.wt=4;
+    }
+  }
+  const l=Math.hypot(p.tx-p.x,p.ty-p.y);
+  if(l>.3)move(p,(p.tx-p.x)/l*dt,(p.ty-p.y)/l*dt,.22);
+}
 function updatePed(p,dt){
   if(p.dead){p.dead-=dt;if(p.dead<=0)p.gone=true;return;}
   if(p.call>0){   // standing still with the phone; when the call is done the police know
@@ -976,18 +1081,20 @@ function updatePed(p,dt){
   }
   const ox=p.x, oy=p.y;
   if(p.flee>0){p.flee-=dt;const dx=p.x-P.x,dy=p.y-P.y,l=Math.hypot(dx,dy)||1;move(p,dx/l*3*dt,dy/l*3*dt,.22);}
-  else stroll(p,dt,1);
+  else pedWalk(p,dt);
   p.walk+=Math.hypot(p.x-ox,p.y-oy)*3;
 }
 function update(dt){
   time+=dt; bumpT-=dt;
   if(state==='title'){P.a+=dt*.25;setCam(dt);updateCars(dt);for(const p of peds)updatePed(p,dt);return;}
   if(state==='down'){down.t-=dt;setCam(dt);if(down.t<=0)wakeUp();return;}
-  if(state==='brief')return;
+  if(state==='brief'||state==='pause')return;
 
   // --- me ---
   const sx=Math.abs(stickX)<.15?0:stickX, sy=Math.abs(stickY)<.15?0:stickY;
-  const turn=clamp((keys.ArrowRight||keys.KeyD?1:0)-(keys.ArrowLeft||keys.KeyA?1:0)+sx,-1,1);
+  // with the mouse, A and D step to the side (the mouse turns). Without it they turn, like the arrows.
+  const ad=(keys.KeyD?1:0)-(keys.KeyA?1:0), side=mouseOn&&!P.car?ad:0;
+  const turn=clamp((keys.ArrowRight?1:0)-(keys.ArrowLeft?1:0)+(side?0:mouseOn&&!P.car?0:ad)+sx,-1,1);
   const fwd=clamp((keys.ArrowUp||keys.KeyW?1:0)-(keys.ArrowDown||keys.KeyS?1:0)-sy,-1,1);
   if(P.car){
     const c=P.car;
@@ -997,7 +1104,7 @@ function update(dt){
     P.turn=turn?Math.min(1,P.turn+dt*3):0;               // turning starts slow, so a short tap aims finely
     P.a+=turn*(.35+.65*P.turn)*2.6*dt;
     const sp=fwd<0?2:3.4, ox=P.x, oy=P.y;
-    move(P,Math.cos(P.a)*fwd*sp*dt,Math.sin(P.a)*fwd*sp*dt,.25);
+    move(P,(Math.cos(P.a)*fwd*sp-Math.sin(P.a)*side*2.8)*dt,(Math.sin(P.a)*fwd*sp+Math.cos(P.a)*side*2.8)*dt,.25);
     const moved=Math.hypot(P.x-ox,P.y-oy);
     P.walk+=moved*2.2; P.moving=moved>1.5*dt;
   }
@@ -1005,7 +1112,12 @@ function update(dt){
   P.cool-=dt; P.atk-=dt; P.hurt-=dt;
   if(P.reload>0){P.reload-=dt;if(P.reload<=0){const w=P.weapon,n=Math.min(CAP[w]-P.mags[w],P.ammo);P.mags[w]+=n;P.ammo-=n;}}
   aim=P.weapon===1?(P.car?null:findStab()):findShot();
-  if((keys.Space||tAtk)&&P.cool<=0&&P.reload<=0)attack();
+  aimCar=null;
+  if(P.weapon!==1){   // a car in the line of fire takes the bullet before the wall or the person behind it
+    aimCar=findCarShot(Math.min(castDist(camX,camY,dirX,dirY),aim?(aim.x-camX)*dirX+(aim.y-camY)*dirY:30));
+    if(aimCar)aim=null;
+  }
+  if((keys.Space||tAtk||mAtk)&&P.cool<=0&&P.reload<=0)attack();
 
   // --- everybody else ---
   flowT-=dt; if(flowT<=0){flowT=.35;buildFlow(lastX,lastY);}
@@ -1038,7 +1150,7 @@ function update(dt){
     const far=e=>Math.hypot(e.x-P.x,e.y-P.y)>60;
     // the city is big: people, police and traffic that are far away move to somewhere nearer to me
     const alive=cops.filter(c=>!c.dead).length;
-    if(alive<10+stars*2)newCop(stars>=3&&Math.random()<.4,stars>0,stars>0?18:22);
+    if(alive<4+stars*2)newCop(stars>=3&&Math.random()<.4,stars>0,stars>0?18:26);
     else{const c=cops.find(c=>!c.dead&&!c.alert&&far(c));if(c)c.gone=true;}
     const fp=peds.find(p=>!p.dead&&p.call<=0&&far(p)); if(fp)fp.gone=true;
     if(peds.length<26)newPed();
@@ -1081,15 +1193,15 @@ function add(im,x,y,hgt,z,far){
 }
 function project(x,y,z){
   const rx=x-camX, ry=y-camY, d=rx*dirX+ry*dirY;
-  return d<.1?null:[W/2+(rx*rightX+ry*rightY)/d*PROJ,HOR+(CAMH-z)/d*PROJ];
+  return d<.1?null:[W/2+(rx*rightX+ry*rightY)/d*PROJ,hor+(CAMH-z)/d*PROJ];
 }
 function render(){
   FT[SEA]=(time*2|0)&1?SEA2:SEA1;   // the sea moves a little
   const lx=dirX-rightX*PLANE, ly=dirY-rightY*PLANE, hazeC=rgb(FOG[0],FOG[1],FOG[2]);
   // sky, and the ceiling over the cells that are inside a house
   const base=Math.round(P.a*SKYW/(Math.PI*2));
-  for(let y=0,p=0;y<HOR;y++){
-    const row=y*SKYW, rd=(WALLH-CAMH)*PROJ/(HOR-y-.5);
+  for(let y=0,p=0;y<hor;y++){
+    const row=clamp(y+HOR-hor,0,HOR-1)*SKYW, rd=(WALLH-CAMH)*PROJ/(hor-y-.5);
     if(rd>30){for(let x=0;x<W;x++)buf[p++]=SKY[row+((base+skyU[x])&(SKYW-1))];continue;}
     const lv=Math.min(7,rd/4|0), sx=rd*2*PLANE*rightX/W, sy=rd*2*PLANE*rightY/W;
     let fx0=camX+rd*lx, fy0=camY+rd*ly;
@@ -1099,8 +1211,8 @@ function render(){
     }
   }
   // ground: every row of the screen is one distance from the camera
-  for(let y=HOR,p=HOR*W;y<VH;y++){
-    const rd=CAMH*PROJ/(y-HOR+.5), lv=Math.min(7,rd/4|0), sx=rd*2*PLANE*rightX/W, sy=rd*2*PLANE*rightY/W;
+  for(let y=hor,p=hor*W;y<VH;y++){
+    const rd=CAMH*PROJ/(y-hor+.5), lv=Math.min(7,rd/4|0), sx=rd*2*PLANE*rightX/W, sy=rd*2*PLANE*rightY/W;
     let fx0=camX+rd*lx, fy0=camY+rd*ly;
     for(let x=0;x<W;x++,fx0+=sx,fy0+=sy){
       const cx=fx0|0, cy=fy0|0;
@@ -1135,18 +1247,18 @@ function render(){
     let tx;
     if(t===DOOR)tx=fr*32|0;
     else{let wx=side?camX+d*rdx:camY+d*rdy;wx-=Math.floor(wx);tx=wx*32|0;if((side===0&&rdx<0)||(side===1&&rdy>0))tx=31-tx;}
-    const dh=d/PROJ, y0=Math.max(0,Math.ceil(HOR-(WALLH-CAMH)/dh)), y1=Math.min(VH,Math.ceil(HOR+CAMH/dh));
+    const dh=d/PROJ, y0=Math.max(0,Math.ceil(hor-(WALLH-CAMH)/dh)), y1=Math.min(VH,Math.ceil(hor+CAMH/dh));
     const lv=Math.min(7,(d/4|0)+side), hs=(mx*7+my*13+side*3)>>>0, wt=t===DOOR?dWall[ci]:t, looks=WT[wt];
     const t0=t===DOOR?DT[wt][lv]:looks[0][hs%looks[0].length][lv], t1=looks[1][(hs>>1)%looks[1].length][lv], t2=looks[2][(hs>>2)%looks[2].length][lv];
-    let hgt=CAMH-(y0-HOR)*dh;   // height above the ground of this screen row
+    let hgt=CAMH-(y0-hor)*dh;   // height above the ground of this screen row
     for(let y=y0,p=y0*W+x;y<y1;y++,p+=W,hgt-=dh){
       const fl=hgt|0;
       buf[p]=(fl<=0?t0:fl===1?t1:t2)[((31-((hgt-fl)*32&31))<<5)|tx];
     }
     if(lin){   // draw the wall above the open door over what is behind it
-      const dh2=linD/PROJ, ya=Math.max(0,Math.ceil(HOR-(WALLH-CAMH)/dh2)), yb=Math.min(VH,Math.ceil(HOR-(1-CAMH)/dh2));
+      const dh2=linD/PROJ, ya=Math.max(0,Math.ceil(hor-(WALLH-CAMH)/dh2)), yb=Math.min(VH,Math.ceil(hor-(1-CAMH)/dh2));
       const lv2=Math.min(7,linD/4|0), lk=WT[linT], u1=lk[1][0][lv2], u2=lk[2][0][lv2], tx2=linF*32|0;
-      let hg=CAMH-(ya-HOR)*dh2;
+      let hg=CAMH-(ya-hor)*dh2;
       for(let y=ya,p=ya*W+x;y<yb;y++,p+=W,hg-=dh2){const fl=hg|0;buf[p]=(fl<=1?u1:u2)[((31-((hg-fl)*32&31))<<5)|tx2];}
     }
   }
@@ -1173,15 +1285,21 @@ function render(){
     else add(S.walk[p.walk%2<1?1:2],p.x,p.y,.75,0);
   }
   for(const p of picks)add(IM[p.k],p.x,p.y,.26,.12+Math.sin(time*4+p.x)*.05);
-  for(const f of fx)if(f.puff)add(IM.puff,f.x,f.y,.3,f.z-.15);
+  for(const f of fx){
+    if(f.boom)add(IM.boom,f.x,f.y,1+(.7-f.t)*3.5,0);                                   // the fire ball grows
+    else if(f.puff===2)add(IM.smoke,f.x,f.y,.45,f.z+(.6-f.t)*1.2);                     // smoke goes up
+    else if(f.puff)add(IM.puff,f.x,f.y,.3,f.z-.15);
+  }
   if(state!=='title')for(const m of marks())add(IM[m.k],m.x,m.y,3,0,true);
+  const here=flr[at(P.x|0,P.y|0)];
+  if(here===8||here===9)for(const d of doors)if(Math.abs(d.x-P.x)<14&&Math.abs(d.y-P.y)<14)add(IM.exit,d.sx,d.sy,.17,1.03);   // I am indoors: show the way out
   const pd=(P.x-camX)*dirX+(P.y-camY)*dirY;
   if(pd>.7&&!P.car&&state!=='down'){const S=PL[P.weapon];add(P.atk>0?S.atk:S.walk[P.moving?(P.walk%2<1?1:2):0],P.x,P.y,.75,0);}
   list.sort((a,b)=>b.d-a.d);
   for(const s of list){
     const im=s.im, sh=s.h/s.d*PROJ, sw=Math.max(1,sh*im.width/im.height), x0=Math.round(s.cx-sw/2), x1=Math.round(s.cx+sw/2);
     if(x1<=x0)continue;
-    const yt=Math.round(HOR+(CAMH-s.z)/s.d*PROJ-sh), hh=Math.max(1,Math.round(sh));
+    const yt=Math.round(hor+(CAMH-s.z)/s.d*PROJ-sh), hh=Math.max(1,Math.round(sh));
     const a=Math.max(0,x0), b=Math.min(W,x1), k=im.width/(x1-x0);
     g.globalAlpha=s.far?1:clamp(1.6-s.d/20,.3,1);     // far things fade into the haze
     let run=-1;
@@ -1194,16 +1312,16 @@ function render(){
   g.globalAlpha=1;
   // bullet lines
   for(const f of fx){
-    if(f.puff)continue;
+    if(f.puff||f.boom)continue;
     const a=project(f.ax,f.ay,f.az), b=project(f.bx,f.by,f.bz);
     if(!a||!b)continue;
     const n=Math.min(400,Math.max(Math.abs(b[0]-a[0]),Math.abs(b[1]-a[1]))|0);
     g.fillStyle=f.col;
     for(let i=0;i<=n;i++){const t=n?i/n:0;g.fillRect(a[0]+(b[0]-a[0])*t|0,a[1]+(b[1]-a[1])*t|0,1,1);}
   }
-  // crosshair in the middle: red on police that hunt me, yellow on anybody else
+  // crosshair in the middle: red on police that hunt me, yellow on anybody else, orange on a car
   if(state==='play'&&!(P.car&&P.weapon===1)){
-    const cx=W/2, cy=HOR, col=!aim?'#fff':aim.alert?'#f33':'#fd3';
+    const cx=W/2, cy=HOR, col=aimCar?'#f80':!aim?'#fff':aim.alert?'#f33':'#fd3';
     if(P.weapon!==1)for(const [a,b,w,hh] of [[-7,0,4,1],[4,0,4,1],[0,-7,1,4],[0,4,1,4]]){R(g,'#000',cx+a+1,cy+b+1,w,hh);R(g,col,cx+a,cy+b,w,hh);}
     else for(const [a,b] of [[-4,-4],[4,-4],[-4,4],[4,4]]){R(g,'#000',cx+a+1,cy+b+1,2,2);R(g,col,cx+a,cy+b,2,2);}
     R(g,col,cx,cy,1,1);
@@ -1263,7 +1381,7 @@ function hud(){
   h.strokeStyle='#fff'; h.lineWidth=2; h.beginPath(); h.moveTo(mx,my); h.lineTo(mx+dirX*12,my+dirY*12); h.stroke();
   R(h,'#000',mx-4,my-4,8,8); R(h,'#fff',mx-3,my-3,6,6);
 
-  if(state==='play'||state==='down'||state==='brief'){
+  if(state==='play'||state==='down'||state==='brief'||state==='pause'){
     T(jobText(),16,34,20,'#fd3','left');
     // an arrow to where I have to go, and how far it is
     const m=ms[0];
@@ -1294,6 +1412,11 @@ function hud(){
       R(h,'rgba(0,0,0,.6)',0,0,960,504);
       T(down.text,480,250,84,'#f44');
       T(down.fine&&money?'It will cost you $'+Math.min(money,down.fine):'',480,310,24,'#fff');
+    }else if(state==='pause'){
+      R(h,'rgba(0,0,0,.6)',0,0,960,504);
+      T('PAUSED',380,230,72,'#fd4');
+      T('Click the game or press ENTER to go on',380,290,22,'#fff');
+      T('ESC: back to the title screen',380,324,18,'#8ac');
     }else{   // the mission card: what to do, in short steps
       R(h,'rgba(0,0,0,.7)',0,0,960,504); box(130,110,700,300);
       T('MISSION: '+brief.name,480,166,40,'#fd4');
@@ -1305,9 +1428,10 @@ function hud(){
     R(h,'rgba(0,0,0,.6)',0,0,960,504);
     T('BLACK MASK',380,96,84,'#fd4');
     T('A big sunny city by the sea. Take cars, do missions, earn cash.',380,138,19,'#8ac');
-    T('W A S D or arrows : walk and turn, or drive',380,186,19,'#fff');
+    T('W A S D or arrows : walk or drive',380,186,19,'#fff');
     T('E : open a door, get in or out of a car',380,212,19,'#fff');
     T('SPACE : shoot or stab       Q : switch weapon       R : reload',380,238,19,'#fff');
+    T('MOUSE : click the game, then move it to look around. Left button shoots.',380,262,18,'#6d6');
     T('The arrow at the top shows where to go.',380,284,18,'#5cf');
     T('Blue light = mission.  Yellow light = the place to go.',380,308,18,'#5cf');
     T('If people see a crime, they call the police.',380,340,18,'#f93');

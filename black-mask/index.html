@@ -28,7 +28,7 @@ const frameImg=g.createImageData(W,VH), buf=new Uint32Array(frameImg.data.buffer
 
 const N=128;                             // the map is N x N cells, one cell is about 2.5 m
 const PLANE=.8, PROJ=W/2/PLANE;          // field of view; PROJ = pixels per unit at distance 1
-const CAMH=.62, WALLH=3, FOG=[205,185,170];
+const CAMH=.62, WALLH=3, CEIL=1.35, FOG=[205,185,170];   // CEIL = height of the ceiling in a room
 const DOOR=9, SEA=7, SAND=10;            // DOOR is a wall type, SEA and SAND are floor types
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 let seed=1234; const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
@@ -93,6 +93,18 @@ const WT=[null,
 const DT={1:mk(leaf('#6a4428','#7c5232')),2:mk(leaf('#4a7aa0','#8ec0e0')),3:mk(leaf('#555b58','#676d6a')),4:mk(leaf('#2456a8','#3a6cc0')),
   7:mk(leaf('#e4e6ea','#d22')),8:mk(leaf('#c9a227','#e0bc4a')),11:mk(leaf('#f4f0e8','#d8d2c4')),12:mk(leaf('#f4f0e8','#d8d2c4')),13:mk(leaf('#f4f0e8','#d8d2c4')),
   14:mk(leaf('#3a4a5a','#4a5c6e')),15:mk(leaf('#4a2e1c','#5c3a24'))};
+// walls seen from inside a room: IWT[wall type] = [looks of the wall, look of the strip under the ceiling]
+const paper=(c,c2,skirt)=>x=>{R(x,c,0,0,32,32);for(let i=3;i<32;i+=8)R(x,c2,i,0,1,32);if(skirt)R(x,skirt,0,28,32,4);};
+const picture=x=>{R(x,'#5a3a20',9,7,14,11);R(x,'#9cc4dc',10,8,12,9);R(x,'#3a8a4a',10,13,12,4);R(x,'#fd3',17,9,3,3);};
+const inWin=x=>{R(x,'#f4f0e8',7,4,18,18);R(x,'#aee0ff',9,6,14,14);R(x,'#f4f0e8',15,6,2,14);R(x,'#f4f0e8',9,12,14,2);R(x,'#c44',5,3,4,20);R(x,'#c44',23,3,4,20);};
+const books=x=>{R(x,'#6a4428',6,3,20,25);for(let r=0;r<3;r++){R(x,'#3a2414',7,5+r*8,18,6);for(let b=0;b<6;b++)R(x,['#c33','#38c','#fd3','#3a7','#a3c','#eee'][(b+r)%6],8+b*3,6+r*8,2,5);}};
+const board=x=>{R(x,'#8a6a40',8,7,16,12);R(x,'#fff',10,9,5,4);R(x,'#fd8',16,9,6,3);R(x,'#aef',11,14,7,3);};
+const homeWalls=(c,c2)=>{const w=paper(c,c2,'#6a4a30');return[[mk(w),mk(w,picture),mk(w,inWin),mk(w),mk(w,books)],[mk(paper(c,c2))]];};
+const workWalls=(()=>{const w=paper('#e6e8ec','#dcdfe4','#8a9098');return[[mk(w),mk(w,board),mk(w,inWin),mk(w)],[mk(paper('#e6e8ec','#dcdfe4'))]];})();
+const IWT=[];
+IWT[1]=IWT[15]=homeWalls('#e8dcc0','#dccfae'); IWT[11]=homeWalls('#f0d0d8','#e6c0ca'); IWT[12]=homeWalls('#cfe6e0','#bcd8d0'); IWT[13]=homeWalls('#f2e6b8','#e6d8a4');
+IWT[2]=IWT[4]=IWT[7]=IWT[8]=IWT[14]=workWalls;
+IWT[3]=[[mk(metal)],[mk(metal)]];
 // floor parts, 16 x 16. FT[floor type]
 const speck=(x,a,b)=>{for(let i=0;i<14;i++)R(x,i%2?a:b,rnd()*16|0,rnd()*16|0,1,1);};
 const FT=[
@@ -233,6 +245,18 @@ const K={
   bench:{im:spr(20,9,x=>{R(x,'#8a5a30',0,0,20,2);R(x,'#8a5a30',0,4,20,2);R(x,'#444',2,2,2,7);R(x,'#444',16,2,2,7);}),h:.36,r:.3,soft:1},
   parasol:{im:spr(20,20,x=>{R(x,'#ddd',9,6,2,14);R(x,'#e33',1,4,18,3);R(x,'#e33',4,2,12,2);R(x,'#e33',7,0,6,2);R(x,'#fff',5,2,3,5);R(x,'#fff',12,2,3,5);}),h:1.1,r:.15,soft:1},
   plant:{im:spr(12,18,x=>{R(x,'#8a4a2a',3,12,6,6);R(x,'#2a9a4a',1,2,10,10);R(x,'#3bb85c',3,0,6,6);}),h:.55,r:.2,soft:1},
+  // furniture for the rooms
+  bed:{im:spr(26,12,x=>{R(x,'#6a4428',0,2,2,10);R(x,'#6a4428',24,6,2,6);R(x,'#4a2e1c',2,9,22,2);R(x,'#eee',2,5,22,4);R(x,'#c44',9,4,15,5);R(x,'#fff',3,3,6,3);}),h:.42,r:.4},
+  hbed:{im:spr(26,12,x=>{R(x,'#aab',0,2,2,10);R(x,'#aab',24,6,2,6);R(x,'#889',2,9,22,2);R(x,'#fff',2,5,22,4);R(x,'#8cd',9,4,15,5);R(x,'#eef',3,3,6,3);}),h:.42,r:.4},
+  sofa:{im:spr(24,12,x=>{R(x,'#356',0,3,24,7);R(x,'#467',2,1,20,5);R(x,'#245',0,2,3,8);R(x,'#245',21,2,3,8);R(x,'#222',2,10,2,2);R(x,'#222',20,10,2,2);}),h:.42,r:.4},
+  table:{im:spr(18,11,x=>{R(x,'#8a5a30',0,2,18,3);R(x,'#6a4428',2,5,2,6);R(x,'#6a4428',14,5,2,6);R(x,'#eee',5,0,3,2);R(x,'#c33',10,0,3,2);}),h:.38,r:.32},
+  tv:{im:spr(16,16,x=>{R(x,'#4a2e1c',1,10,14,6);R(x,'#111',0,0,16,10);R(x,'#3ad',1,1,14,8);R(x,'#8ef',3,2,5,3);R(x,'#fd3',10,5,3,3);}),h:.6,r:.28},
+  wardrobe:{im:spr(14,26,x=>{R(x,'#6a4428',0,0,14,26);R(x,'#7c5232',1,1,5,24);R(x,'#7c5232',8,1,5,24);R(x,'#fd3',6,12,2,3);}),h:1.05,r:.3},
+  locker:{im:spr(14,26,x=>{R(x,'#6a7480',0,0,14,26);R(x,'#7c8894',1,1,5,24);R(x,'#7c8894',8,1,5,24);R(x,'#333',3,4,2,1);R(x,'#333',10,4,2,1);}),h:1.05,r:.3},
+  fridge:{im:spr(10,22,x=>{R(x,'#e8eef2',0,0,10,22);R(x,'#aab',0,7,10,1);R(x,'#889',8,2,1,4);R(x,'#889',8,9,1,6);}),h:.95,r:.26},
+  desk:{im:spr(20,14,x=>{R(x,'#8a6a48',0,6,20,3);R(x,'#6a4a30',1,9,2,5);R(x,'#6a4a30',17,9,2,5);R(x,'#222',6,0,8,6);R(x,'#7cf',7,1,6,4);R(x,'#444',9,6,2,1);}),h:.55,r:.34},
+  counter:{im:spr(24,12,x=>{R(x,'#555b62',0,2,24,10);R(x,'#8a9098',0,0,24,3);R(x,'#333',4,5,16,5);R(x,'#fd3',6,6,3,2);R(x,'#aaa',12,6,6,2);}),h:.5,r:.4},
+  safe:{im:spr(16,18,x=>{R(x,'#5a6068',0,0,16,18);R(x,'#7a8088',1,1,14,16);R(x,'#333',7,7,3,3);R(x,'#c9a227',11,8,2,2);R(x,'#444',2,2,1,14);}),h:.8,r:.34},
 };
 // a tall light that marks a place
 function beacon(c){return spr(6,48,x=>{for(let y=0;y<48;y++)R(x,`rgba(${c},${(.12+.6*y/48).toFixed(2)})`,0,y,6,1);R(x,`rgba(${c},.95)`,0,45,6,3);});}
@@ -244,6 +268,10 @@ const IM={
   smoke:spr(8,8,x=>{R(x,'rgba(60,60,60,.7)',2,0,4,8);R(x,'rgba(60,60,60,.7)',0,2,8,4);R(x,'rgba(110,110,110,.7)',3,2,3,3);}),
   boom:spr(16,16,x=>{R(x,'#e40',3,1,10,14);R(x,'#e40',1,3,14,10);R(x,'#f80',4,3,8,10);R(x,'#f80',3,5,10,6);R(x,'#fd3',6,5,4,6);R(x,'#fd3',5,6,6,4);R(x,'#fff',7,7,2,2);}),
   phone:spr(10,10,x=>{R(x,'#fff',0,0,10,7);R(x,'#fff',2,7,3,2);R(x,'#d22',4,1,2,3);R(x,'#d22',4,5,2,1);}),   // "!" bubble over somebody who calls the police
+  swim:spr(28,14,x=>{R(x,'#0b0b0e',11,0,6,8);R(x,'#34343e',11,0,6,1);R(x,'#17171c',7,8,14,4);R(x,'#bfe4ff',5,10,4,1);R(x,'#bfe4ff',19,10,4,1);R(x,'#bfe4ff',2,11,24,1);R(x,'#8cc8f0',0,12,28,2);}),   // me in the water
+  glow:spr(12,12,x=>{R(x,'rgba(255,240,170,.18)',0,0,12,12);R(x,'rgba(255,240,170,.3)',2,2,8,8);R(x,'rgba(255,250,210,.75)',4,4,4,4);}),   // a street lamp at night
+  glowW:spr(10,3,x=>{R(x,'rgba(255,255,220,.95)',0,0,3,3);R(x,'rgba(255,255,220,.95)',7,0,3,3);}),
+  glowR:spr(10,3,x=>{R(x,'rgba(255,40,40,.95)',0,0,3,3);R(x,'rgba(255,40,40,.95)',7,0,3,3);}),
   exit:spr(14,6,x=>{R(x,'#1c8a40',0,0,14,6);R(x,'#fff',2,2,7,2);R(x,'#fff',8,1,2,4);R(x,'#fff',10,2,2,2);}),
   siren:[spr(8,2,x=>{R(x,'#f33',0,0,4,2);R(x,'#124',4,0,4,2);}),spr(8,2,x=>{R(x,'#411',0,0,4,2);R(x,'#48f',4,0,4,2);})],
   job:beacon('80,200,255'), goal:beacon('255,220,60'), guns:beacon('255,140,40'), paint:beacon('200,90,255'), home:beacon('120,255,140'),
@@ -262,9 +290,9 @@ const CITY=['QETBTPD','EQTTTDD','WEGGGPD','EOGGGQP','QSHTEWQ','EQTEQEP','bbbbbbb
 const SPOT={guns:[]}, JOBSPOTS=[];
 function rect(x0,y0,w,hh,t){for(let y=y0;y<y0+hh;y++)for(let x=x0;x<x0+w;x++)map[at(x,y)]=t;}
 function floorRect(x0,y0,w,hh,f){for(let y=y0;y<y0+hh;y++)for(let x=x0;x<x0+w;x++)flr[at(x,y)]=f;}
-function put(k,x,y){
-  const i=at(x,y); if(map[i]||objAt[i]||reserved.has(i))return;
-  if(k!==K.plant&&(flr[i]===8||flr[i]===9))return;   // no trees inside the houses
+function put(k,x,y,indoor){
+  const i=at(x,y); if(map[i]||objAt[i]||reserved.has(i)||flr[i]===SEA)return;
+  if(!indoor&&(flr[i]===8||flr[i]===9))return;   // no trees inside the houses
   const o={k,x:x+.5+(rnd()-.5)*.4,y:y+.5+(rnd()-.5)*.4,broken:false};
   objs.push(o); if(k.r)objAt[i]=o;
 }
@@ -278,15 +306,52 @@ function house(x0,y0,w,hh,t,side,special){
   const i=at(dx,dy), d={i,x:dx,y:dy,want:0,t:0,sx:dx+.5+(dx-ox)*.35,sy:dy+.5+(dy-oy)*.35};   // sx, sy = where the EXIT sign hangs, inside
   map[i]=DOOR; flr[i]=fl; dDir[i]=side==='N'||side==='S'?1:0; dWall[i]=t;
   doors.push(d); doorAt.set(i,d); reserved.add(at(ox,oy));
-  const room={x:x0+1,y:y0+1,w:w-2,h:hh-2,ox:ox+.5,oy:oy+.5,special};
+  const room={x:x0+1,y:y0+1,w:w-2,h:hh-2,ox:ox+.5,oy:oy+.5,special,t,ix:dx+(dx-ox),iy:dy+(dy-oy)};   // ix, iy = the cell just inside the door
   rooms.push(room); return room;
+}
+// can I still walk from the door to every free cell of this room?
+function roomOpen(r){
+  const seen=new Set([at(r.ix,r.iy)]), todo=[at(r.ix,r.iy)]; let free=0;
+  for(let y=r.y;y<r.y+r.h;y++)for(let x=r.x;x<r.x+r.w;x++)if(!map[at(x,y)]&&!objAt[at(x,y)])free++;
+  while(todo.length){
+    const c=todo.pop();
+    for(const n of [c-1,c+1,c-N,c+N]){
+      const x=n%N, y=n/N|0;
+      if(x<r.x||y<r.y||x>=r.x+r.w||y>=r.y+r.h||map[n]||objAt[n]||seen.has(n))continue;
+      seen.add(n); todo.push(n);
+    }
+  }
+  return seen.size>=free;
+}
+// put furniture along the walls of a room. What it is depends on the kind of building.
+function furnish(r){
+  const t=r.t, list=r.special==='home'?[K.bed,K.tv,K.wardrobe]:r.special==='guns'?[K.counter,K.crate]:
+    r.special==='bank'?[K.safe,K.safe,K.desk,K.desk,K.sofa,K.plant,K.safe]:r.special==='hospital'?[K.hbed,K.hbed,K.hbed,K.desk,K.locker,K.plant,K.hbed]:
+    r.special==='station'?[K.desk,K.locker,K.desk,K.locker,K.plant]:t===3?[K.crate,K.barrel,K.crate,K.crate,K.barrel,K.crate]:
+    t===2||t===14?[K.desk,K.sofa,K.desk,K.plant,K.locker,K.desk,K.table,K.plant]:[K.bed,K.table,K.sofa,K.tv,K.wardrobe,K.fridge,K.plant,K.bed];
+  const cells=[], small=r.w*r.h<=4;
+  for(let y=r.y;y<r.y+r.h;y++)for(let x=r.x;x<r.x+r.w;x++){
+    const i=at(x,y); if(map[i]||objAt[i]||reserved.has(i))continue;
+    const away=Math.abs(x-r.ix)+Math.abs(y-r.iy);
+    if((map[i-1]||map[i+1]||map[i-N]||map[i+N])&&away>(small?0:1))cells.push([x,y]);   // next to a wall, not in front of the door
+  }
+  for(let i=cells.length-1;i>0;i--){const j=rnd()*(i+1)|0;[cells[i],cells[j]]=[cells[j],cells[i]];}
+  const want=Math.min(list.length,Math.ceil(cells.length*.5));
+  let n=0;
+  for(const [x,y] of cells){
+    if(n>=want)break;
+    const before=objs.length;
+    put(list[n],x,y,true);
+    if(objs.length===before)continue;
+    if(roomOpen(r))n++; else{objs.pop();objAt[at(x,y)]=null;}   // it would block the way: take it out again
+  }
 }
 function buildMap(){
   for(let y=0;y<N;y++)for(let x=0;x<N;x++){
     const i=at(x,y), rx=onRoad(x), ry=onRoad(y);
     if(x===0||y===0||x===N-1||y===N-1)map[i]=y===N-1?10:5;
     flr[i]=rx&&ry?1:rx?(midRoad(x)?5:1):ry?(midRoad(y)?6:1):0;
-    if(y>121)flr[i]=y>123?SEA:SAND;   // the south edge is a beach and the sea
+    if(y>121)flr[i]=y>122?SEA:SAND;   // the south edge is a beach and the sea
   }
   let n=0;
   BL.forEach((y0,by)=>BL.forEach((x0,bx)=>{
@@ -312,7 +377,6 @@ function buildMap(){
         const tt=kind==='B'?8:kind==='H'?7:t;
         house(x0+2,y0+2,9,9,tt,'S',kind==='B'?'bank':kind==='H'?'hospital':undefined);
         for(let x=x0+3;x<=x0+9;x++)if(x!==x0+4&&x!==x0+8)map[at(x,y0+6)]=tt;   // a wall across the middle with two gaps: a front room and a back room
-        put(K.plant,x0+3,y0+9);put(K.plant,x0+9,y0+9);
       }
       if(kind==='Q'||kind==='W'||kind==='O'){
         [[1,1,'N'],[8,1,'N'],[1,8,'S'],[8,8,'S']].forEach(([ox,oy,s],k)=>{
@@ -347,7 +411,7 @@ function buildMap(){
       const r=rnd();
       if(r<.07)put(y>100?K.palm:r<.035?K.pine:K.leafy,x,y); else if(r<.1)put(K.bush,x,y);
     }
-  for(let x=1;x<N-1;x++)if(rnd()<.2)put(rnd()<.6?K.palm:K.parasol,x,122+(rnd()*2|0));
+  for(let x=1;x<N-1;x++)if(rnd()<.2)put(rnd()<.6?K.palm:K.parasol,x,122);
   // cars parked on the pavement next to the streets (the road lanes stay free for traffic)
   for(let k=0;k<44;k++){
     const r=ROADS[1+(rnd()*(RL-1)|0)], p=11+(rnd()*107|0), v=rnd()<.5, cx=v?r-1:p, cy=v?p:r+3;
@@ -362,6 +426,8 @@ function buildMap(){
   r=room('home'); SPOT.home=[r.x+1,r.y+1]; SPOT.start=[r.ox,r.oy];
   SPOT.guns=rooms.filter(q=>q.special==='guns').map(q=>({in:[q.x+1,q.y+1],out:[q.ox,q.oy]}));
   SPOT.paint=[BL[6]+6.5,BL[0]+6.5]; SPOT.garage=[BL[6]+6.5,BL[2]+6.5];
+  for(const q of [SPOT.bank,SPOT.heal])reserved.add(at(q[0]|0,q[1]|0));
+  for(const q of rooms)furnish(q);
   // nothing may stand in front of a door or on a special place
   for(const o of objs)if(reserved.has(at(o.x|0,o.y|0))){o.gone=true;objAt[at(o.x|0,o.y|0)]=null;}
   objs=objs.filter(o=>!o.gone);
@@ -373,15 +439,17 @@ const FCOL=['#3f7f3c','#555860','#9c988f','#8f9096','#5d6068','#555860','#555860
 const mini=spr(N,N,x=>{for(let y=0;y<N;y++)for(let i=0;i<N;i++)R(x,map[at(i,y)]?WCOL[map[at(i,y)]]:FCOL[flr[at(i,y)]],i,y,1,1);});
 
 // ---------- moving around ----------
-// walls, closed doors and the sea stop people
+// walls and closed doors stop people. The sea stops everybody but me: seaOK is true while my own steps are checked.
+let seaOK=false;
 const solid=(x,y)=>{
   const cx=x|0, cy=y|0; if(cx<0||cy<0||cx>=N||cy>=N)return true;
   const i=cy*N+cx, m=map[i];
-  return m===DOOR?door[i]<.8:m>0||flr[i]===SEA;
+  return m===DOOR?door[i]<.8:m>0||(flr[i]===SEA&&!seaOK);
 };
+const indoors=()=>{const f=flr[at(P.x|0,P.y|0)];return f===8||f===9;};
 const inWall=(x,y,r)=>solid(x-r,y-r)||solid(x+r,y-r)||solid(x-r,y+r)||solid(x+r,y+r);
 // cars also can not go through open doors
-const carSolid=(x,y)=>{const i=(y|0)*N+(x|0);return map[i]>0||flr[i]===SEA;};
+const carSolid=(x,y)=>{const i=(y|0)*N+(x|0);return map[i]>0||(flr[i]===SEA&&!seaOK);};
 const carWall=(x,y)=>carSolid(x-.42,y-.42)||carSolid(x+.42,y-.42)||carSolid(x-.42,y+.42)||carSolid(x+.42,y+.42);
 // walking: walls stop you, round things (trees, lamps, cars) push you out so you slide around them
 function move(e,dx,dy,r){
@@ -440,12 +508,13 @@ function doorAhead(){
 }
 
 // ---------- game state ----------
-const P={x:0,y:0,a:0,hp:100,weapon:0,mags:[12,0,30],ammo:36,smg:false,cool:0,reload:0,walk:0,atk:0,hurt:0,turn:0,moving:false,car:null};
+const P={wet:false,swim:0,x:0,y:0,a:0,hp:100,weapon:0,mags:[12,0,30],ammo:36,smg:false,cool:0,reload:0,walk:0,atk:0,hurt:0,turn:0,moving:false,car:null};
 const CAP=[12,0,30], WNAME=['PISTOL','KNIFE','SMG'];
 let state='title', cops=[], peds=[], cars=[], picks=[], fx=[], time=0;
 let money=0, best=0, heat=0, stars=0, unseen=0, seenNow=false, lastX=0, lastY=0;
 let job=null, brief=null, jobN=0, jobSpot=0, jobWait=0, shopT=0, down=null;
 let msg='', msgT=0, spawnT=0, flowT=0, pickT=0, aim=null, aimCar=null, bumpT=0, pcarT=0;
+let clock=10;   // the time of day in hours, 0 to 24
 let dirX=0, dirY=-1, rightX=1, rightY=0, camX=40, camY=47, camK=1, camD=2.2, camS=.5;
 try{best=+localStorage.getItem('black-mask-best')||0;}catch(e){}
 
@@ -467,7 +536,7 @@ function newPed(x,y,flee){
   peds.push({ped:true,x,y,k:Math.random()*PEDS.length|0,tx:x,ty:y,wt:0,walk:0,flee:flee||0,call:0,report:0,dead:0,gone:false});
 }
 function newPick(k,x,y){if(x===undefined)[x,y]=freeCell(4,true,60);picks.push({k,x,y});}
-function newCar(x,y,a,k){return{x,y,a,v:0,k,ai:0,d:0,band:0,nd:-1,turnAt:0,wait:0,ramT:0,hp:5,smokeT:0,wreck:false,gone:0};}   // ai: 0 parked, 1 traffic, 2 police
+function newCar(x,y,a,k){return{x,y,a,v:0,k,ai:0,d:0,band:0,nd:-1,turnAt:0,wait:0,ramT:0,hp:5,smokeT:0,wreck:false,gone:0,sink:0};}   // ai: 0 parked, 1 traffic, 2 police
 // a random spot on a driving lane, with the direction of that lane (0 east, 1 south, 2 west, 3 north)
 function roadPoint(){
   const d=Math.random()*4|0, band=ROADS[Math.random()*ROADS.length|0], along=ROADS[0]+Math.random()*(ROADS[RL]+3-ROADS[0]);
@@ -482,7 +551,8 @@ function newTraffic(minD,police,maxD){
   c.ai=police?2:1; c.d=p.d; c.band=p.band; c.v=police?9:5; cars.push(c);
 }
 function resetWorld(){
-  Object.assign(P,{x:SPOT.start[0],y:SPOT.start[1],a:Math.PI/2,hp:100,weapon:0,mags:[12,0,30],ammo:36,smg:false,cool:0,reload:0,walk:0,atk:0,hurt:0,turn:0,car:null});
+  clock=10;
+  Object.assign(P,{wet:false,swim:0,x:SPOT.start[0],y:SPOT.start[1],a:Math.PI/2,hp:100,weapon:0,mags:[12,0,30],ammo:36,smg:false,cool:0,reload:0,walk:0,atk:0,hurt:0,turn:0,car:null});
   cops=[]; peds=[]; picks=[]; fx=[]; money=0; heat=0; stars=0; unseen=0; job=null; brief=null; jobN=0; jobSpot=0; jobWait=0; down=null;
   msgT=0; spawnT=1; flowT=0; pickT=10; camK=1; lastX=P.x; lastY=P.y;
   for(const o of objs){o.broken=false;if(o.k.r)objAt[at(o.x|0,o.y|0)]=o;}   // put back what cars knocked over
@@ -502,6 +572,17 @@ function newGame(){resetWorld();state='play';say('Follow the arrow to the blue l
 function say(t){msg=t;msgT=2.5;}
 const near=(x,y,r)=>Math.hypot(P.x-x,P.y-y)<r;
 
+// ---------- time of day ----------
+// one game hour is 25 seconds, so a whole day is 10 minutes. nightF: 0 = day, 1 = deep night.
+const nightF=()=>clock<5?1:clock<7?(7-clock)/2:clock<19?0:clock<21?(clock-19)/2:1;
+const duskF=()=>Math.max(0,1-Math.abs(clock-19.5)/1.5,1-Math.abs(clock-6)/1.2);   // orange light in the evening and the morning
+const clockText=()=>{const hh=clock|0, mm=(clock-hh)*60|0;return(hh<10?'0':'')+hh+':'+(mm<10?'0':'')+mm;};
+function sleep(){
+  if(stars>0){say('You can not sleep while the police hunt you');return;}
+  clock=7; P.hp=100; say('You slept until 7:00'); tone(520,.4,'square',.05,780);
+}
+const STARS=[]; for(let i=0;i<90;i++)STARS.push({a:rnd()*Math.PI*2,y:rnd()*56|0,big:rnd()<.15});
+
 // ---------- wanted level ----------
 // "heat" goes up when the police learn about a crime. More heat = more stars = more police.
 // It goes down while no officer can see me. They only know the last place where I was seen.
@@ -520,7 +601,7 @@ function addHeat(n){heat=Math.min(18,heat+n);unseen=0;lastX=P.x;lastY=P.y;setSta
 function crime(n,x,y){
   if(x===undefined){x=P.x;y=P.y;}
   if(cops.some(c=>!c.dead&&Math.hypot(c.x-x,c.y-y)<16&&los(c.x,c.y,x,y))){addHeat(n);return;}
-  let w=null, bd=11;
+  let w=null, bd=11-4*nightF();   // in the dark people see less
   for(const p of peds){
     if(p.dead)continue;
     const d=Math.hypot(p.x-x,p.y-y);
@@ -538,7 +619,7 @@ function knock(text,spot,fine,loseAmmo){
 }
 function wakeUp(){
   const pay=Math.min(money,down.fine);
-  money-=pay; P.car=null; P.x=down.spot[0]; P.y=down.spot[1]; P.a=Math.PI/2; P.hp=100; heat=0; setStars();
+  money-=pay; P.car=null; P.swim=0; P.wet=false; P.x=down.spot[0]; P.y=down.spot[1]; P.a=Math.PI/2; P.hp=100; heat=0; setStars();
   for(const c of cops)c.alert=false;
   if(down.loseAmmo){P.ammo=0;P.mags=[6,0,0];}
   state='play'; say(pay?'You paid $'+pay:'You are free to go'); down=null;
@@ -617,15 +698,18 @@ function nearestCar(){let bc=null,bd=1.6;for(const c of cars){if(c.wreck)continu
 function useKey(){
   if(P.car){
     const c=P.car;
-    if(Math.abs(c.v)>4){say('Slow down first');return;}
+    if(Math.abs(c.v)>4&&!P.wet){say('Slow down first');return;}
+    seaOK=true;
     for(const s of [1,-1]){   // step out on the left, or on the right if a wall is there
       const x=c.x+Math.sin(c.a)*s*.95, y=c.y-Math.cos(c.a)*s*.95;
-      if(!inWall(x,y,.25)){P.x=x;P.y=y;P.car=null;c.v=0;return;}
+      if(!inWall(x,y,.25)){P.x=x;P.y=y;P.car=null;c.v=0;break;}
     }
+    seaOK=false;
     return;
   }
   const di=doorAhead();
   if(di>=0){const d=doorAt.get(di);if(d.want){d.want=0;tone(120,.15,'sawtooth',.04,80);}else openDoor(di);return;}
+  if(indoors()&&near(SPOT.home[0],SPOT.home[1],1.3)){sleep();return;}
   const c=nearestCar(); if(!c)return;
   if(c.ai===1){   // somebody is driving it: the driver gets out and runs
     newPed(c.x+Math.sin(c.a)*.9,c.y-Math.cos(c.a)*.9,5);
@@ -741,6 +825,7 @@ function blockedAhead(c){
 function updateCars(dt){
   for(const c of cars){
     if(c.wreck)c.gone-=dt;
+    if(c.sink>0&&c!==P.car)c.sink+=dt;   // an empty car in the water goes down
     if(c.hp<=2&&(!c.wreck||c.gone>18)){c.smokeT-=dt;if(c.smokeT<=0){c.smokeT=.25;fx.push({puff:2,x:c.x,y:c.y,z:.6,t:.6});}}
     if(c===P.car||c.ai===0)continue;
     if(c.ai===1){
@@ -763,7 +848,7 @@ function updateCars(dt){
     }
     rail(c,dt);
   }
-  if(cars.some(c=>c.wreck&&c.gone<=0))cars=cars.filter(c=>!(c.wreck&&c.gone<=0));
+  if(cars.some(c=>(c.wreck&&c.gone<=0)||(c.sink>4&&c!==P.car)))cars=cars.filter(c=>!(c.wreck&&c.gone<=0)&&!(c.sink>4&&c!==P.car));
 }
 
 // ---------- missions ----------
@@ -865,8 +950,7 @@ function updateShops(dt){
     }
   }
   if(!P.car&&P.hp<100){
-    if(near(SPOT.home[0],SPOT.home[1],1.2)){shopT=1.5;P.hp=100;say('You rested at home');tone(700,.1,'square',.05,1000);}
-    else if(near(SPOT.heal[0],SPOT.heal[1],1.5)){
+    if(near(SPOT.heal[0],SPOT.heal[1],1.5)){
       shopT=1.5;
       if(money>=50){money-=50;P.hp=100;say('The doctor helped you  -$50');tone(700,.1,'square',.05,1000);}
       else say('Hospital: you need $50');
@@ -983,7 +1067,8 @@ function setCam(dt){
   dirX=Math.cos(P.a); dirY=Math.sin(P.a); rightX=-dirY; rightY=dirX;
   hor=Math.round(HOR+pitch);
   // on foot the camera sits behind my right shoulder, in a car it is further back and in the middle
-  camD+=((P.car?3.6:2.2)-camD)*Math.min(1,dt*5); camS+=((P.car?0:.5)-camS)*Math.min(1,dt*5);
+  const ins=!P.car&&indoors();   // in a room I look through my own eyes, so the walls do not push the camera around
+  camD+=((P.car?3.6:ins?.3:2.2)-camD)*Math.min(1,dt*5); camS+=((P.car||ins?0:.5)-camS)*Math.min(1,dt*5);
   const ox=-dirX*camD+rightX*camS, oy=-dirY*camD+rightY*camS, L=Math.hypot(ox,oy);
   const k=clamp((castDist(P.x,P.y,ox/L,oy/L)-.3)/L,.1,1);   // a wall behind me pushes the camera closer
   camK=k<camK?k:camK+(k-camK)*Math.min(1,dt*8);
@@ -999,7 +1084,7 @@ function updateCop(c,dt){
   if(c.dead){c.dead-=dt;if(c.dead<=0)c.gone=true;return;}
   c.hurt-=dt;
   const dx=P.x-c.x, dy=P.y-c.y, d=Math.hypot(dx,dy), ox=c.x, oy=c.y;
-  c.see=d<16&&los(c.x,c.y,P.x,P.y);
+  c.see=d<16-6*nightF()&&los(c.x,c.y,P.x,P.y);   // in the dark the police see less far
   c.pose='walk';
   if(stars===0)c.alert=false;   // no wanted level: the police leave me alone
   if(!c.alert){
@@ -1086,7 +1171,7 @@ function updatePed(p,dt){
 }
 function update(dt){
   time+=dt; bumpT-=dt;
-  if(state==='title'){P.a+=dt*.25;setCam(dt);updateCars(dt);for(const p of peds)updatePed(p,dt);return;}
+  if(state==='title'){clock=(clock+dt/25)%24;P.a+=dt*.25;setCam(dt);updateCars(dt);for(const p of peds)updatePed(p,dt);return;}
   if(state==='down'){down.t-=dt;setCam(dt);if(down.t<=0)wakeUp();return;}
   if(state==='brief'||state==='pause')return;
 
@@ -1096,6 +1181,8 @@ function update(dt){
   const ad=(keys.KeyD?1:0)-(keys.KeyA?1:0), side=mouseOn&&!P.car?ad:0;
   const turn=clamp((keys.ArrowRight?1:0)-(keys.ArrowLeft?1:0)+(side?0:mouseOn&&!P.car?0:ad)+sx,-1,1);
   const fwd=clamp((keys.ArrowUp||keys.KeyW?1:0)-(keys.ArrowDown||keys.KeyS?1:0)-sy,-1,1);
+  clock=(clock+dt/25)%24;
+  seaOK=true;
   if(P.car){
     const c=P.car;
     drive(c,dt,fwd,turn);
@@ -1103,11 +1190,25 @@ function update(dt){
   }else{
     P.turn=turn?Math.min(1,P.turn+dt*3):0;               // turning starts slow, so a short tap aims finely
     P.a+=turn*(.35+.65*P.turn)*2.6*dt;
-    const sp=fwd<0?2:3.4, ox=P.x, oy=P.y;
-    move(P,(Math.cos(P.a)*fwd*sp-Math.sin(P.a)*side*2.8)*dt,(Math.sin(P.a)*fwd*sp+Math.cos(P.a)*side*2.8)*dt,.25);
+    const sp=P.wet?1.5:fwd<0?2:3.4, ss=P.wet?1.2:2.8, ox=P.x, oy=P.y;
+    move(P,(Math.cos(P.a)*fwd*sp-Math.sin(P.a)*side*ss)*dt,(Math.sin(P.a)*fwd*sp+Math.cos(P.a)*side*ss)*dt,.25);
     const moved=Math.hypot(P.x-ox,P.y-oy);
     P.walk+=moved*2.2; P.moving=moved>1.5*dt;
   }
+  seaOK=false;
+  // the sea: on foot I swim, slowly and not for long. A car in the water sinks: get out with E or go down with it.
+  P.wet=flr[at(P.x|0,P.y|0)]===SEA;
+  if(P.car){
+    const c=P.car;
+    if(P.wet){
+      c.sink+=dt; c.v*=1-4*dt;
+      if(c.sink>4){P.car=null;P.hp=0;knock('DROWNED',SPOT.hospital,100,false);}
+    }
+  }else{
+    P.swim=P.wet?P.swim+dt:Math.max(0,P.swim-dt*3);
+    if(P.swim>12){P.hp-=25*dt;P.hurt=.2;if(P.hp<=0){P.hp=0;knock('DROWNED',SPOT.hospital,100,false);}}
+  }
+  if(state!=='play')return;
   setCam(dt);
   P.cool-=dt; P.atk-=dt; P.hurt-=dt;
   if(P.reload>0){P.reload-=dt;if(P.reload<=0){const w=P.weapon,n=Math.min(CAP[w]-P.mags[w],P.ammo);P.mags[w]+=n;P.ammo-=n;}}
@@ -1117,7 +1218,7 @@ function update(dt){
     aimCar=findCarShot(Math.min(castDist(camX,camY,dirX,dirY),aim?(aim.x-camX)*dirX+(aim.y-camY)*dirY:30));
     if(aimCar)aim=null;
   }
-  if((keys.Space||tAtk||mAtk)&&P.cool<=0&&P.reload<=0)attack();
+  if((keys.Space||tAtk||mAtk)&&P.cool<=0&&P.reload<=0&&!(P.wet&&!P.car))attack();   // no shooting while swimming
 
   // --- everybody else ---
   flowT-=dt; if(flowT<=0){flowT=.35;buildFlow(lastX,lastY);}
@@ -1153,9 +1254,11 @@ function update(dt){
     if(alive<4+stars*2)newCop(stars>=3&&Math.random()<.4,stars>0,stars>0?18:26);
     else{const c=cops.find(c=>!c.dead&&!c.alert&&far(c));if(c)c.gone=true;}
     const fp=peds.find(p=>!p.dead&&p.call<=0&&far(p)); if(fp)fp.gone=true;
-    if(peds.length<26)newPed();
+    const pn=Math.round(26-17*nightF());   // at night most people are at home
+    if(peds.length<pn)newPed();
+    else if(peds.length>pn){const q=peds.find(p=>!p.dead&&p.call<=0&&Math.hypot(p.x-P.x,p.y-P.y)>22);if(q)q.gone=true;}
     const ft=cars.find(c=>c.ai===1&&Math.hypot(c.x-P.x,c.y-P.y)>75); if(ft)cars=cars.filter(c=>c!==ft);
-    if(cars.filter(c=>c.ai===1).length<16)newTraffic(22,false,60);
+    if(cars.filter(c=>c.ai===1).length<Math.round(16-8*nightF()))newTraffic(22,false,60);
     pcarT-=1.2;   // a new police car at most every 9 seconds
     if(stars>=2&&pcarT<=0&&cars.filter(c=>c.ai===2).length<stars-1){pcarT=9;newTraffic(24,true,55);}
     if(cars.length>120){   // too many cars: take away an empty one that is far from me
@@ -1195,13 +1298,32 @@ function project(x,y,z){
   const rx=x-camX, ry=y-camY, d=rx*dirX+ry*dirY;
   return d<.1?null:[W/2+(rx*rightX+ry*rightY)/d*PROJ,hor+(CAMH-z)/d*PROJ];
 }
+const wallTop=new Int16Array(W);   // for every screen column: the row where the wall starts (the sky is above it)
+// draw the flat pictures in the list, far ones first
+function drawList(){
+  list.sort((a,b)=>b.d-a.d);
+  for(const s of list){
+    const im=s.im, sh=s.h/s.d*PROJ, sw=Math.max(1,sh*im.width/im.height), x0=Math.round(s.cx-sw/2), x1=Math.round(s.cx+sw/2);
+    if(x1<=x0)continue;
+    const yt=Math.round(hor+(CAMH-s.z)/s.d*PROJ-sh), hh=Math.max(1,Math.round(sh));
+    const a=Math.max(0,x0), b=Math.min(W,x1), k=im.width/(x1-x0);
+    g.globalAlpha=s.far?1:clamp(1.6-s.d/20,.3,1);     // far things fade into the haze
+    let run=-1;
+    for(let x=a;x<=b;x++){                    // draw only the columns that are in front of the walls
+      const vis=x<b&&zbuf[x]>s.d;
+      if(vis&&run<0)run=x;
+      else if(!vis&&run>=0){g.drawImage(im,(run-x0)*k,0,(x-run)*k,im.height,run,yt,x-run,hh);run=-1;}
+    }
+  }
+  g.globalAlpha=1;
+}
 function render(){
   FT[SEA]=(time*2|0)&1?SEA2:SEA1;   // the sea moves a little
   const lx=dirX-rightX*PLANE, ly=dirY-rightY*PLANE, hazeC=rgb(FOG[0],FOG[1],FOG[2]);
   // sky, and the ceiling over the cells that are inside a house
   const base=Math.round(P.a*SKYW/(Math.PI*2));
   for(let y=0,p=0;y<hor;y++){
-    const row=clamp(y+HOR-hor,0,HOR-1)*SKYW, rd=(WALLH-CAMH)*PROJ/(hor-y-.5);
+    const row=clamp(y+HOR-hor,0,HOR-1)*SKYW, rd=(CEIL-CAMH)*PROJ/(hor-y-.5);
     if(rd>30){for(let x=0;x<W;x++)buf[p++]=SKY[row+((base+skyU[x])&(SKYW-1))];continue;}
     const lv=Math.min(7,rd/4|0), sx=rd*2*PLANE*rightX/W, sy=rd*2*PLANE*rightY/W;
     let fx0=camX+rd*lx, fy0=camY+rd*ly;
@@ -1225,7 +1347,7 @@ function render(){
     let mx=camX|0, my=camY|0;
     const ddx=Math.abs(1/(rdx||1e-9)), ddy=Math.abs(1/(rdy||1e-9)), sx=rdx<0?-1:1, sy=rdy<0?-1:1;
     let sdx=(rdx<0?camX-mx:mx+1-camX)*ddx, sdy=(rdy<0?camY-my:my+1-camY)*ddy, side=0, t=0, ci=0, d=0, fr=0;
-    let lin=0, linD=0, linF=0, linT=0;   // the wall above an open door that this ray went through
+    let lin=0, linD=0, linF=0, linT=0, linIn=false;   // the wall above an open door that this ray went through
     for(let i=0;i<500;i++){
       if(sdx<sdy){sdx+=ddx;mx+=sx;side=0;}else{sdy+=ddy;my+=sy;side=1;}
       if(mx<0||my<0||mx>=N||my>=N){t=5;break;}
@@ -1238,7 +1360,7 @@ function render(){
       const dm=side?sdy-ddy*.5:sdx-ddx*.5, w=side?camX+dm*rdx:camY+dm*rdy, f=w-Math.floor(w);
       if(Math.floor(w)!==(side?mx:my))continue;
       if(f>=door[ci]){t=DOOR;d=dm;fr=f-door[ci];break;}
-      if(!lin){lin=1;linD=dm;linF=f;linT=dWall[ci];}
+      if(!lin){lin=1;linD=dm;linF=f;linT=dWall[ci];const q=flr[side?ci-sy*N:ci-sx];linIn=q===8||q===9;}
     }
     if(!t)t=5;
     if(t!==DOOR)d=side?sdy-ddy:sdx-ddx;
@@ -1247,22 +1369,36 @@ function render(){
     let tx;
     if(t===DOOR)tx=fr*32|0;
     else{let wx=side?camX+d*rdx:camY+d*rdy;wx-=Math.floor(wx);tx=wx*32|0;if((side===0&&rdx<0)||(side===1&&rdy>0))tx=31-tx;}
-    const dh=d/PROJ, y0=Math.max(0,Math.ceil(hor-(WALLH-CAMH)/dh)), y1=Math.min(VH,Math.ceil(hor+CAMH/dh));
-    const lv=Math.min(7,(d/4|0)+side), hs=(mx*7+my*13+side*3)>>>0, wt=t===DOOR?dWall[ci]:t, looks=WT[wt];
-    const t0=t===DOOR?DT[wt][lv]:looks[0][hs%looks[0].length][lv], t1=looks[1][(hs>>1)%looks[1].length][lv], t2=looks[2][(hs>>2)%looks[2].length][lv];
+    // a wall seen from a room has its inside look and ends at the ceiling
+    const pf=flr[side?ci-sy*N:ci-sx], ins=(pf===8||pf===9)&&t!==5&&t!==10;
+    const dh=d/PROJ, y0=Math.max(0,Math.ceil(hor-((ins?CEIL:WALLH)-CAMH)/dh)), y1=Math.min(VH,Math.ceil(hor+CAMH/dh));
+    wallTop[x]=y0;
+    const lv=Math.min(7,(d/4|0)+side), hs=(mx*7+my*13+side*3)>>>0, wt=t===DOOR?dWall[ci]:t, looks=ins?IWT[wt]||IWT[2]:WT[wt];
+    const t0=t===DOOR?DT[wt][lv]:looks[0][hs%looks[0].length][lv], t1=looks[1][(hs>>1)%looks[1].length][lv], t2=ins?t1:looks[2][(hs>>2)%looks[2].length][lv];
     let hgt=CAMH-(y0-hor)*dh;   // height above the ground of this screen row
     for(let y=y0,p=y0*W+x;y<y1;y++,p+=W,hgt-=dh){
       const fl=hgt|0;
       buf[p]=(fl<=0?t0:fl===1?t1:t2)[((31-((hgt-fl)*32&31))<<5)|tx];
     }
     if(lin){   // draw the wall above the open door over what is behind it
-      const dh2=linD/PROJ, ya=Math.max(0,Math.ceil(hor-(WALLH-CAMH)/dh2)), yb=Math.min(VH,Math.ceil(hor-(1-CAMH)/dh2));
-      const lv2=Math.min(7,linD/4|0), lk=WT[linT], u1=lk[1][0][lv2], u2=lk[2][0][lv2], tx2=linF*32|0;
+      const dh2=linD/PROJ, ya=Math.max(0,Math.ceil(hor-((linIn?CEIL:WALLH)-CAMH)/dh2)), yb=Math.min(VH,Math.ceil(hor-(1-CAMH)/dh2));
+      const lv2=Math.min(7,linD/4|0), lk=linIn?IWT[linT]||IWT[2]:WT[linT], u1=lk[1][0][lv2], u2=linIn?u1:lk[2][0][lv2], tx2=linF*32|0;
+      if(ya<wallTop[x])wallTop[x]=ya;
       let hg=CAMH-(ya-hor)*dh2;
       for(let y=ya,p=ya*W+x;y<yb;y++,p+=W,hg-=dh2){const fl=hg|0;buf[p]=(fl<=1?u1:u2)[((31-((hg-fl)*32&31))<<5)|tx2];}
     }
   }
   g.putImageData(frameImg,0,0);
+  const nf=nightF(), inR=indoors();
+  if(nf>.3&&!inR){   // stars, only where no wall hides the sky
+    g.fillStyle='#fff';
+    for(const s of STARS){
+      let da=s.a-P.a; da-=Math.round(da/(Math.PI*2))*Math.PI*2;
+      if(Math.abs(da)>.66)continue;
+      const x=W/2+Math.tan(da)*PROJ|0, y=s.y+hor-HOR;
+      if(x>=0&&x<W-1&&y>=0&&y<wallTop[x])g.fillRect(x,y,s.big?2:1,s.big?2:1);
+    }
+  }
 
   // flat pictures: things, cars, people, pick-ups, lights, me. Far ones first.
   list.length=0;
@@ -1270,7 +1406,7 @@ function render(){
   for(const c of cars){
     // which side of the car do I see? hr = how much it points to my right, hf = how much it points away from me
     const hr=Math.cos(c.a)*rightX+Math.sin(c.a)*rightY, hf=Math.cos(c.a)*dirX+Math.sin(c.a)*dirY;
-    add(Math.abs(hr)>.6?(hr>0?c.k.side:c.k.sideL):hf>0?c.k.rear:c.k.front,c.x,c.y,.62,0);
+    add(Math.abs(hr)>.6?(hr>0?c.k.side:c.k.sideL):hf>0?c.k.rear:c.k.front,c.x,c.y,.62,-Math.min(.5,c.sink*.13));   // a car in the sea goes down
     if(c.ai===2)add(IM.siren[time%.4<.2?0:1],c.x,c.y,.06,.6);
   }
   for(const c of cops){
@@ -1294,22 +1430,28 @@ function render(){
   const here=flr[at(P.x|0,P.y|0)];
   if(here===8||here===9)for(const d of doors)if(Math.abs(d.x-P.x)<14&&Math.abs(d.y-P.y)<14)add(IM.exit,d.sx,d.sy,.17,1.03);   // I am indoors: show the way out
   const pd=(P.x-camX)*dirX+(P.y-camY)*dirY;
-  if(pd>.7&&!P.car&&state!=='down'){const S=PL[P.weapon];add(P.atk>0?S.atk:S.walk[P.moving?(P.walk%2<1?1:2):0],P.x,P.y,.75,0);}
-  list.sort((a,b)=>b.d-a.d);
-  for(const s of list){
-    const im=s.im, sh=s.h/s.d*PROJ, sw=Math.max(1,sh*im.width/im.height), x0=Math.round(s.cx-sw/2), x1=Math.round(s.cx+sw/2);
-    if(x1<=x0)continue;
-    const yt=Math.round(hor+(CAMH-s.z)/s.d*PROJ-sh), hh=Math.max(1,Math.round(sh));
-    const a=Math.max(0,x0), b=Math.min(W,x1), k=im.width/(x1-x0);
-    g.globalAlpha=s.far?1:clamp(1.6-s.d/20,.3,1);     // far things fade into the haze
-    let run=-1;
-    for(let x=a;x<=b;x++){                    // draw only the columns that are in front of the walls
-      const vis=x<b&&zbuf[x]>s.d;
-      if(vis&&run<0)run=x;
-      else if(!vis&&run>=0){g.drawImage(im,(run-x0)*k,0,(x-run)*k,im.height,run,yt,x-run,hh);run=-1;}
-    }
+  if(pd>.7&&!P.car&&state!=='down'){
+    if(P.wet)add(IM.swim,P.x,P.y,.3,0);
+    else{const S=PL[P.weapon];add(P.atk>0?S.atk:S.walk[P.moving?(P.walk%2<1?1:2):0],P.x,P.y,.75,0);}
   }
-  g.globalAlpha=1;
+  drawList();
+  // in a room I look through my own eyes: show my hand and the weapon
+  if(state==='play'&&!P.car&&pd<=.7&&!P.wet){
+    const bx=206, by=VH-44+(P.atk>0?3:0)+(P.moving?Math.round(Math.sin(P.walk*3)*2):0);
+    R(g,'#17171c',bx,by+22,24,30);R(g,'#000',bx+3,by+12,16,14);
+    if(P.weapon===1){R(g,'#d8d8e0',bx+9,by-16,4,30);R(g,'#666',bx+4,by+12,14,3);}
+    else{R(g,P.weapon===2?'#55555e':'#a8a8b2',bx+7,by-6,8,22);R(g,'#77777f',bx+5,by+10,12,6);if(P.atk>0){R(g,'#ff7',bx+3,by-18,16,12);R(g,'#fff',bx+8,by-14,6,6);}}
+  }
+  // night makes everything dark and blue, the evening and the morning are orange. Lights are drawn on top after that.
+  const dark=nf*.55*(inR?.3:1), warm=duskF()*.16;
+  if(dark>.01){g.fillStyle='rgba(6,10,40,'+dark.toFixed(3)+')';g.fillRect(0,0,W,VH);}
+  if(warm>.01){g.fillStyle='rgba(255,110,40,'+warm.toFixed(3)+')';g.fillRect(0,0,W,VH);}
+  if(nf>.3){
+    list.length=0;
+    for(const o of objs)if(o.k===K.lamp&&!o.broken)add(IM.glow,o.x,o.y,.6,1.4);
+    for(const c of cars)if(!c.wreck&&(c.ai||c===P.car))add(Math.cos(c.a)*dirX+Math.sin(c.a)*dirY>0?IM.glowR:IM.glowW,c.x,c.y,.16,.22);
+    drawList();
+  }
   // bullet lines
   for(const f of fx){
     if(f.puff||f.boom)continue;
@@ -1383,6 +1525,11 @@ function hud(){
 
   if(state==='play'||state==='down'||state==='brief'||state==='pause'){
     T(jobText(),16,34,20,'#fd3','left');
+    T(clockText(),700,34,22,nightF()>.5?'#9cf':'#fff');
+    if(state==='play'&&P.wet){
+      if(P.car)T('THE CAR IS SINKING!  '+(touchUsed?'USE':'E')+': get out',380,160,24,'#f55');
+      else{T(P.swim>12?'YOU ARE DROWNING - swim to the beach!':'SWIMMING - you get tired, go back to the beach',380,150,18,P.swim>12?'#f55':'#6cf');R(h,'#234',280,158,200,10);R(h,'#6cf',280,158,200*clamp(1-P.swim/12,0,1),10);}
+    }
     // an arrow to where I have to go, and how far it is
     const m=ms[0];
     if(m&&(m.k==='job'||m.k==='goal')&&state==='play'){
@@ -1402,6 +1549,7 @@ function hud(){
       if(P.car)T(Math.round(Math.abs(P.car.v)*14)+' km/h',380,470,20,'#fff');
       if(P.car&&!touchUsed&&time%8<4)T('E: get out',380,494,16,'#8ac');
       if(di>=0)T(touchUsed?'USE: door':'E: '+(doorAt.get(di).want?'close':'open')+' the door',380,494,18,'#fd3');
+      else if(indoors()&&near(SPOT.home[0],SPOT.home[1],1.3))T((touchUsed?'USE':'E')+': sleep until the morning',380,494,18,'#fd3');
       else if(c)T(touchUsed?'USE: get in':'E: get in the car',380,494,18,'#fd3');
       if(touchUsed){
         if(stickId!==null){ring(stickOX,stickOY,70);ring(stickOX+stickX*70,stickOY+stickY*70,26);}

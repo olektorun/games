@@ -272,6 +272,12 @@ const K={
   counter:{im:spr(24,12,x=>{R(x,'#555b62',0,2,24,10);R(x,'#8a9098',0,0,24,3);R(x,'#333',4,5,16,5);R(x,'#fd3',6,6,3,2);R(x,'#aaa',12,6,6,2);}),h:.5,r:.4,dp:0.35},
   safe:{im:spr(16,18,x=>{R(x,'#5a6068',0,0,16,18);R(x,'#7a8088',1,1,14,16);R(x,'#333',7,7,3,3);R(x,'#c9a227',11,8,2,2);R(x,'#444',2,2,1,14);}),h:.8,r:.34},
 };
+function heliImg(f,body,stripe){
+  return spr(44,18,x=>{
+    R(x,'#222',f?4:14,1,f?36:16,1);R(x,'#444',21,2,2,3);R(x,body,10,5,20,8);R(x,'#9cc4dc',12,6,7,5);R(x,body,30,7,12,3);R(x,body,40,3,2,6);
+    R(x,stripe,20,9,9,2);R(x,'#333',9,15,22,1);R(x,'#333',13,13,1,2);R(x,'#333',26,13,1,2);R(x,f?'#f33':'#36f',24,4,2,1);
+  });
+}
 // a tall light that marks a place
 function beacon(c){return spr(6,48,x=>{for(let y=0;y<48;y++)R(x,`rgba(${c},${(.12+.6*y/48).toFixed(2)})`,0,y,6,1);R(x,`rgba(${c},.95)`,0,45,6,3);});}
 for(const k of Object.values(K))if(k.dp)k.imL=flip(k.im);   // the same picture the other way round
@@ -287,10 +293,9 @@ const IM={
   glow:spr(12,12,x=>{R(x,'rgba(255,240,170,.18)',0,0,12,12);R(x,'rgba(255,240,170,.3)',2,2,8,8);R(x,'rgba(255,250,210,.75)',4,4,4,4);}),   // a street lamp at night
   glowW:spr(10,3,x=>{R(x,'rgba(255,255,220,.95)',0,0,3,3);R(x,'rgba(255,255,220,.95)',7,0,3,3);}),
   glowR:spr(10,3,x=>{R(x,'rgba(255,40,40,.95)',0,0,3,3);R(x,'rgba(255,40,40,.95)',7,0,3,3);}),
-  heli:[0,1].map(f=>spr(44,18,x=>{   // the police helicopter, two pictures for the turning blades
-    R(x,'#222',f?4:14,1,f?36:16,1);R(x,'#444',21,2,2,3);R(x,'#1e3a70',10,5,20,8);R(x,'#9cc4dc',12,6,7,5);R(x,'#1e3a70',30,7,12,3);R(x,'#1e3a70',40,3,2,6);
-    R(x,'#eee',20,9,9,2);R(x,'#333',9,15,22,1);R(x,'#333',13,13,1,2);R(x,'#333',26,13,1,2);R(x,f?'#f33':'#36f',24,4,2,1);
-  })),
+  // helicopters, two pictures each for the turning blades: blue = police, red = just flying by
+  heli:[0,1].map(f=>heliImg(f,'#1e3a70','#eee')),
+  heli2:[0,1].map(f=>heliImg(f,'#c33','#fd3')),
   gunsign:spr(28,11,x=>{R(x,'#1a1a1a',0,0,28,11);R(x,'#f93',1,1,26,9);word(x,'GUNS',3,2,'#1a1a1a');}),
   exit:spr(14,6,x=>{R(x,'#1c8a40',0,0,14,6);R(x,'#fff',2,2,7,2);R(x,'#fff',8,1,2,4);R(x,'#fff',10,2,2,2);}),
   siren:[spr(8,2,x=>{R(x,'#f33',0,0,4,2);R(x,'#124',4,0,4,2);}),spr(8,2,x=>{R(x,'#411',0,0,4,2);R(x,'#48f',4,0,4,2);})],
@@ -543,6 +548,7 @@ const melee=()=>!!WP[P.weapon].melee;
 let state='title', cops=[], peds=[], cars=[], picks=[], fx=[], time=0;
 let money=0, best=0, heat=0, stars=0, unseen=0, seenNow=false, lastX=0, lastY=0;
 let job=null, brief=null, jobN=0, jobSpot=0, jobWait=0, shopT=0, down=null;
+let air=null, airT=6;   // a helicopter that only flies over the city, and the seconds until the next one
 let taxi=null, heli=null, banner=null, radio=1, radioStep=0, radioAt=0, heliSnd=0;
 let msg='', msgT=0, spawnT=0, flowT=0, pickT=0, aim=null, aimCar=null, bumpT=0, pcarT=0;
 let clock=10;   // the time of day in hours, 0 to 24
@@ -585,7 +591,7 @@ function resetWorld(){
   clock=10;
   Object.assign(P,{wet:false,swim:0,x:SPOT.start[0],y:SPOT.start[1],a:Math.PI/2,hp:100,weapon:5,own:[0,0,0,0,0,1],mags:[0,0,0,0,0,0],res:[0,0,0,0,0,0],med:1,armor:0,cool:0,reload:0,walk:0,atk:0,hurt:0,turn:0,car:null});
   cops=[]; peds=[]; picks=[]; fx=[]; money=0; heat=0; stars=0; unseen=0; job=null; brief=null; jobN=0; jobSpot=0; jobWait=0; down=null;
-  taxi=null; heli=null; banner=null; for(const c of CONTACTS){c.n=0;c.wait=0;}
+  taxi=null; heli=null; banner=null; air=null; airT=6; for(const c of CONTACTS){c.n=0;c.wait=0;}
   msgT=0; spawnT=1; flowT=0; pickT=10; camK=1; lastX=P.x; lastY=P.y;
   for(const o of objs){o.broken=false;if(o.k.r)objAt[at(o.x|0,o.y|0)]=o;}   // put back what cars knocked over
   for(const d of doors){d.want=0;door[d.i]=0;}
@@ -810,7 +816,7 @@ function useKey(){
   }else if(c.k.police){crime(1.5);say('You took a police car!');}
   else crime(.8);
   c.ai=0; c.nd=-1; P.car=c; P.reload=0; tone(180,.1,'square',.05);
-  if(c.k.taxi)say('A taxi! T: start the taxi job');
+  say((c.k.taxi?'A taxi!  T: taxi job    ':'')+'Radio: '+(radio?RADIO[radio].name:'off')+'   (Z: next station)');
 }
 // my car: gas, brake, steering, and bumping into things
 function drive(c,dt,gas,steer){
@@ -1060,9 +1066,9 @@ function updateTaxi(){
 }
 // where the passenger stands: on the pavement next to the road lane
 function curb(p){const o=p.d===0||p.d===3?.9:-.9;return p.d%2===0?[p.x,p.y+o]:[p.x+o,p.y];}
-// ---------- police helicopter: comes at 4 stars. It sees me everywhere outdoors, so I have to get into a house. ----------
+// ---------- police helicopter: comes at 3 stars. It sees me everywhere outdoors, so I have to get into a house. ----------
 function updateHeli(dt){
-  if(stars<4){   // it flies away
+  if(stars<3){   // it flies away
     if(heli){heli.x+=Math.cos(heli.a)*9*dt;heli.y+=Math.sin(heli.a)*9*dt;heli.t-=dt;if(heli.t<=0)heli=null;}
     return;
   }
@@ -1071,6 +1077,16 @@ function updateHeli(dt){
   const tx=P.x+Math.cos(heli.o)*10, ty=P.y+Math.sin(heli.o)*10, dx=tx-heli.x, dy=ty-heli.y, d=Math.hypot(dx,dy)||1, sp=Math.min(9,d*3);
   heli.a=Math.atan2(dy,dx); heli.x+=dx/d*sp*dt; heli.y+=dy/d*sp*dt;
   if(Math.hypot(heli.x-P.x,heli.y-P.y)<16&&!indoors()){seenNow=true;lastX=P.x;lastY=P.y;}
+}
+// other helicopters cross the sky from time to time. They do nothing, the city just feels more alive.
+function updateAir(dt){
+  if(!air){
+    airT-=dt;
+    if(airT<=0){const a=Math.random()*6.28;air={x:P.x+Math.cos(a)*45,y:P.y+Math.sin(a)*45,a:a+Math.PI+(Math.random()-.5)*.7};}
+    return;
+  }
+  air.x+=Math.cos(air.a)*7*dt; air.y+=Math.sin(air.a)*7*dt;
+  if(Math.hypot(air.x-P.x,air.y-P.y)>60){air=null;airT=20+Math.random()*30;}
 }
 // the one line at the top of the screen: what to do right now
 function jobText(){
@@ -1223,14 +1239,31 @@ wrap.addEventListener('contextmenu',e=>e.preventDefault());
 let ac=null, mute=false, noiseBuf=null, eng=null, engGain=null, sir=null, sirGain=null;
 // car radio: three stations with small tunes made here (lead = melody, bass; numbers are steps of the scale, null = pause)
 const RADIO=[null,
-  {name:'WAVE 101',bpm:112,wave:'triangle',root:220,lead:[0,3,7,10,12,10,7,3,0,3,7,10,15,12,10,7],bass:[0,0,0,0,-5,-5,-5,-5,-2,-2,-2,-2,-7,-7,-5,-5]},
-  {name:'ROCK CITY',bpm:144,wave:'square',root:165,lead:[0,null,0,7,null,7,5,null,3,null,3,5,null,7,10,12],bass:[0,0,12,0,0,12,0,0,-4,-4,8,-4,-2,-2,10,-2]},
-  {name:'SUNSET FM',bpm:88,wave:'sine',root:262,lead:[4,null,7,null,11,null,7,4,2,null,5,null,9,null,5,2],bass:[0,null,0,null,0,null,0,null,-2,null,-2,null,-2,null,-2,null]},
+  {name:'WAVE 101',bpm:112,wave:'triangle',root:220,lead:[0,3,7,10,12,10,7,3,0,3,7,10,15,12,10,7],bass:[0,0,0,0,-5,-5,-5,-5,-2,-2,-2,-2,-7,-7,-5,-5],drums:'k.h.s.h.k.k.s.h.'},
+  {name:'ROCK CITY',bpm:144,wave:'square',root:165,lead:[0,null,0,7,null,7,5,null,3,null,3,5,null,7,10,12],bass:[0,0,12,0,0,12,0,0,-4,-4,8,-4,-2,-2,10,-2],drums:'k.hks.h.k.hks.hh'},
+  {name:'SUNSET FM',bpm:88,wave:'sine',root:262,lead:[4,null,7,null,11,null,7,4,2,null,5,null,9,null,5,2],bass:[0,null,0,null,0,null,0,null,-2,null,-2,null,-2,null,-2,null],drums:'k...h...k...h.s.'},
 ];
+let radioOut=null;   // everything the radio plays goes through this one volume knob
 function note(f,t,d,type,v){
   const o=ac.createOscillator(), gn=ac.createGain();
-  o.type=type; o.frequency.value=f; gn.gain.setValueAtTime(v,t); gn.gain.exponentialRampToValueAtTime(.001,t+d);
-  o.connect(gn); gn.connect(ac.destination); o.start(t); o.stop(t+d);
+  // the note stays loud for most of its time (a fast fade made the radio too quiet), then fades out without a click
+  o.type=type; o.frequency.value=f; gn.gain.setValueAtTime(v,t); gn.gain.exponentialRampToValueAtTime(v*.3,t+d*.8); gn.gain.linearRampToValueAtTime(.0001,t+d);
+  o.connect(gn); gn.connect(radioOut); o.start(t); o.stop(t+d);
+}
+function noise(){
+  if(!noiseBuf){noiseBuf=ac.createBuffer(1,Math.floor(ac.sampleRate*.4),ac.sampleRate);const a=noiseBuf.getChannelData(0);for(let i=0;i<a.length;i++)a[i]=Math.random()*2-1;}
+  return noiseBuf;
+}
+// k = bass drum, s = snare, h = hi-hat
+function drum(kind,t){
+  const gn=ac.createGain(); gn.connect(radioOut);
+  if(kind==='k'){
+    const o=ac.createOscillator(); o.type='sine'; o.frequency.setValueAtTime(130,t); o.frequency.exponentialRampToValueAtTime(40,t+.12);
+    gn.gain.setValueAtTime(.9,t); gn.gain.exponentialRampToValueAtTime(.001,t+.15); o.connect(gn); o.start(t); o.stop(t+.16);
+  }else{
+    const src=ac.createBufferSource(), d=kind==='s'?.13:.04; src.buffer=noise();
+    gn.gain.setValueAtTime(kind==='s'?.4:.12,t); gn.gain.exponentialRampToValueAtTime(.001,t+d); src.connect(gn); src.start(t); src.stop(t+d);
+  }
 }
 // plays the next notes a little ahead of time; only while I sit in a car
 function radioTick(){
@@ -1239,8 +1272,9 @@ function radioTick(){
   if(radioAt<ac.currentTime)radioAt=ac.currentTime+.05;
   while(radioAt<ac.currentTime+.15){
     const i=radioStep%16, up=[0,0,5,3][(radioStep>>4)%4];   // every bar the tune moves to another key
-    if(st.lead[i]!==null)note(st.root*2**((st.lead[i]+up)/12),radioAt,dur*.9,st.wave,.03);
-    if(st.bass[i]!==null)note(st.root/2*2**((st.bass[i]+up)/12),radioAt,dur*.9,'triangle',.045);
+    if(st.lead[i]!==null)note(st.root*2**((st.lead[i]+up)/12),radioAt,dur*.9,st.wave,st.wave==='square'?.3:.5);
+    if(st.bass[i]!==null)note(st.root/2*2**((st.bass[i]+up)/12),radioAt,dur*.9,'triangle',.6);
+    if(st.drums[i]!=='.')drum(st.drums[i],radioAt);
     radioStep++; radioAt+=dur;
   }
 }
@@ -1249,6 +1283,7 @@ function audio(){
   try{
     ac=new AudioContext(); eng=ac.createOscillator(); eng.type='sawtooth'; engGain=ac.createGain(); engGain.gain.value=0;
     eng.connect(engGain); engGain.connect(ac.destination); eng.start();
+    radioOut=ac.createGain(); radioOut.gain.value=.28; radioOut.connect(ac.destination);
     sir=ac.createOscillator(); sir.type='square'; sirGain=ac.createGain(); sirGain.gain.value=0; sir.connect(sirGain); sirGain.connect(ac.destination); sir.start();
   }catch(e){}
 }
@@ -1261,9 +1296,8 @@ function tone(f,d,type,v,f2){
 }
 function bang(d,v){
   if(!ac||mute)return;
-  if(!noiseBuf){noiseBuf=ac.createBuffer(1,Math.floor(ac.sampleRate*.4),ac.sampleRate);const a=noiseBuf.getChannelData(0);for(let i=0;i<a.length;i++)a[i]=Math.random()*2-1;}
   const s=ac.createBufferSource(), gn=ac.createGain(), t=ac.currentTime;
-  s.buffer=noiseBuf; gn.gain.setValueAtTime(v,t); gn.gain.exponentialRampToValueAtTime(.001,t+d);
+  s.buffer=noise(); gn.gain.setValueAtTime(v,t); gn.gain.exponentialRampToValueAtTime(.001,t+d);
   s.connect(gn); gn.connect(ac.destination); s.start(t); s.stop(t+d);
 }
 
@@ -1382,7 +1416,7 @@ function updatePed(p,dt){
 }
 function update(dt){
   time+=dt; bumpT-=dt;
-  if(state==='title'){clock=(clock+dt/25)%24;P.a+=dt*.25;setCam(dt);updateCars(dt);for(const p of peds)step(updatePed,p,dt);return;}
+  if(state==='title'){clock=(clock+dt/25)%24;P.a+=dt*.25;setCam(dt);updateCars(dt);updateAir(dt);for(const p of peds)step(updatePed,p,dt);return;}
   if(state==='down'){down.t-=dt;setCam(dt);if(down.t<=0)wakeUp();return;}
   if(state==='brief'||state==='pause'||state==='menu'||state==='map')return;
 
@@ -1449,7 +1483,7 @@ function update(dt){
   for(const p of peds)step(updatePed,p,dt);
   updateCars(dt);
   if(state!=='play')return;
-  updateHeli(dt);
+  updateHeli(dt); updateAir(dt);
   updateDoors(dt);
   cops=cops.filter(c=>!c.gone); peds=peds.filter(p=>!p.gone);
   // wanted level: goes down when no officer has seen me for 4 seconds
@@ -1661,6 +1695,7 @@ function render(){
   if(state!=='title')for(const m of marks())add(IM[m.k],m.x,m.y,3,0,true);
   for(const q of SPOT.guns)add(IM.gunsign,q.sign[0],q.sign[1],.42,1.1);   // the board over the door of a gun shop
   if(heli)add(IM.heli[(time*14|0)%2],heli.x,heli.y,1.2,3.2,true,undefined,true);
+  if(air)add(IM.heli2[(time*14|0)%2],air.x,air.y,1.2,3.5,true,undefined,true);
   if(taxi&&!taxi.step){const q=curb(taxi.a);add(PEDS[2].call,q[0],q[1],.75,0);}   // the passenger waits at the road
   if(job&&job.type==='getaway'&&!job.step){const q=curb(job.a);add(PEDS[0].call,q[0],q[1],.75,0);}
   const here=flr[at(P.x|0,P.y|0)];
@@ -1790,7 +1825,7 @@ function hud(){
       if(P.car){
         T(Math.round(Math.abs(P.car.v)*14)+' km/h',340,470,20,'#fff');
         R(h,'#234',400,458,90,10); R(h,P.car.hp>2?'#6d6':'#f44',400,458,90*clamp(P.car.hp/5,0,1),10);   // how broken the car is
-        if(radio)T(RADIO[radio].name,560,470,14,'#8ac');
+        T('RADIO: '+(radio?RADIO[radio].name:'off')+(touchUsed?'':'   [Z]'),600,470,16,radio?'#fd3':'#8ac');
         if(P.car.k.taxi&&!taxi&&!job&&!touchUsed&&time%6<3)T('T: taxi job',380,440,16,'#fd3');
       }
       if(banner){T(banner.text,380,240,52,banner.bad?'#f55':'#fd4');if(banner.sub)T(banner.sub,380,292,38,'#6d6');}
@@ -1878,12 +1913,15 @@ function loop(now){
   const dt=Math.max(0,Math.min(.05,(now-last)/1000)); last=now;
   update(dt); render(); hud();
   if(ac){
-    eng.frequency.value=55+(P.car?Math.abs(P.car.v)*13:0); engGain.gain.value=P.car&&state==='play'&&!mute?.03:0;
+    eng.frequency.value=55+(P.car?Math.abs(P.car.v)*13:0); engGain.gain.value=P.car&&state==='play'&&!mute?(radio?.01:.03):0;   // the engine is quieter when the radio is on
     // police sirens: louder when the car is near
     let sd=30; for(const c of cars)if(c.ai===2)sd=Math.min(sd,Math.hypot(c.x-P.x,c.y-P.y));
     sir.frequency.value=time%.7<.35?650:870; sirGain.gain.value=state==='play'&&!mute?.018*(1-sd/30):0;
     radioTick();
-    if(heli&&state==='play'){heliSnd-=dt;if(heliSnd<=0){heliSnd=.11;const hd=Math.hypot(heli.x-P.x,heli.y-P.y);if(hd<30)bang(.05,.05*(1-hd/30));}}
+    if((heli||air)&&state==='play'){   // the chop of the blades, louder when it is near
+      heliSnd-=dt;
+      if(heliSnd<=0){heliSnd=.11;const hd=Math.min(heli?Math.hypot(heli.x-P.x,heli.y-P.y):99,air?Math.hypot(air.x-P.x,air.y-P.y)+8:99);if(hd<30)bang(.05,.06*(1-hd/30));}
+    }
   }
   requestAnimationFrame(loop);
 }

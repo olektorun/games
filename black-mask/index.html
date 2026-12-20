@@ -70,6 +70,13 @@ const cross=x=>{R(x,'#d22',13,9,6,16);R(x,'#d22',8,14,16,6);};
 const pillars=x=>{R(x,'#d8d4c8',4,0,6,32);R(x,'#d8d4c8',22,0,6,32);R(x,'#8a8678',10,0,1,32);R(x,'#8a8678',28,0,1,32);};
 const leaf=(c,c2)=>x=>{R(x,'#2a2018',0,0,32,32);R(x,c,3,3,26,29);R(x,c2,6,6,9,10);R(x,c2,17,6,9,10);R(x,c2,6,19,20,10);R(x,'#fd3',25,16,2,4);};   // a door that fills the tile
 const mk=(...parts)=>tex(32,x=>parts.forEach(p=>p(x)));
+const GLYPH={G:'.###.#...##....#.####...##...#.###.',U:'#...##...##...##...##...##...#.###.',N:'#...###..##.#.##.#.##..###...##...#',S:'.#####....#.....###.....#....#####.'};
+function word(x,str,px,py,col){   // every letter is 5 wide and 7 high
+  [...str].forEach((ch,n)=>{const gl=GLYPH[ch];for(let i=0;i<35;i++)if(gl[i]==='#')R(x,col,px+n*6+i%5,py+(i/5|0),1,1);});
+}
+const armory=x=>{R(x,'#3a3f48',0,0,32,32);R(x,'#2c3038',0,15,32,1);R(x,'#2c3038',0,31,32,1);for(let i=3;i<32;i+=8){R(x,'#565c66',i,3,1,1);R(x,'#565c66',i,19,1,1);}};
+const gunSign=x=>{R(x,'#1a1a1a',1,5,30,13);R(x,'#f93',2,6,28,11);word(x,'GUNS',4,8,'#1a1a1a');};
+const gunIcon=x=>{R(x,'#f93',7,22,16,3);R(x,'#f93',7,25,5,5);R(x,'#f93',13,25,2,2);R(x,'#c60',21,21,2,1);};
 const W1=x=>win(x,'#2c3e58'), W2=x=>win(x,'#ffd870'), W3=x=>win(x,'#345a78');
 const pastel=c=>[[mk(stucco(c),W1),mk(stucco(c),shop)],[mk(stucco(c),W1),mk(stucco(c),W2)],[mk(stucco(c),W1,x=>cap(x,'#fff')),mk(stucco(c),W2,x=>cap(x,'#fff'))]];
 // WT[wall type] = [ground floor looks, middle floor looks, top floor looks]. Only real doors look like doors.
@@ -89,11 +96,12 @@ const WT=[null,
   pastel('#f2a6b8'), pastel('#8fd3c8'), pastel('#f6dc8a'),                                                                                         // 11 12 13 pastel houses by the sea
   [[mk(concrete),mk(concrete,W1)],[mk(concrete,W1),mk(concrete,W2),mk(concrete,W3)],[mk(concrete,W1,x=>cap(x,'#77787a')),mk(concrete,W2,x=>cap(x,'#77787a'))]],   // 14 concrete flats
   [[mk(brown),mk(brown,W1)],[mk(brown,W1),mk(brown,W2)],[mk(brown,W1,x=>cap(x,'#3e2a20')),mk(brown,W2,x=>cap(x,'#3e2a20'))]],                         // 15 dark brick houses
+  [[mk(armory,gunSign,gunIcon),mk(armory,gunSign)],[mk(armory,x=>R(x,'#f93',0,28,32,4))],[mk(armory,x=>cap(x,'#f93'))]],                              // 16 gun shop: dark walls with an orange GUNS sign
 ];
 // DT[wall type] = the door of that kind of building
 const DT={1:mk(leaf('#6a4428','#7c5232')),2:mk(leaf('#4a7aa0','#8ec0e0')),3:mk(leaf('#555b58','#676d6a')),4:mk(leaf('#2456a8','#3a6cc0')),
   7:mk(leaf('#e4e6ea','#d22')),8:mk(leaf('#c9a227','#e0bc4a')),11:mk(leaf('#f4f0e8','#d8d2c4')),12:mk(leaf('#f4f0e8','#d8d2c4')),13:mk(leaf('#f4f0e8','#d8d2c4')),
-  14:mk(leaf('#3a4a5a','#4a5c6e')),15:mk(leaf('#4a2e1c','#5c3a24'))};
+  14:mk(leaf('#3a4a5a','#4a5c6e')),15:mk(leaf('#4a2e1c','#5c3a24')),16:mk(leaf('#f93','#c60'))};
 // walls seen from inside a room: IWT[wall type] = [looks of the wall, look of the strip under the ceiling]
 const paper=(c,c2,skirt)=>x=>{R(x,c,0,0,32,32);for(let i=3;i<32;i+=8)R(x,c2,i,0,1,32);if(skirt)R(x,skirt,0,28,32,4);};
 const picture=x=>{R(x,'#5a3a20',9,7,14,11);R(x,'#9cc4dc',10,8,12,9);R(x,'#3a8a4a',10,13,12,4);R(x,'#fd3',17,9,3,3);};
@@ -104,7 +112,7 @@ const homeWalls=(c,c2)=>{const w=paper(c,c2,'#6a4a30');return[[mk(w),mk(w,pictur
 const workWalls=(()=>{const w=paper('#e6e8ec','#dcdfe4','#8a9098');return[[mk(w),mk(w,board),mk(w,inWin),mk(w)],[mk(paper('#e6e8ec','#dcdfe4'))]];})();
 const IWT=[];
 IWT[1]=IWT[15]=homeWalls('#e8dcc0','#dccfae'); IWT[11]=homeWalls('#f0d0d8','#e6c0ca'); IWT[12]=homeWalls('#cfe6e0','#bcd8d0'); IWT[13]=homeWalls('#f2e6b8','#e6d8a4');
-IWT[2]=IWT[4]=IWT[7]=IWT[8]=IWT[14]=workWalls;
+IWT[2]=IWT[4]=IWT[7]=IWT[8]=IWT[14]=IWT[16]=workWalls;
 IWT[3]=[[mk(metal)],[mk(metal)]];
 // floor parts, 16 x 16. FT[floor type]
 const speck=(x,a,b)=>{for(let i=0;i<14;i++)R(x,i%2?a:b,rnd()*16|0,rnd()*16|0,1,1);};
@@ -210,6 +218,7 @@ function carSide(body,dark,police,shape){
     R(x,dark,1,12,44,2);
     R(x,'#111',6,11,8,7);R(x,'#111',32,11,8,7);R(x,'#888',8,13,4,3);R(x,'#888',34,13,4,3);R(x,'#fe8',43,8,2,2);R(x,'#e33',1,8,1,2);
     if(police){R(x,'#2456a8',1,9,44,2);R(x,'#445',19,0,7,1);}
+    if(shape==='taxi'){R(x,'#222',19,0,8,1);R(x,'#fff',20,-0,6,1);for(let i=2;i<44;i+=4)R(x,'#111',i,9,2,2);}   // roof sign and a checked stripe
   });
 }
 function carEnd(body,dark,front,police,shape){
@@ -224,11 +233,12 @@ function carEnd(body,dark,front,police,shape){
     if(front){R(x,'#ffc',2,8,4,2);R(x,'#ffc',16,8,4,2);R(x,'#333',8,9,6,2);}
     else{R(x,'#e33',2,8,4,2);R(x,'#e33',16,8,4,2);R(x,'#eee',8,9,6,2);}
     if(police){R(x,'#2456a8',1,10,20,1);R(x,'#445',7,0,8,1);}
+    if(shape==='taxi'){R(x,'#fff',8,0,6,1);for(let i=1;i<20;i+=4)R(x,'#111',i,10,2,1);}
   });
 }
-function mkCar(body,dark,max,police,shape){const side=carSide(body,dark,police,shape);return{side,sideL:flip(side),rear:carEnd(body,dark,false,police,shape),front:carEnd(body,dark,true,police,shape),max,police};}
+function mkCar(body,dark,max,police,shape){const side=carSide(body,dark,police,shape);return{side,sideL:flip(side),rear:carEnd(body,dark,false,police,shape),front:carEnd(body,dark,true,police,shape),max,police,taxi:shape==='taxi'};}
 const CK=[['#c33','#822',11],['#3a7','#175',11],['#dd4','#a92',11],['#888','#555',10],['#38c','#157',11],['#f7a','#b47',11],
-          ['#a3c','#515',14,'sports'],['#f80','#a50',14.5,'sports'],['#eee','#aaa',9,'van'],['#964','#642',10,'pickup'],['#2bb','#177',10,'pickup']]
+          ['#a3c','#515',14,'sports'],['#f80','#a50',14.5,'sports'],['#eee','#aaa',9,'van'],['#964','#642',10,'pickup'],['#2bb','#177',10,'pickup'],['#fc0','#a80',11,'taxi'],['#fc0','#a80',11,'taxi']]
   .map(c=>mkCar(c[0],c[1],c[2],false,c[3]));
 const PCK=mkCar('#eee','#aaa',12.5,true);
 
@@ -277,11 +287,16 @@ const IM={
   glow:spr(12,12,x=>{R(x,'rgba(255,240,170,.18)',0,0,12,12);R(x,'rgba(255,240,170,.3)',2,2,8,8);R(x,'rgba(255,250,210,.75)',4,4,4,4);}),   // a street lamp at night
   glowW:spr(10,3,x=>{R(x,'rgba(255,255,220,.95)',0,0,3,3);R(x,'rgba(255,255,220,.95)',7,0,3,3);}),
   glowR:spr(10,3,x=>{R(x,'rgba(255,40,40,.95)',0,0,3,3);R(x,'rgba(255,40,40,.95)',7,0,3,3);}),
+  heli:[0,1].map(f=>spr(44,18,x=>{   // the police helicopter, two pictures for the turning blades
+    R(x,'#222',f?4:14,1,f?36:16,1);R(x,'#444',21,2,2,3);R(x,'#1e3a70',10,5,20,8);R(x,'#9cc4dc',12,6,7,5);R(x,'#1e3a70',30,7,12,3);R(x,'#1e3a70',40,3,2,6);
+    R(x,'#eee',20,9,9,2);R(x,'#333',9,15,22,1);R(x,'#333',13,13,1,2);R(x,'#333',26,13,1,2);R(x,f?'#f33':'#36f',24,4,2,1);
+  })),
+  gunsign:spr(28,11,x=>{R(x,'#1a1a1a',0,0,28,11);R(x,'#f93',1,1,26,9);word(x,'GUNS',3,2,'#1a1a1a');}),
   exit:spr(14,6,x=>{R(x,'#1c8a40',0,0,14,6);R(x,'#fff',2,2,7,2);R(x,'#fff',8,1,2,4);R(x,'#fff',10,2,2,2);}),
   siren:[spr(8,2,x=>{R(x,'#f33',0,0,4,2);R(x,'#124',4,0,4,2);}),spr(8,2,x=>{R(x,'#411',0,0,4,2);R(x,'#48f',4,0,4,2);})],
-  job:beacon('80,200,255'), goal:beacon('255,220,60'), guns:beacon('255,140,40'), paint:beacon('200,90,255'), home:beacon('120,255,140'),
+  job:beacon('80,200,255'), job2:beacon('255,120,170'), goal:beacon('255,220,60'), guns:beacon('255,140,40'), paint:beacon('200,90,255'), home:beacon('120,255,140'),
 };
-const MARKCOL={job:'#5cf',goal:'#fd3',guns:'#f93',paint:'#c6f',home:'#7f8'};
+const MARKCOL={job:'#5cf',job2:'#f7a',goal:'#fd3',guns:'#f93',paint:'#c6f',home:'#7f8'};
 
 // ---------- the map ----------
 const map=new Uint8Array(N*N), flr=new Uint8Array(N*N), door=new Float32Array(N*N), dDir=new Uint8Array(N*N), dWall=new Uint8Array(N*N);
@@ -304,7 +319,7 @@ function put(k,x,y,indoor){
 // a building you can walk into: walls around, a room inside, a door in the middle of one side (N, S, W or E)
 function house(x0,y0,w,hh,t,side,special){
   rect(x0,y0,w,hh,t);
-  const fl=t===2||t===4||t===7||t===8||t===14?9:8;
+  const fl=t===2||t===4||t===7||t===8||t===14||t===16?9:8;
   for(let y=y0+1;y<y0+hh-1;y++)for(let x=x0+1;x<x0+w-1;x++){map[at(x,y)]=0;flr[at(x,y)]=fl;}
   const mx=x0+(w>>1), my=y0+(hh>>1);
   const [dx,dy,ox,oy]=side==='N'?[mx,y0,mx,y0-1]:side==='S'?[mx,y0+hh-1,mx,y0+hh]:side==='W'?[x0,my,x0-1,my]:[x0+w-1,my,x0+w,my];
@@ -386,7 +401,7 @@ function buildMap(){
       if(kind==='Q'||kind==='W'||kind==='O'){
         [[1,1,'N'],[8,1,'N'],[1,8,'S'],[8,8,'S']].forEach(([ox,oy,s],k)=>{
           const sp=k?undefined:kind==='W'?'guns':kind==='O'?'home':undefined;
-          house(x0+ox,y0+oy,4,4,sp==='guns'?2:PAL[(n+k)%PAL.length],s,sp);
+          house(x0+ox,y0+oy,4,4,sp==='guns'?16:PAL[(n+k)%PAL.length],s,sp);
         });
         put(K.leafy,x0+6,y0+6);put(K.bench,x0+6,y0+3);put(K.crate,x0+3,y0+6);put(K.barrel,x0+9,y0+6);
       }
@@ -429,7 +444,8 @@ function buildMap(){
   r=room('hospital'); SPOT.hospital=[r.ox,r.oy]; SPOT.heal=[r.x+3.5,r.y+5.5];
   r=room('station'); SPOT.station=[r.ox,r.oy+1];
   r=room('home'); SPOT.home=[r.x+1,r.y+1]; SPOT.start=[r.ox,r.oy];
-  SPOT.guns=rooms.filter(q=>q.special==='guns').map(q=>({in:[q.x+1,q.y+1],out:[q.ox,q.oy]}));
+  // sign = a point just outside the door, where the GUNS board hangs
+  SPOT.guns=rooms.filter(q=>q.special==='guns').map(q=>({in:[q.x+1,q.y+1],out:[q.ox,q.oy],sign:[q.ox*.775+(q.ix+.5)*.225,q.oy*.775+(q.iy+.5)*.225]}));
   SPOT.paint=[BL[6]+6.5,BL[0]+6.5]; SPOT.garage=[BL[6]+6.5,BL[2]+6.5];
   for(const q of [SPOT.bank,SPOT.heal])reserved.add(at(q[0]|0,q[1]|0));
   for(const q of rooms)furnish(q);
@@ -439,7 +455,7 @@ function buildMap(){
 }
 buildMap();
 // small picture of the map for the corner of the screen
-const WCOL=[0,'#7a4a3a','#8a9098','#66706c','#2456a8','#1f4a26','#bbb','#f4f4f4','#c9a227','#fff','#3f8fbf','#e08a9c','#6dbdb0','#e0c468','#9a9b96','#6e4a3a'];
+const WCOL=[0,'#7a4a3a','#8a9098','#66706c','#2456a8','#1f4a26','#bbb','#f4f4f4','#c9a227','#fff','#3f8fbf','#e08a9c','#6dbdb0','#e0c468','#9a9b96','#6e4a3a','#f93'];   // the gun shop is orange on the map
 const FCOL=['#3f7f3c','#555860','#9c988f','#8f9096','#5d6068','#555860','#555860','#2f86c8','#8a7a6a','#aab4c0','#e8d49a'];
 const mini=spr(N,N,x=>{for(let y=0;y<N;y++)for(let i=0;i<N;i++)R(x,map[at(i,y)]?WCOL[map[at(i,y)]]:FCOL[flr[at(i,y)]],i,y,1,1);});
 
@@ -527,6 +543,7 @@ const melee=()=>!!WP[P.weapon].melee;
 let state='title', cops=[], peds=[], cars=[], picks=[], fx=[], time=0;
 let money=0, best=0, heat=0, stars=0, unseen=0, seenNow=false, lastX=0, lastY=0;
 let job=null, brief=null, jobN=0, jobSpot=0, jobWait=0, shopT=0, down=null;
+let taxi=null, heli=null, banner=null, radio=1, radioStep=0, radioAt=0, heliSnd=0;
 let msg='', msgT=0, spawnT=0, flowT=0, pickT=0, aim=null, aimCar=null, bumpT=0, pcarT=0;
 let clock=10;   // the time of day in hours, 0 to 24
 let dirX=0, dirY=-1, rightX=1, rightY=0, camX=40, camY=47, camK=1, camD=2.2, camS=.5;
@@ -568,6 +585,7 @@ function resetWorld(){
   clock=10;
   Object.assign(P,{wet:false,swim:0,x:SPOT.start[0],y:SPOT.start[1],a:Math.PI/2,hp:100,weapon:5,own:[0,0,0,0,0,1],mags:[0,0,0,0,0,0],res:[0,0,0,0,0,0],med:1,armor:0,cool:0,reload:0,walk:0,atk:0,hurt:0,turn:0,car:null});
   cops=[]; peds=[]; picks=[]; fx=[]; money=0; heat=0; stars=0; unseen=0; job=null; brief=null; jobN=0; jobSpot=0; jobWait=0; down=null;
+  taxi=null; heli=null; banner=null; for(const c of CONTACTS){c.n=0;c.wait=0;}
   msgT=0; spawnT=1; flowT=0; pickT=10; camK=1; lastX=P.x; lastY=P.y;
   for(const o of objs){o.broken=false;if(o.k.r)objAt[at(o.x|0,o.y|0)]=o;}   // put back what cars knocked over
   for(const d of doors){d.want=0;door[d.i]=0;}
@@ -629,6 +647,7 @@ function scare(x,y,r){for(const p of peds)if(!p.dead&&p.call<=0&&Math.hypot(p.x-
 function knock(text,spot,fine,loseAmmo){
   if(state!=='play')return;
   if(job)jobFail();
+  taxi=null;
   state='down'; down={t:3,text,spot,fine,loseAmmo};
 }
 function wakeUp(){
@@ -746,6 +765,7 @@ function openMenu(shop){
   menu={shop,sel:0,title:shop?'GUN SHOP':'YOUR BAG'}; state='menu'; mAtk=false;
   if(document.exitPointerLock)document.exitPointerLock();   // the mouse is free to click a row
 }
+function closeMap(){state='play';if(mouseOn)grab();}
 function closeMenu(){if(menu&&menu.shop)shopLock=true;menu=null;state='play';if(mouseOn)grab();}
 function menuKey(code){
   const rows=menuRows(), n=rows.length;
@@ -790,6 +810,7 @@ function useKey(){
   }else if(c.k.police){crime(1.5);say('You took a police car!');}
   else crime(.8);
   c.ai=0; c.nd=-1; P.car=c; P.reload=0; tone(180,.1,'square',.05);
+  if(c.k.taxi)say('A taxi! T: start the taxi job');
 }
 // my car: gas, brake, steering, and bumping into things
 function drive(c,dt,gas,steer){
@@ -802,7 +823,11 @@ function drive(c,dt,gas,steer){
   let bx=false, by=false;
   if(!carWall(c.x+dx,c.y))c.x+=dx; else bx=true;
   if(!carWall(c.x,c.y+dy))c.y+=dy; else by=true;
-  if((bx&&Math.abs(fx0)>.7)||(by&&Math.abs(fy0)>.7)){if(Math.abs(c.v)>3)crash();c.v*=-.3;}   // head on into a wall
+  if((bx&&Math.abs(fx0)>.7)||(by&&Math.abs(fy0)>.7)){   // head on into a wall: a hard hit breaks the car a bit
+    if(Math.abs(c.v)>3)crash();
+    if(Math.abs(c.v)>7){c.hp-=1;if(c.hp<=0)explode(c);}
+    c.v*=-.3;
+  }
   else if(bx||by)c.v*=1-3*dt;                                                                 // scraping along a wall
   // hits = the thing is in front of the way I am moving
   const ahead=(ox,oy)=>-(ox*fx0+oy*fy0)*Math.sign(c.v)>0;
@@ -823,7 +848,11 @@ function drive(c,dt,gas,steer){
     const p=(1-d)/2, nx=c.x+ox/d*p, ny=c.y+oy/d*p;
     if(!carWall(nx,ny)){c.x=nx;c.y=ny;}
     if(o.ai===0){const mx=o.x-ox/d*p, my=o.y-oy/d*p;if(!carWall(mx,my)){o.x=mx;o.y=my;}}   // parked cars get shoved
-    if(ahead(ox,oy)){if(Math.abs(c.v)>3){crash();if(o.k.police)crime(.5);}c.v*=-.25;}
+    if(ahead(ox,oy)){
+      if(Math.abs(c.v)>3){crash();if(o.k.police)crime(.5);}
+      if(Math.abs(c.v)>5){shootCar(o,1);c.hp-=.5;if(c.hp<=0)explode(c);}   // ramming breaks both cars
+      c.v*=-.25;
+    }
   }
   if(Math.abs(c.v)>3.5){
     for(const p of cops)if(!p.dead&&Math.hypot(p.x-c.x,p.y-c.y)<.75){hitCop(p,9);c.v*=.85;crash(.12);}
@@ -925,35 +954,49 @@ function updateCars(dt){
 }
 
 // ---------- missions ----------
+// Two people give me work. Each has a light of their own (blue, pink) and a list of missions that comes round again, with more pay.
 const MIS={
   delivery:{name:'PACKAGE RUN',pay:300,how:['Go to the yellow light and pick up a package.','Then bring it to the next yellow light.','There is a time limit. A car helps a lot!']},
   steal:{name:'CAR THIEF',pay:500,how:['A car is waiting under the yellow light.','Get in with E.','Drive it to the garage: the next yellow light.']},
   rush:{name:'SPEED RUN',pay:400,how:['Go through 5 yellow lights, one after another.','Every light gives you more time.','Take a fast car!']},
   bank:{name:'BANK JOB',pay:1500,how:['Walk into the bank. Open the door with E.','Stand at the yellow light in the back room until the bar is full.','Then run and hide until all the stars are gone.']},
+  wreck:{name:'BURN IT',pay:600,how:['A car stands under the yellow light.','Shoot it until it blows up (5 hits), or ram it hard with a car.','Stand back: the blast hurts!']},
+  getaway:{name:'GETAWAY DRIVER',pay:800,how:['Drive a car to the yellow light and stop: a friend jumps in.','The police come at once.','Bring him to the next yellow light before the time ends.']},
 };
-const JOBS=['delivery','steal','rush','bank'];
-function startJob(){
-  let type=JOBS[jobN++%JOBS.length];
-  job={type,step:0,t:0};
-  if(type==='steal'){
-    const list=cars.filter(c=>c.ai===0&&!c.wreck&&!c.k.police&&c!==P.car&&Math.hypot(c.x-P.x,c.y-P.y)>12&&Math.hypot(c.x-P.x,c.y-P.y)<60);
+const CONTACTS=[
+  {name:'MAMA ROSA',says:'I have work for somebody who keeps quiet.',k:'job',spot:0,list:['delivery','bank','wreck','getaway'],n:0,wait:0},
+  {name:'VIC THE MECHANIC',says:'I need wheels. You bring them, I pay.',k:'job2',spot:3,list:['steal','rush','wreck','steal'],n:0,wait:0},
+];
+function startJob(c){
+  let type=c.list[c.n%c.list.length];
+  job={type,step:0,t:0,by:c,pay:Math.round(MIS[type].pay*(1+.15*c.n)/10)*10};
+  if(type==='steal'||type==='wreck'){
+    const list=cars.filter(q=>q.ai===0&&!q.wreck&&!q.k.police&&q!==P.car&&Math.hypot(q.x-P.x,q.y-P.y)>12&&Math.hypot(q.x-P.x,q.y-P.y)<60);
     if(list.length)job.car=list[Math.random()*list.length|0]; else type=job.type='delivery';
   }
   if(type==='delivery'){job.a=roadSpot(14,P.x,P.y,45);job.b=roadSpot(28,job.a.x,job.a.y,60);}
+  if(type==='getaway'){job.a=roadSpot(14,P.x,P.y,40);job.b=roadSpot(35,job.a.x,job.a.y,70);}
   if(type==='rush'){
     job.cps=[]; let fx0=P.x, fy0=P.y;
     for(let i=0;i<5;i++){const p=roadSpot(14,fx0,fy0,30);job.cps.push(p);fx0=p.x;fy0=p.y;}
     job.t=35;
   }
-  brief=MIS[type]; state='brief';   // the game waits while I read what to do
+  brief={name:MIS[type].name,how:MIS[type].how,pay:job.pay,from:c}; state='brief'; mAtk=false;   // the game waits while I read what to do
   tone(520,.15,'square',.05,780);
 }
-function jobDone(){const pay=MIS[job.type].pay;money+=pay;say('MISSION DONE  +$'+pay);tone(520,.4,'square',.06,1040);job=null;jobWait=4;jobSpot++;}
-function jobFail(){say('MISSION FAILED');tone(300,.4,'sawtooth',.06,120);job=null;jobWait=4;}
+function jobDone(){
+  money+=job.pay; banner={text:'MISSION COMPLETE',sub:'+$'+job.pay,t:3.5};
+  tone(520,.2,'square',.06,780); tone(780,.5,'square',.05,1040);
+  job.by.n++; job.by.wait=6; job=null;
+}
+function jobFail(){banner={text:'MISSION FAILED',sub:'',t:2.5,bad:1};tone(300,.4,'sawtooth',.06,120);job.by.wait=6;job=null;}
 function updateJob(dt){
   if(!job){
-    if(jobWait>0)jobWait-=dt;
-    else{const s=JOBSPOTS[jobSpot%JOBSPOTS.length];if(near(s[0],s[1],1.4))startJob();}
+    for(const c of CONTACTS){
+      if(c.wait>0){c.wait-=dt;continue;}
+      const q=JOBSPOTS[c.spot];
+      if(!taxi&&near(q[0],q[1],1.4)){startJob(c);return;}
+    }
     return;
   }
   const j=job;
@@ -966,6 +1009,17 @@ function updateJob(dt){
     if(j.step===0){if(P.car===j.car){j.step=1;say('Now drive it to the garage');}}
     else if(P.car===j.car&&near(SPOT.garage[0],SPOT.garage[1],1.8)){
       P.car=null; P.x=SPOT.garage[0]+1; P.y=SPOT.garage[1]; cars=cars.filter(c=>c!==j.car); jobDone();
+    }
+  }
+  if(j.type==='wreck'){
+    if(j.car.wreck)jobDone(); else if(!cars.includes(j.car))jobFail();
+  }
+  if(j.type==='getaway'){
+    if(j.step===0){
+      if(P.car&&near(j.a.x,j.a.y,1.9)&&Math.abs(P.car.v)<2.5){j.step=1;j.t=Math.hypot(j.b.x-j.a.x,j.b.y-j.a.y)/5+25;addHeat(6);say('He is in! Go, go, go!');tone(700,.1,'square',.05,1000);}
+    }else{
+      j.t-=dt;
+      if(P.car&&near(j.b.x,j.b.y,2)&&Math.abs(P.car.v)<3)jobDone(); else if(j.t<=0)jobFail();
     }
   }
   if(j.type==='bank'){
@@ -983,24 +1037,69 @@ function updateJob(dt){
     else if(j.t<=0)jobFail();
   }
 }
+// ---------- taxi: a side job when I drive a taxi ----------
+// taxi.step 0 = drive to the passenger, 1 = drive him to where he wants to go
+function taxiNext(){
+  const a=roadSpot(12,P.x,P.y,40), b=roadSpot(25,a.x,a.y,65);
+  taxi={step:0,a,b,fare:Math.round(20+Math.hypot(b.x-a.x,b.y-a.y)*3),earned:taxi?taxi.earned:0};
+}
+function taxiKey(){
+  if(taxi){say('Taxi job over. You earned $'+taxi.earned);taxi=null;return;}
+  if(!P.car||!P.car.k.taxi){say('You need a taxi: the yellow car with the sign');return;}
+  if(job){say('Finish the mission first');return;}
+  taxiNext(); say('TAXI: go to the passenger');
+}
+function updateTaxi(){
+  if(!taxi)return;
+  if(!P.car||!P.car.k.taxi||P.car.wreck){say('Taxi job over. You earned $'+taxi.earned);taxi=null;return;}
+  const p=taxi.step?taxi.b:taxi.a;
+  if(near(p.x,p.y,1.9)&&Math.abs(P.car.v)<2.5){
+    if(taxi.step===0){taxi.step=1;say('Passenger in. The fare is $'+taxi.fare);tone(700,.1,'square',.05,1000);}
+    else{money+=taxi.fare;taxi.earned+=taxi.fare;say('Fare paid  +$'+taxi.fare);tone(520,.3,'square',.05,1040);taxiNext();}
+  }
+}
+// where the passenger stands: on the pavement next to the road lane
+function curb(p){const o=p.d===0||p.d===3?.9:-.9;return p.d%2===0?[p.x,p.y+o]:[p.x+o,p.y];}
+// ---------- police helicopter: comes at 4 stars. It sees me everywhere outdoors, so I have to get into a house. ----------
+function updateHeli(dt){
+  if(stars<4){   // it flies away
+    if(heli){heli.x+=Math.cos(heli.a)*9*dt;heli.y+=Math.sin(heli.a)*9*dt;heli.t-=dt;if(heli.t<=0)heli=null;}
+    return;
+  }
+  if(!heli){const a=Math.random()*6.28;heli={x:P.x+Math.cos(a)*40,y:P.y+Math.sin(a)*40,a:0,o:0,t:6};say('A police helicopter is coming!');}
+  heli.t=6; heli.o+=dt*.7;
+  const tx=P.x+Math.cos(heli.o)*10, ty=P.y+Math.sin(heli.o)*10, dx=tx-heli.x, dy=ty-heli.y, d=Math.hypot(dx,dy)||1, sp=Math.min(9,d*3);
+  heli.a=Math.atan2(dy,dx); heli.x+=dx/d*sp*dt; heli.y+=dy/d*sp*dt;
+  if(Math.hypot(heli.x-P.x,heli.y-P.y)<16&&!indoors()){seenNow=true;lastX=P.x;lastY=P.y;}
+}
 // the one line at the top of the screen: what to do right now
 function jobText(){
-  if(!job)return jobWait>0?'':'Follow the arrow to the blue light for a mission';
+  if(taxi)return taxi.step?'TAXI: drive to the yellow light and stop  (fare $'+taxi.fare+')':'TAXI: stop next to the passenger (yellow light)';
+  if(!job)return CONTACTS.some(c=>c.wait<=0)?'Follow the arrow to a mission light (blue or pink)':'';
   const j=job, t='  ('+Math.ceil(j.t)+' s left)';
   if(j.type==='delivery')return j.step?'Bring the package to the yellow light'+t:'Go to the yellow light: pick up the package';
   if(j.type==='steal')return j.step?'Drive this car to the garage (yellow light)':'Go to the yellow light: get in the car (E)';
+  if(j.type==='wreck')return 'Blow up the car under the yellow light'+(melee()?'  (you need a gun, or ram it)':'');
+  if(j.type==='getaway')return j.step?'Bring your friend to the yellow light'+t:'Drive a car to the yellow light and stop there';
   if(j.type==='bank')return j.step===0?'Go into the bank: yellow light in the back room':j.step===1?'Stay here...':'Hide from the police until the stars are gone';
   return 'Yellow light '+(j.step+1)+' of '+j.cps.length+t;
 }
+const isTarget=k=>k==='job'||k==='job2'||k==='goal';
 // places to show with a light and on the radar. The first one is where the arrow points.
 function marks(){
   const m=[], j=job;
-  if(!j){if(jobWait<=0){const s=JOBSPOTS[jobSpot%JOBSPOTS.length];m.push({k:'job',x:s[0],y:s[1]});}}
-  else if(j.type==='delivery')m.push({k:'goal',x:j.step?j.b.x:j.a.x,y:j.step?j.b.y:j.a.y});
+  if(taxi){const q=taxi.step?taxi.b:taxi.a;m.push({k:'goal',x:q.x,y:q.y});}
+  else if(!j){   // the mission givers, the nearest one first
+    const cs=CONTACTS.filter(c=>c.wait<=0).map(c=>({k:c.k,x:JOBSPOTS[c.spot][0],y:JOBSPOTS[c.spot][1],letter:c.name[0]}));
+    cs.sort((p,q)=>Math.hypot(p.x-P.x,p.y-P.y)-Math.hypot(q.x-P.x,q.y-P.y));
+    m.push(...cs);
+  }
+  else if(j.type==='delivery'||j.type==='getaway')m.push({k:'goal',x:j.step?j.b.x:j.a.x,y:j.step?j.b.y:j.a.y});
   else if(j.type==='steal')m.push(j.step?{k:'goal',x:SPOT.garage[0],y:SPOT.garage[1]}:{k:'goal',x:j.car.x,y:j.car.y});
+  else if(j.type==='wreck')m.push({k:'goal',x:j.car.x,y:j.car.y});
   else if(j.type==='bank'){if(j.step<2)m.push({k:'goal',x:SPOT.bank[0],y:SPOT.bank[1]});}
   else m.push({k:'goal',x:j.cps[j.step].x,y:j.cps[j.step].y});
-  for(const s of SPOT.guns)m.push({k:'guns',x:s.out[0],y:s.out[1]},{k:'guns',x:s.in[0],y:s.in[1],hide:1});
+  for(const q of SPOT.guns)m.push({k:'guns',x:q.out[0],y:q.out[1]},{k:'guns',x:q.in[0],y:q.in[1],hide:1});
   m.push({k:'paint',x:SPOT.paint[0],y:SPOT.paint[1]},{k:'home',x:SPOT.start[0]+1,y:SPOT.start[1]});
   return m;
 }
@@ -1032,7 +1131,7 @@ function updateShops(dt){
 const keys={}; let stickId=null, stickOX=0, stickOY=0, stickX=0, stickY=0, tAtk=false, touchUsed=false;
 function act(code){
   audio();
-  if(code==='KeyM')mute=!mute;
+  if(code==='KeyN')mute=!mute;
   if(state==='title'){if(code==='Enter')newGame();return;}
   if(state==='brief'){if(code==='Enter'||code==='Space'||code==='KeyE'){state='play';brief=null;}return;}
   if(state==='pause'){
@@ -1041,7 +1140,12 @@ function act(code){
     return;
   }
   if(state==='menu'){menuKey(code);return;}
+  if(state==='map'){if(code==='KeyM'||code==='Escape'||code==='Enter'||code==='Space')closeMap();return;}
   if(state!=='play')return;
+  if(code==='KeyM'){state='map';mAtk=false;if(document.exitPointerLock)document.exitPointerLock();return;}
+  if(code==='KeyT')taxiKey();
+  if(code==='KeyZ'){radio=(radio+1)%RADIO.length;say('Radio: '+(radio?RADIO[radio].name:'off'));}
+  if(code==='KeyG'&&P.car){tone(440,.3,'square',.07);scare(P.x+dirX*3,P.y+dirY*3,5);}   // the horn makes people jump away
   if(code==='KeyE'||code==='KeyF')useKey();
   if(code==='KeyQ')swap();
   if(code==='KeyI'||code==='Tab')openMenu(false);
@@ -1063,6 +1167,7 @@ wrap.addEventListener('touchstart',e=>{
   e.preventDefault(); touchUsed=true; audio();
   if(state==='title'||state==='brief'){act('Enter');return;}
   if(state==='menu'){menuTap(...tpos(e.changedTouches[0]));return;}
+  if(state==='map'){closeMap();return;}
   for(const t of e.changedTouches){
     const [x,y]=tpos(t);
     if(x<480){stickId=t.identifier;stickOX=x;stickOY=y;stickX=stickY=0;}
@@ -1096,6 +1201,7 @@ wrap.addEventListener('mousedown',e=>{
   if(state==='title'||state==='brief'){act('Enter');grab();return;}
   if(state==='pause'){state='play';grab();return;}
   if(state==='menu'){menuTap(...tpos(e));return;}
+  if(state==='map'){closeMap();return;}
   if(!mouseOn){grab();return;}   // the first click only catches the mouse
   if(!locked)grab();             // try again to hold the mouse, for example after ESC
   mAtk=true;
@@ -1114,12 +1220,36 @@ wrap.addEventListener('wheel',e=>{e.preventDefault();if(state==='play'&&performa
 wrap.addEventListener('contextmenu',e=>e.preventDefault());
 
 // ---------- sound ----------
-let ac=null, mute=false, noiseBuf=null, eng=null, engGain=null;
+let ac=null, mute=false, noiseBuf=null, eng=null, engGain=null, sir=null, sirGain=null;
+// car radio: three stations with small tunes made here (lead = melody, bass; numbers are steps of the scale, null = pause)
+const RADIO=[null,
+  {name:'WAVE 101',bpm:112,wave:'triangle',root:220,lead:[0,3,7,10,12,10,7,3,0,3,7,10,15,12,10,7],bass:[0,0,0,0,-5,-5,-5,-5,-2,-2,-2,-2,-7,-7,-5,-5]},
+  {name:'ROCK CITY',bpm:144,wave:'square',root:165,lead:[0,null,0,7,null,7,5,null,3,null,3,5,null,7,10,12],bass:[0,0,12,0,0,12,0,0,-4,-4,8,-4,-2,-2,10,-2]},
+  {name:'SUNSET FM',bpm:88,wave:'sine',root:262,lead:[4,null,7,null,11,null,7,4,2,null,5,null,9,null,5,2],bass:[0,null,0,null,0,null,0,null,-2,null,-2,null,-2,null,-2,null]},
+];
+function note(f,t,d,type,v){
+  const o=ac.createOscillator(), gn=ac.createGain();
+  o.type=type; o.frequency.value=f; gn.gain.setValueAtTime(v,t); gn.gain.exponentialRampToValueAtTime(.001,t+d);
+  o.connect(gn); gn.connect(ac.destination); o.start(t); o.stop(t+d);
+}
+// plays the next notes a little ahead of time; only while I sit in a car
+function radioTick(){
+  if(!ac||mute||!radio||!P.car||state!=='play'){radioAt=0;return;}
+  const st=RADIO[radio], dur=30/st.bpm;
+  if(radioAt<ac.currentTime)radioAt=ac.currentTime+.05;
+  while(radioAt<ac.currentTime+.15){
+    const i=radioStep%16, up=[0,0,5,3][(radioStep>>4)%4];   // every bar the tune moves to another key
+    if(st.lead[i]!==null)note(st.root*2**((st.lead[i]+up)/12),radioAt,dur*.9,st.wave,.03);
+    if(st.bass[i]!==null)note(st.root/2*2**((st.bass[i]+up)/12),radioAt,dur*.9,'triangle',.045);
+    radioStep++; radioAt+=dur;
+  }
+}
 function audio(){
   if(ac)return;
   try{
     ac=new AudioContext(); eng=ac.createOscillator(); eng.type='sawtooth'; engGain=ac.createGain(); engGain.gain.value=0;
     eng.connect(engGain); engGain.connect(ac.destination); eng.start();
+    sir=ac.createOscillator(); sir.type='square'; sirGain=ac.createGain(); sirGain.gain.value=0; sir.connect(sirGain); sirGain.connect(ac.destination); sir.start();
   }catch(e){}
 }
 function tone(f,d,type,v,f2){
@@ -1254,7 +1384,7 @@ function update(dt){
   time+=dt; bumpT-=dt;
   if(state==='title'){clock=(clock+dt/25)%24;P.a+=dt*.25;setCam(dt);updateCars(dt);for(const p of peds)step(updatePed,p,dt);return;}
   if(state==='down'){down.t-=dt;setCam(dt);if(down.t<=0)wakeUp();return;}
-  if(state==='brief'||state==='pause'||state==='menu')return;
+  if(state==='brief'||state==='pause'||state==='menu'||state==='map')return;
 
   // --- me ---
   const sx=Math.abs(stickX)<.15?0:stickX, sy=Math.abs(stickY)<.15?0:stickY;
@@ -1319,6 +1449,7 @@ function update(dt){
   for(const p of peds)step(updatePed,p,dt);
   updateCars(dt);
   if(state!=='play')return;
+  updateHeli(dt);
   updateDoors(dt);
   cops=cops.filter(c=>!c.gone); peds=peds.filter(p=>!p.gone);
   // wanted level: goes down when no officer has seen me for 4 seconds
@@ -1347,7 +1478,8 @@ function update(dt){
       if(fc)cars=cars.filter(c=>c!==fc);
     }
   }
-  updateJob(dt); updateShops(dt);
+  updateJob(dt); updateTaxi(); updateShops(dt);
+  if(banner){banner.t-=dt;if(banner.t<=0)banner=null;}
 
   // --- things to pick up ---
   for(const p of picks){
@@ -1372,12 +1504,12 @@ function update(dt){
 
 // ---------- 3D drawing ----------
 const list=[];
-function add(im,x,y,hgt,z,far,wid){   // wid = width in the world, if it is not the natural width of the picture
+function add(im,x,y,hgt,z,far,wid,sky){   // wid = width in the world, if not the natural one. sky = it flies over the houses
   const rx=x-camX, ry=y-camY, d=rx*dirX+ry*dirY;
   if(d<.3||d>(far?90:34))return;
   const cx=W/2+(rx*rightX+ry*rightY)/d*PROJ, hw=(wid?wid:hgt*im.width/im.height)/d*PROJ/2;
   if(cx+hw<0||cx-hw>W)return;
-  list.push({im,d,cx,h:hgt,z:z||0,far,w:wid});
+  list.push({im,d,cx,h:hgt,z:z||0,far,w:wid,sky});
 }
 function project(x,y,z){
   const rx=x-camX, ry=y-camY, d=rx*dirX+ry*dirY;
@@ -1395,7 +1527,7 @@ function drawList(){
     g.globalAlpha=s.far?1:clamp(1.6-s.d/20,.3,1);     // far things fade into the haze
     let run=-1;
     for(let x=a;x<=b;x++){                    // draw only the columns that are in front of the walls
-      const vis=x<b&&zbuf[x]>s.d;
+      const vis=x<b&&(zbuf[x]>s.d||(s.sky&&wallTop[x]>=yt+hh));   // something in the sky shows over a house roof
       if(vis&&run<0)run=x;
       else if(!vis&&run>=0){g.drawImage(im,(run-x0)*k,0,(x-run)*k,im.height,run,yt,x-run,hh);run=-1;}
     }
@@ -1527,6 +1659,10 @@ function render(){
     else if(f.puff)add(IM.puff,f.x,f.y,.3,f.z-.15);
   }
   if(state!=='title')for(const m of marks())add(IM[m.k],m.x,m.y,3,0,true);
+  for(const q of SPOT.guns)add(IM.gunsign,q.sign[0],q.sign[1],.42,1.1);   // the board over the door of a gun shop
+  if(heli)add(IM.heli[(time*14|0)%2],heli.x,heli.y,1.2,3.2,true,undefined,true);
+  if(taxi&&!taxi.step){const q=curb(taxi.a);add(PEDS[2].call,q[0],q[1],.75,0);}   // the passenger waits at the road
+  if(job&&job.type==='getaway'&&!job.step){const q=curb(job.a);add(PEDS[0].call,q[0],q[1],.75,0);}
   const here=flr[at(P.x|0,P.y|0)];
   if(here===8||here===9)for(const d of doors)if(Math.abs(d.x-P.x)<14&&Math.abs(d.y-P.y)<14)add(IM.exit,d.sx,d.sy,.17,1.03);   // I am indoors: show the way out
   const pd=(P.x-camX)*dirX+(P.y-camY)*dirY;
@@ -1622,12 +1758,13 @@ function hud(){
   for(const c of cops)if(!c.dead)blip(c.x,c.y,c.alert&&time%.5<.25?'#f33':'#6af',2);
   for(const c of cars)if(c.ai===2)blip(c.x,c.y,time%.5<.25?'#f33':'#36f',3);
   const ms=state==='title'?[]:marks();
-  for(const m of ms)if(!m.hide)blip(m.x,m.y,MARKCOL[m.k],(m.k==='job'||m.k==='goal')&&time%.6<.3?5:4,m.k==='job'||m.k==='goal');
+  for(const m of ms)if(!m.hide)blip(m.x,m.y,MARKCOL[m.k],isTarget(m.k)&&time%.6<.3?5:4,isTarget(m.k));
+  if(heli&&time%.4<.2)blip(heli.x,heli.y,'#fff',4,true);
   const mx=RX+(P.x-sx0)*RS, my=RY+(P.y-sy0)*RS;
   h.strokeStyle='#fff'; h.lineWidth=2; h.beginPath(); h.moveTo(mx,my); h.lineTo(mx+dirX*12,my+dirY*12); h.stroke();
   R(h,'#000',mx-4,my-4,8,8); R(h,'#fff',mx-3,my-3,6,6);
 
-  if(state==='play'||state==='down'||state==='brief'||state==='pause'||state==='menu'){
+  if(state==='play'||state==='down'||state==='brief'||state==='pause'||state==='menu'||state==='map'){
     T(jobText(),16,34,20,'#fd3','left');
     T(clockText(),700,34,22,nightF()>.5?'#9cf':'#fff');
     if(state==='play'&&P.wet){
@@ -1636,7 +1773,7 @@ function hud(){
     }
     // an arrow to where I have to go, and how far it is
     const m=ms[0];
-    if(m&&(m.k==='job'||m.k==='goal')&&state==='play'){
+    if(m&&isTarget(m.k)&&state==='play'){
       const d=Math.hypot(m.x-P.x,m.y-P.y);
       arrow(380,92,Math.atan2(m.y-P.y,m.x-P.x)-P.a,MARKCOL[m.k]);
       T(Math.round(d*2.5)+' m',380,132,18,'#fff');
@@ -1650,7 +1787,13 @@ function hud(){
     if(msgT>0&&state==='play')T(msg,380,180,26,'#fff');
     if(state==='play'){
       const c=P.car?null:nearestCar(), di=P.car?-1:doorAhead();
-      if(P.car)T(Math.round(Math.abs(P.car.v)*14)+' km/h',380,470,20,'#fff');
+      if(P.car){
+        T(Math.round(Math.abs(P.car.v)*14)+' km/h',340,470,20,'#fff');
+        R(h,'#234',400,458,90,10); R(h,P.car.hp>2?'#6d6':'#f44',400,458,90*clamp(P.car.hp/5,0,1),10);   // how broken the car is
+        if(radio)T(RADIO[radio].name,560,470,14,'#8ac');
+        if(P.car.k.taxi&&!taxi&&!job&&!touchUsed&&time%6<3)T('T: taxi job',380,440,16,'#fd3');
+      }
+      if(banner){T(banner.text,380,240,52,banner.bad?'#f55':'#fd4');if(banner.sub)T(banner.sub,380,292,38,'#6d6');}
       if(P.car&&!touchUsed&&time%8<4)T('E: get out',380,494,16,'#8ac');
       if(di>=0)T(touchUsed?'USE: door':'E: '+(doorAt.get(di).want?'close':'open')+' the door',380,494,18,'#fd3');
       else if(indoors()&&near(SPOT.home[0],SPOT.home[1],1.3))T((touchUsed?'USE':'E')+': sleep until the morning',380,494,18,'#fd3');
@@ -1664,6 +1807,29 @@ function hud(){
       R(h,'rgba(0,0,0,.6)',0,0,960,504);
       T(down.text,480,250,84,'#f44');
       T(down.fine&&money?'It will cost you $'+Math.min(money,down.fine):'',480,310,24,'#fff');
+    }else if(state==='map'){   // the whole city with everything worth knowing
+      R(h,'rgba(0,0,0,.85)',0,0,960,504);
+      const MX=30, MY=22, MS=3.58;
+      R(h,'#000',MX-4,MY-4,N*MS+8,N*MS+8); h.drawImage(mini,MX,MY,N*MS,N*MS);
+      const dot=(x,y,col,sz,letter)=>{R(h,'#000',MX+x*MS-sz-2,MY+y*MS-sz-2,sz*2+4,sz*2+4);R(h,col,MX+x*MS-sz,MY+y*MS-sz,sz*2,sz*2);if(letter){h.font='bold 13px monospace';h.textAlign='center';h.fillStyle='#000';h.fillText(letter,MX+x*MS,MY+y*MS+5);}};
+      const legend=[];
+      const put=(x,y,col,letter,text)=>{dot(x,y,col,7,letter);legend.push([col,letter,text]);};
+      put(SPOT.hospital[0],SPOT.hospital[1],'#f4f4f4','+','Hospital');
+      put(SPOT.station[0],SPOT.station[1],'#48f','P','Police station');
+      put(SPOT.bank[0],SPOT.bank[1],'#c9a227','$','Bank');
+      put(SPOT.paint[0],SPOT.paint[1],'#c6f','S','Paint shop: hides your car');
+      put(SPOT.garage[0],SPOT.garage[1],'#bbb','G','Garage');
+      SPOT.guns.forEach((q,i)=>{dot(q.out[0],q.out[1],'#f93',7,'W');if(!i)legend.push(['#f93','W','Gun shop: weapons, vest, medkits']);});
+      put(SPOT.start[0],SPOT.start[1],'#7f8','H','Your home: sleep here');
+      for(const c of CONTACTS)put(JOBSPOTS[c.spot][0],JOBSPOTS[c.spot][1],MARKCOL[c.k],c.name[0],c.name+': missions');
+      for(const m of marks())if(m.k==='goal'){dot(m.x,m.y,time%.6<.3?'#fd3':'#a80',8,'');}
+      if(stars>0)for(const c of cops)if(!c.dead&&c.alert)dot(c.x,c.y,'#f33',3);
+      legend.push(['#fd3','','Yellow: where to go now']);
+      dot(P.x,P.y,'#fff',5); h.strokeStyle='#fff'; h.lineWidth=3; h.beginPath(); h.moveTo(MX+P.x*MS,MY+P.y*MS); h.lineTo(MX+P.x*MS+dirX*16,MY+P.y*MS+dirY*16); h.stroke();
+      legend.push(['#fff','','White: you']);
+      T('CITY MAP',730,60,34,'#fd4');
+      legend.forEach((l,i)=>{const y=96+i*32;R(h,'#000',528,y-2,24,24);R(h,l[0],530,y,20,20);if(l[1]){h.font='bold 15px monospace';h.textAlign='center';h.fillStyle='#000';h.fillText(l[1],540,y+16);}T(l[2],562,y+17,15,'#fff','left');});
+      T(touchUsed?'tap to go back':'M or ESC: back to the game',730,484,16,'#8ac');
     }else if(state==='menu'){   // the bag or the shop: a list of rows, the chosen one is yellow
       const rows=menuRows();
       R(h,'rgba(0,0,0,.7)',0,0,960,504); box(150,84,660,400);
@@ -1680,11 +1846,12 @@ function hud(){
       T('Click the game or press ENTER to go on',380,290,22,'#fff');
       T('ESC: back to the title screen',380,324,18,'#8ac');
     }else{   // the mission card: what to do, in short steps
-      R(h,'rgba(0,0,0,.7)',0,0,960,504); box(130,110,700,300);
-      T('MISSION: '+brief.name,480,166,40,'#fd4');
-      brief.how.forEach((l,i)=>T((i+1)+'. '+l,160,222+i*36,19,'#fff','left'));
-      T('Pay: $'+brief.pay,480,346,24,'#6d6');
-      T(touchUsed?'TAP to start':'ENTER or SPACE to start',480,386,22,'#5cf');
+      R(h,'rgba(0,0,0,.7)',0,0,960,504); box(130,96,700,330);
+      T('MISSION: '+brief.name,480,148,38,'#fd4');
+      T(brief.from.name+':  "'+brief.from.says+'"',480,182,17,MARKCOL[brief.from.k]);
+      brief.how.forEach((l,i)=>T((i+1)+'. '+l,160,232+i*36,19,'#fff','left'));
+      T('Pay: $'+brief.pay,480,356,24,'#6d6');
+      T(touchUsed?'TAP to start':'ENTER or SPACE to start',480,396,22,'#5cf');
     }
   }else{
     R(h,'rgba(0,0,0,.6)',0,0,960,504);
@@ -1694,8 +1861,8 @@ function hud(){
     T('E : open a door, get in or out of a car',380,212,19,'#fff');
     T('SPACE : attack     Q : next weapon     R : reload     I : bag     H : medkit',380,238,19,'#fff');
     T('MOUSE : click the game, then move it to look around. Left button shoots.',380,262,18,'#6d6');
-    T('The arrow at the top shows where to go.',380,284,18,'#5cf');
-    T('Blue light = mission.  Yellow light = the place to go.',380,308,18,'#5cf');
+    T('M : city map     Z : car radio     G : horn     T : taxi job (in a taxi)     N : sound',380,284,17,'#fff');
+    T('Blue and pink lights = missions.  Yellow light = the place to go. Follow the arrow.',380,308,17,'#5cf');
     T('If people see a crime, they call the police.',380,340,18,'#f93');
     T('To lose the police: get out of their sight. Hide in a house or drive away.',380,364,18,'#f93');
     T('You start with only your fists. Earn cash and buy weapons in the gun shop (orange light).',380,390,17,'#6d6');
@@ -1710,7 +1877,14 @@ function loop(now){
   // the first frame time can be a bit before "last", so never go below 0
   const dt=Math.max(0,Math.min(.05,(now-last)/1000)); last=now;
   update(dt); render(); hud();
-  if(ac){eng.frequency.value=55+(P.car?Math.abs(P.car.v)*13:0);engGain.gain.value=P.car&&state==='play'&&!mute?.03:0;}
+  if(ac){
+    eng.frequency.value=55+(P.car?Math.abs(P.car.v)*13:0); engGain.gain.value=P.car&&state==='play'&&!mute?.03:0;
+    // police sirens: louder when the car is near
+    let sd=30; for(const c of cars)if(c.ai===2)sd=Math.min(sd,Math.hypot(c.x-P.x,c.y-P.y));
+    sir.frequency.value=time%.7<.35?650:870; sirGain.gain.value=state==='play'&&!mute?.018*(1-sd/30):0;
+    radioTick();
+    if(heli&&state==='play'){heliSnd-=dt;if(heliSnd<=0){heliSnd=.11;const hd=Math.hypot(heli.x-P.x,heli.y-P.y);if(hd<30)bang(.05,.05*(1-hd/30));}}
+  }
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);

@@ -38,112 +38,382 @@ const rgb=(r,gr,b)=>(255<<24|b<<16|gr<<8|r)>>>0;
 // ---------- pictures (drawn in code, no image files) ----------
 function spr(w,hh,draw){const c=document.createElement('canvas');c.width=w;c.height=hh;draw(c.getContext('2d'));return c;}
 function R(x,c,a,b,w,hh){x.fillStyle=c;x.fillRect(a,b,w,hh);}
-// a square texture as numbers, in 8 shades: shade 0 is near, shade 7 is far away in the haze
-function tex(size,draw){
-  const d=new Uint32Array(spr(size,size,draw).getContext('2d').getImageData(0,0,size,size).data.buffer), out=[];
-  for(let L=0;L<8;L++){
-    const f=1-L*.1, a=new Uint32Array(d.length);
-    for(let i=0;i<d.length;i++){const v=d[i];a[i]=rgb((v&255)*f+FOG[0]*(1-f),(v>>8&255)*f+FOG[1]*(1-f),(v>>16&255)*f+FOG[2]*(1-f));}
-    out.push(a);
+// A wall or floor picture does not hold colours, it holds numbers of colours. The table PAL gives the colour of a number
+// for "now": the time of day, how far away it is (haze), which way the wall looks, a window with its light on.
+// So the light can change all day and drawing stays as fast as before.
+const NL=16, NV=9;              // NL = steps of haze. NV = looks of a colour: 4 faces of a wall, the same 4 with the lights on, the ground
+const PC=[], PKEY=new Map();    // PC[number] = [kind, r,g,b by day, r,g,b of its other look]
+let PN=0, PAL=new Uint32Array(0), palKey=-1, skyKey=-1, FOGC=0;
+// kind 0 = outdoors: the other look is a window with the light on. kind 1 = in a room: the other look is for the night
+function tex(size,draw,kind){
+  const grab=n=>new Uint32Array(spr(size,size,x=>draw(x,n)).getContext('2d').getImageData(0,0,size,size).data.buffer);
+  const a=grab(0), b=grab(1), out=new Uint16Array(size*size);
+  for(let i=0;i<out.length;i++){
+    const ca=a[i]&0xffffff, cb=b[i]&0xffffff, key=((kind|0)*16777216+ca)*16777216+cb;
+    let n=PKEY.get(key);
+    if(n===undefined){n=PC.length;PKEY.set(key,n);PC.push([kind|0,ca&255,ca>>8&255,ca>>16&255,cb&255,cb>>8&255,cb>>16&255]);}
+    out[i]=n;
   }
   return out;
 }
 function tint(im,col){return spr(im.width,im.height,x=>{x.drawImage(im,0,0);x.globalCompositeOperation='source-atop';x.fillStyle=col;x.fillRect(0,0,im.width,im.height);});}
 function flip(im){return spr(im.width,im.height,x=>{x.translate(im.width,0);x.scale(-1,1);x.drawImage(im,0,0);});}
 
-// wall parts, 32 x 32
-const bricks=(m,a,b)=>x=>{R(x,m,0,0,32,32);for(let r=0;r<8;r++)for(let c=-1;c<4;c++)R(x,(r+c)%3?a:b,c*8+(r%2?4:0)+1,r*4+1,7,3);};
+// helpers for the pictures of walls and floors
+// hsh = a fixed "random" number from 0 to 1 for a place. A picture is the same every time, and rnd() is left alone: the city is built with it
+const hsh=(a,b,s)=>{let n=Math.imul(a+b*57+s*131|0,0x27d4eb2d);n=Math.imul(n^n>>>15,0x2c1b3c6d);return((n^n>>>13)>>>0)/4294967296;};
+const hx=c=>c.length<5?[1,2,3].map(i=>parseInt(c[i]+c[i],16)):[1,3,5].map(i=>parseInt(c.substr(i,2),16));
+const lum=(c,k)=>'#'+hx(c).map(v=>(clamp(k>1?v+(255-v)*(k-1):v*k,0,255)|256).toString(16).slice(-2)).join('');   // k < 1 darker, k > 1 lighter
+const RW=(x,c,a,b,w,hh)=>{for(const i of [0,-32])for(const j of [0,-32])R(x,c,a+i,b+j,w,hh);};   // what goes over the edge comes back on the other side
+const dots=(x,s,n,cols,w,hh)=>{for(let i=0;i<n;i++)RW(x,cols[i%cols.length],hsh(i,1,s)*32|0,hsh(i,2,s)*32|0,w||1,hh||1);};
+
+// wall parts, 32 x 32. A part gets "lit" = 1 when it must draw itself with the lights on (a window at night)
+const bricks=(m,a,b)=>x=>{
+  R(x,m,0,0,32,32);
+  for(let r=0;r<8;r++)for(let c=-1;c<4;c++){
+    const q=hsh(c&3,r,7), col=q<.2?b:q<.32?lum(a,1.1):q<.44?lum(a,.88):a, px=c*8+(r%2?4:0)+1;
+    R(x,col,px,r*4+1,7,3);R(x,lum(col,1.1),px,r*4+1,7,1);
+  }
+};
 const brick=bricks('#b9a48c','#a8523a','#96452f'), brown=bricks('#8a7a6a','#6e4a3a','#5e3e30');
-const concrete=x=>{R(x,'#b6b7b2',0,0,32,32);R(x,'#a2a39e',0,0,32,1);R(x,'#a2a39e',0,16,32,1);R(x,'#c6c7c2',0,1,32,1);};
-const panel=x=>{R(x,'#aeb4bc',0,0,32,32);R(x,'#969ca6',0,0,32,1);R(x,'#969ca6',0,0,1,32);};
-const metal=x=>{R(x,'#7d8a84',0,0,32,32);for(let i=0;i<32;i+=4)R(x,'#6c7973',i,0,1,32);};
-const plaster=x=>{R(x,'#e4e6ea',0,0,32,32);R(x,'#cfd2d8',0,31,32,1);};
-const stone=x=>{R(x,'#b8b4a8',0,0,32,32);R(x,'#a09c90',0,15,32,1);R(x,'#a09c90',0,31,32,1);R(x,'#a09c90',15,0,1,15);R(x,'#a09c90',7,16,1,15);R(x,'#a09c90',23,16,1,15);};
-const forest=x=>{R(x,'#1f4a26',0,0,32,32);for(let i=0;i<40;i++)R(x,i%2?'#2a6032':'#173a1d',rnd()*30|0,rnd()*30|0,3,3);};
-const stucco=c=>x=>{R(x,c,0,0,32,32);R(x,'rgba(0,0,0,.12)',0,31,32,1);R(x,'rgba(255,255,255,.2)',0,0,32,1);};
-const win=(x,c)=>{R(x,'#e8e0d0',8,6,16,20);R(x,c,10,8,12,16);R(x,'#e8e0d0',15,8,2,16);R(x,'#e8e0d0',10,15,12,2);};
-const glass=(x,c)=>{R(x,'#667',3,4,26,24);R(x,c,4,5,24,22);R(x,'rgba(255,255,255,.25)',6,7,6,18);};
-const shop=x=>{R(x,'#445',2,9,28,20);R(x,'#9cc4dc',3,10,26,18);R(x,'rgba(255,255,255,.3)',5,12,6,14);R(x,'#e55',1,4,30,5);R(x,'#fff',7,4,4,5);R(x,'#fff',19,4,4,5);};
-const band=x=>R(x,'#2456a8',0,0,32,5);
-const cap=(x,c)=>R(x,c,0,0,32,3);
-const cross=x=>{R(x,'#d22',13,9,6,16);R(x,'#d22',8,14,16,6);};
-const pillars=x=>{R(x,'#d8d4c8',4,0,6,32);R(x,'#d8d4c8',22,0,6,32);R(x,'#8a8678',10,0,1,32);R(x,'#8a8678',28,0,1,32);};
-const leaf=(c,c2)=>x=>{R(x,'#2a2018',0,0,32,32);R(x,c,3,3,26,29);R(x,c2,6,6,9,10);R(x,c2,17,6,9,10);R(x,c2,6,19,20,10);R(x,'#fd3',25,16,2,4);};   // a door that fills the tile
-const mk=(...parts)=>tex(32,x=>parts.forEach(p=>p(x)));
+const concrete=x=>{   // big plates with joints
+  R(x,'#b4b5b0',0,0,32,32);dots(x,31,26,['#bcbdb8','#abaca7']);
+  R(x,'#9a9b96',0,0,32,1);R(x,'#c6c7c2',0,1,32,1);R(x,'#9a9b96',0,0,1,32);R(x,'#c6c7c2',1,1,1,31);R(x,'#a5a6a1',0,31,32,1);
+};
+const metal=x=>{   // sheet metal with waves
+  for(let i=0;i<32;i++)R(x,['#8d9a94','#7d8a84','#7d8a84','#687570'][i&3],i,0,1,32);
+  R(x,'#59645f',0,15,32,1);R(x,'#9ba8a2',0,16,32,1);for(let i=1;i<32;i+=8)R(x,'#4c5652',i,13,2,1);
+  dots(x,37,5,['#8a6a4a','#7a5c42'],1,3);
+};
+const plaster=x=>{R(x,'#e6e8ec',0,0,32,32);dots(x,33,18,['#eef0f3','#dcdfe4'],2,1);R(x,'#cfd2d8',0,31,32,1);R(x,'#f4f5f7',0,0,32,1);};
+const stone=x=>{   // big cut stones
+  R(x,'#9c988c',0,0,32,32);
+  for(let r=0;r<4;r++)for(let c=-1;c<2;c++){
+    const col=['#b8b4a8','#b0ac9f','#c0bcb0'][hsh(c&1,r,9)*3|0], px=c*16+(r%2?8:0)+1;
+    R(x,col,px,r*8+1,15,7);R(x,lum(col,1.12),px,r*8+1,15,1);R(x,lum(col,.9),px,r*8+7,15,1);
+  }
+};
+const forest=(s,sun)=>x=>{   // leaves in three greens. sun = the tops of the trees, in the light
+  R(x,'#173a1d',0,0,32,32);
+  for(let i=0;i<30;i++){const a=hsh(i,1,s)*32|0, b=hsh(i,2,s)*32|0, c=['#1f4a26','#255a2d','#2d6a35'][i%3];RW(x,c,a,b+1,6,3);RW(x,c,a+1,b,4,5);}
+  dots(x,s+1,sun?22:10,[sun?'#5aa852':'#3f8a44','#34783a'],2,1);
+};
+const trunks=x=>{
+  R(x,'#10281a',0,21,32,11);
+  for(const [a,b,w] of [[5,6,3],[14,13,2],[21,3,4],[28,15,2]]){R(x,'#3a2a1a',a,b,w,32-b);R(x,'#55422c',a,b,1,32-b);}
+  for(let i=0;i<8;i++){const a=hsh(i,1,41)*28|0, b=25+i%3;R(x,i%2?'#2d6a35':'#255a2d',a,b,6,7);R(x,'#3f8a44',a+1,b,3,1);}
+};
+const stucco=c=>x=>{R(x,c,0,0,32,32);dots(x,35,16,[lum(c,1.1),lum(c,.94)],2,1);R(x,lum(c,.85),0,31,32,1);R(x,lum(c,1.2),0,0,32,1);};
+// a window with stone over and under it. gl = the glass by day, li = the light at night, kind: 0 plain, 1 curtains, 2 blinds, fr = frame, sh = shutters
+const win=(gl,li,kind,fr,sh)=>(x,lit)=>{
+  fr=fr||'#ece4d4';
+  if(sh)for(const a of [5,24]){R(x,sh,a,9,3,15);for(let b=10;b<24;b+=2)R(x,lum(sh,.78),a,b,3,1);}
+  R(x,lum(fr,.84),7,6,18,2);R(x,fr,8,8,16,17);
+  R(x,lit?li:gl,10,10,12,14);
+  if(lit)R(x,lum(li,1.35),12,12,8,7);
+  else{R(x,lum(gl,1.3),10,10,12,4);R(x,lum(gl,1.7),11,11,3,1);R(x,lum(gl,1.7),11,12,1,2);R(x,lum(gl,.78),10,20,12,4);}   // the sky in the glass
+  if(kind===1)for(const [a,b] of [[10,12],[19,19]]){R(x,lit?lum(li,.72):'#d9cdb8',a,10,3,14);R(x,lit?lum(li,.56):'#c2b5a0',b,10,1,14);}
+  if(kind===2)for(let b=10;b<19;b+=2)R(x,lit?lum(li,.76):'#c9cdd2',10,b,12,1);
+  R(x,fr,15,10,2,14);R(x,fr,10,16,12,1);
+  R(x,lum(fr,1.08),7,25,18,2);R(x,'rgba(0,0,0,.25)',8,27,17,1);
+};
+const W1=win('#2c3e58','#ffd27a',0), W2=win('#34506e','#ffe6a8',1), W3=win('#345a78','#d4e6ff',2);
+// the foot of a house, and the edge of its roof
+const base=c=>x=>{R(x,c,0,27,32,5);R(x,lum(c,1.18),0,27,32,1);R(x,lum(c,.78),0,31,32,1);R(x,lum(c,.86),7,28,1,3);R(x,lum(c,.86),23,28,1,3);};
+const cap=c=>x=>{R(x,lum(c,.66),0,0,32,1);R(x,lum(c,1.2),0,1,32,1);R(x,c,0,2,32,3);for(let i=1;i<32;i+=4)R(x,lum(c,.82),i,3,2,2);R(x,'rgba(0,0,0,.3)',0,5,32,1);R(x,'rgba(0,0,0,.12)',0,6,32,1);};
+// the glass wall of an office: two panes, and a band between the floors. pat = which panes have the light on at night, low = ground floor
+const office=(gl,pat,low)=>(x,lit)=>{
+  R(x,'#8c95a1',0,0,32,32);
+  const yb=low?27:25;
+  for(const a of [1,17]){
+    if(lit&&pat&(a===1?1:2)){R(x,'#f2e8c0',a,2,14,yb-2);R(x,'#fffbe6',a+1,3,12,2);R(x,'#e2d6aa',a,yb-8,14,8);R(x,'#6e6a58',a+2,yb-6,4,6);R(x,'#6e6a58',a+8,yb-4,4,4);R(x,'#8c8670',a+3,yb-9,2,3);}   // a bright room: lamps on the ceiling, desks
+    else{R(x,gl,a,2,14,yb-2);R(x,lum(gl,1.22),a,2,14,6);R(x,lum(gl,.82),a,yb-7,14,7);R(x,lum(gl,1.5),a+2,4,1,6);R(x,lum(gl,1.5),a+4,4,1,3);}
+  }
+  if(low){R(x,'#59616c',0,27,32,5);R(x,'#737c88',0,27,32,1);}
+  else{R(x,'#737c88',0,25,32,7);R(x,'#a3acb7',0,25,32,1);R(x,'#646d79',0,31,32,1);}
+};
+const shop=(x,lit)=>{   // a shop window under a striped roof of cloth
+  R(x,'#4a4f5a',2,11,28,16);R(x,lit?'#ffe9b0':'#8fbcd6',3,12,26,14);
+  if(lit){R(x,'#e8c880',3,21,26,5);R(x,'#b8905a',6,17,4,9);R(x,'#c85a5a',13,19,5,7);R(x,'#6a9a7a',21,16,4,10);}
+  else{R(x,'#b4d6ea',3,12,26,3);R(x,'#d8ecf6',5,14,2,8);R(x,'#7aa6c0',3,22,26,4);R(x,'#5a7c92',6,18,4,8);R(x,'#5a7c92',13,20,5,6);R(x,'#5a7c92',21,17,4,9);}
+  R(x,'#4a4f5a',15,12,2,14);
+  for(let i=0;i<8;i++){R(x,i%2?'#f4f0e8':'#e05050',i*4,3,4,6);R(x,i%2?'#d8d2c4':'#b83c3c',i*4,9,4,1);R(x,i%2?'#f4f0e8':'#e05050',i*4+1,10,2,1);}
+  R(x,'rgba(0,0,0,.2)',2,11,28,1);
+};
+const balcony=x=>{R(x,'#3a3a44',5,20,22,1);for(let a=5;a<27;a+=3)R(x,'#3a3a44',a,20,1,8);R(x,'#3a3a44',26,20,1,8);R(x,'#62626c',4,28,24,2);R(x,'rgba(0,0,0,.25)',5,30,23,1);};   // a small balcony
+const bal=c=>x=>{R(x,'#8e8f8a',3,21,26,1);R(x,c,3,22,26,7);R(x,lum(c,1.18),3,22,26,1);R(x,lum(c,.8),3,28,26,1);R(x,lum(c,.88),11,23,1,5);R(x,lum(c,.88),20,23,1,5);R(x,'rgba(0,0,0,.28)',4,29,26,1);};   // a balcony with a coloured front
+const graff=x=>{for(const [a,b,w,hh,c] of [[6,13,2,9,'#e0409a'],[6,13,7,2,'#e0409a'],[11,15,2,7,'#e0409a'],[6,20,7,2,'#e0409a'],[16,12,2,10,'#38b8d8'],[16,20,6,2,'#38b8d8'],[21,12,2,10,'#38b8d8'],[9,24,15,1,'#f4f0e8']])R(x,c,a,b,w,hh);};   // paint on the wall
+const poster=x=>{R(x,'#d8d0b8',10,9,11,14);R(x,'#c9432e',11,10,9,5);R(x,'#2a2a30',12,17,7,1);R(x,'#2a2a30',12,19,5,1);R(x,'#2a2a30',12,21,6,1);R(x,'rgba(0,0,0,.2)',11,23,11,1);};
+const vent=x=>{R(x,'#3a3a40',11,17,10,7);for(let b=18;b<24;b+=2)R(x,'#70707a',12,b,8,1);};
+const band=x=>{R(x,'#2456a8',0,0,32,5);R(x,'#3d70c4',0,0,32,1);R(x,'#1a3f80',0,4,32,1);};
+const badge=(x,lit)=>{   // the sign of the police, with a blue lamp over it
+  R(x,'#c9a227',12,11,8,9);R(x,'#c9a227',11,12,10,5);R(x,'#c9a227',13,20,6,2);R(x,'#c9a227',15,22,2,1);
+  R(x,'#fd3',12,11,7,8);R(x,'#fd3',11,12,9,4);R(x,'#2456a8',14,13,4,5);R(x,'#fff',15,14,2,2);
+  R(x,'#445',14,6,4,1);R(x,lit?'#8fc4ff':'#3d70c4',14,7,4,3);
+};
+const cross=(x,lit)=>{const c=lit?'#ff5a50':'#d22';R(x,'#fff',12,8,8,18);R(x,'#fff',7,13,18,8);R(x,c,13,9,6,16);R(x,c,8,14,16,6);};
+const pillars=part=>x=>{   // round posts of a bank: part 0 = with a foot, 2 = with a head
+  for(const a of [3,21]){
+    R(x,'#d8d4c8',a,0,8,32);R(x,'#eeeadf',a,0,2,32);R(x,'#c2beb0',a+3,0,1,32);R(x,'#c2beb0',a+5,0,1,32);R(x,'#b0ac9e',a+7,0,1,32);R(x,'#7c786c',a+8,0,1,32);
+    if(part===0){R(x,'#c8c4b6',a-1,25,10,7);R(x,'#e6e2d6',a-1,25,10,1);R(x,'#a8a496',a-1,31,10,1);}
+    if(part===2){R(x,'#c8c4b6',a-2,7,12,2);R(x,'#e6e2d6',a-1,9,10,2);R(x,'#a8a496',a-1,11,10,1);}
+  }
+};
+const leaf=(c,c2)=>x=>{   // a door that fills the tile
+  R(x,'#2a2018',0,0,32,32);R(x,c,3,3,26,29);R(x,lum(c,1.2),3,3,26,1);R(x,lum(c,.75),3,30,26,2);
+  for(const [a,b,w,hh] of [[6,6,9,10],[17,6,9,10],[6,19,20,10]]){R(x,c2,a,b,w,hh);R(x,lum(c2,1.22),a,b,w,1);R(x,lum(c2,.8),a,b+hh-1,w,1);R(x,lum(c2,.8),a+w-1,b,1,hh);}
+  R(x,'#8a6a10',25,16,3,5);R(x,'#fd3',25,16,2,4);
+};
+const mk=(...parts)=>tex(32,(x,lit)=>parts.forEach(p=>p(x,lit)),0);
 const GLYPH={G:'.###.#...##....#.####...##...#.###.',U:'#...##...##...##...##...##...#.###.',N:'#...###..##.#.##.#.##..###...##...#',S:'.#####....#.....###.....#....#####.'};
 function word(x,str,px,py,col){   // every letter is 5 wide and 7 high
   [...str].forEach((ch,n)=>{const gl=GLYPH[ch];for(let i=0;i<35;i++)if(gl[i]==='#')R(x,col,px+n*6+i%5,py+(i/5|0),1,1);});
 }
-const armory=x=>{R(x,'#3a3f48',0,0,32,32);R(x,'#2c3038',0,15,32,1);R(x,'#2c3038',0,31,32,1);for(let i=3;i<32;i+=8){R(x,'#565c66',i,3,1,1);R(x,'#565c66',i,19,1,1);}};
-const gunSign=x=>{R(x,'#1a1a1a',1,5,30,13);R(x,'#f93',2,6,28,11);word(x,'GUNS',4,8,'#1a1a1a');};
-const gunIcon=x=>{R(x,'#f93',7,22,16,3);R(x,'#f93',7,25,5,5);R(x,'#f93',13,25,2,2);R(x,'#c60',21,21,2,1);};
-const W1=x=>win(x,'#2c3e58'), W2=x=>win(x,'#ffd870'), W3=x=>win(x,'#345a78');
-const pastel=c=>[[mk(stucco(c),W1),mk(stucco(c),shop)],[mk(stucco(c),W1),mk(stucco(c),W2)],[mk(stucco(c),W1,x=>cap(x,'#fff')),mk(stucco(c),W2,x=>cap(x,'#fff'))]];
+const armory=x=>{R(x,'#3a3f48',0,0,32,32);dots(x,43,14,['#40454e','#343942'],2,1);R(x,'#2c3038',0,15,32,1);R(x,'#474c56',0,16,32,1);R(x,'#2c3038',0,31,32,1);for(let i=3;i<32;i+=8){R(x,'#565c66',i,3,1,1);R(x,'#565c66',i,19,1,1);}};
+const gunSign=(x,lit)=>{R(x,'#1a1a1a',1,5,30,13);R(x,lit?'#ffb84a':'#f93',2,6,28,11);R(x,lit?'#ffe08a':'#ffb060',2,6,28,1);word(x,'GUNS',4,8,'#1a1a1a');};
+const gunIcon=(x,lit)=>{const c=lit?'#ffb84a':'#f93';R(x,c,7,22,16,3);R(x,c,7,25,5,5);R(x,c,13,25,2,2);R(x,'#c60',21,21,2,1);};
+const pastel=c=>{
+  const s=stucco(c), f=base(lum(c,.78)), k=cap('#fbf7ee'), sh=lum(c,.6), P1=win('#2c3e58','#ffd27a',0,'#fbf7ee',sh), P2=win('#34506e','#ffe6a8',1,'#fbf7ee',sh);
+  return[[mk(s,f,P1),mk(s,f,shop)],[mk(s,P1),mk(s,P2),mk(s,P1,balcony)],[mk(s,P1,k),mk(s,P2,k)]];
+};
 // WT[wall type] = [ground floor looks, middle floor looks, top floor looks]. Only real doors look like doors.
-const WT=[null,
-  [[mk(brick),mk(brick,W1)],[mk(brick,W1),mk(brick,W2),mk(brick,W3)],[mk(brick,W1,x=>cap(x,'#6a3a2a')),mk(brick,W2,x=>cap(x,'#6a3a2a'))]],           // 1 brick flats
-  [[mk(panel,x=>glass(x,'#345a78'))],[mk(panel,x=>glass(x,'#4a7aa0')),mk(panel,x=>glass(x,'#3a6688'))],
-   [mk(panel,x=>glass(x,'#4a7aa0'),x=>cap(x,'#70767e')),mk(panel,x=>glass(x,'#3a6688'),x=>cap(x,'#70767e'))]],                                      // 2 offices
-  [[mk(metal)],[mk(metal)],[mk(metal,x=>cap(x,'#4c5653')),mk(metal,x=>cap(x,'#4c5653'),x=>R(x,'#333',10,10,12,8))]],                              // 3 depot
-  [[mk(plaster,band,W3),mk(plaster,band,x=>{R(x,'#fd3',13,12,6,8);R(x,'#fd3',11,14,10,4);R(x,'#2456a8',14,14,4,4);})],
-   [mk(plaster,W3),mk(plaster,W2)],[mk(plaster,W3,x=>cap(x,'#2456a8'))]],                                                                           // 4 police
-  [[mk(forest,x=>{R(x,'#3a2a1a',6,10,3,22);R(x,'#3a2a1a',20,6,4,26);})],[mk(forest)],[mk(forest)]],                                               // 5 edge of the map
-  [[mk(stone)],[mk(stone)],[mk(stone,x=>cap(x,'#888478'))]],                                                                                       // 6 stone
-  [[mk(plaster,cross),mk(plaster,W3)],[mk(plaster,W3),mk(plaster,W2)],[mk(plaster,W3,x=>cap(x,'#d22'))]],                                         // 7 hospital
-  [[mk(stone,pillars)],[mk(stone,pillars),mk(stone,W1)],[mk(stone,pillars,x=>cap(x,'#c9a227'))]],                                                 // 8 bank
-  null,                                                                                                                                            // 9 door (see DT)
-  [[mk(x=>R(x,'#3f8fbf',0,0,32,32))],[mk(x=>R(x,'#c4d6e8',0,0,32,32))],[mk(x=>R(x,'#b4cce6',0,0,32,32))]],                                        // 10 far sea and sky
-  pastel('#f2a6b8'), pastel('#8fd3c8'), pastel('#f6dc8a'),                                                                                         // 11 12 13 pastel houses by the sea
-  [[mk(concrete),mk(concrete,W1)],[mk(concrete,W1),mk(concrete,W2),mk(concrete,W3)],[mk(concrete,W1,x=>cap(x,'#77787a')),mk(concrete,W2,x=>cap(x,'#77787a'))]],   // 14 concrete flats
-  [[mk(brown),mk(brown,W1)],[mk(brown,W1),mk(brown,W2)],[mk(brown,W1,x=>cap(x,'#3e2a20')),mk(brown,W2,x=>cap(x,'#3e2a20'))]],                         // 15 dark brick houses
-  [[mk(armory,gunSign,gunIcon),mk(armory,gunSign)],[mk(armory,x=>R(x,'#f93',0,28,32,4))],[mk(armory,x=>cap(x,'#f93'))]],                              // 16 gun shop: dark walls with an orange GUNS sign
-];
+const WT=(()=>{
+  const fb=base('#8c8478'), kb=cap('#6a3a2a'), fc=base('#8a8b86'), kc=cap('#77787a'), fd=base('#5a5048'), kd=cap('#3e2a20'), fp=base('#c2c6cc');
+  const C1=win('#2c3e58','#ffd27a',0,'#f2f2ee'), C2=win('#34506e','#ffe6a8',1,'#f2f2ee'), C3=win('#345a78','#d4e6ff',2,'#f2f2ee');
+  const D1=win('#2c3e58','#ffd27a',0,'#e0d4bc'), D2=win('#34506e','#ffe6a8',1,'#e0d4bc');
+  const sea=[mk(x=>R(x,'#2a7fc2',0,0,32,32))];
+  return[null,
+    [[mk(brick,fb),mk(brick,fb,W1),mk(brick,fb,poster),mk(brick,fb,W2)],[mk(brick,W1),mk(brick,W2),mk(brick,W3)],[mk(brick,W1,kb),mk(brick,W2,kb)]],                    // 1 brick flats
+    [[mk(office('#2f4f6c',3,1))],[mk(office('#4a7aa0',1)),mk(office('#3f6c90',2)),mk(office('#4a7aa0',3))],
+     [mk(office('#4a7aa0',2),cap('#70767e')),mk(office('#3f6c90',1),cap('#70767e'))]],                                                              // 2 offices
+    [[mk(metal,base('#566059')),mk(metal,base('#566059'),vent)],[mk(metal)],[mk(metal,cap('#4c5653')),mk(metal,cap('#4c5653'),x=>{R(x,'#2c3432',10,10,12,8);R(x,'#4c5a60',11,11,10,6);})]],   // 3 depot
+    [[mk(plaster,fp,band,W3),mk(plaster,fp,band,badge)],[mk(plaster,W3),mk(plaster,W2)],[mk(plaster,W3,cap('#2456a8'))]],                           // 4 police
+    [[mk(forest(51),trunks)],[mk(forest(53))],[mk(forest(55,1))]],                                                                                  // 5 edge of the map
+    [[mk(stone)],[mk(stone)],[mk(stone,cap('#888478'))]],                                                                                           // 6 stone
+    [[mk(plaster,fp,cross),mk(plaster,fp,W3)],[mk(plaster,W3),mk(plaster,W2)],[mk(plaster,W3,cap('#d22'))]],                                        // 7 hospital
+    [[mk(stone,pillars(0))],[mk(stone,pillars(1)),mk(stone,W1,pillars(1))],[mk(stone,pillars(2),cap('#c9a227'))]],                                  // 8 bank
+    null,                                                                                                                                           // 9 door (see DT)
+    [sea,sea,sea],                                                                                                                                  // 10 the end of the sea (drawn as water, see render)
+    pastel('#f2a6b8'), pastel('#8fd3c8'), pastel('#f6dc8a'),                                                                                        // 11 12 13 pastel houses by the sea
+    [[mk(concrete,fc),mk(concrete,fc,C1),mk(concrete,fc,C3),mk(concrete,fc,graff),mk(concrete,fc,C1),mk(concrete,fc)],[mk(concrete,C1),mk(concrete,C2,bal('#3f9a94')),mk(concrete,C3),mk(concrete,C1,bal('#d98a3a'))],[mk(concrete,C1,kc),mk(concrete,C2,kc)]],   // 14 concrete flats
+    [[mk(brown,fd),mk(brown,fd,D1)],[mk(brown,D1),mk(brown,D2)],[mk(brown,D1,kd),mk(brown,D2,kd)]],                                                 // 15 dark brick houses
+    [[mk(armory,gunSign,gunIcon),mk(armory,gunSign)],[mk(armory,x=>{R(x,'#f93',0,28,32,4);R(x,'#c60',0,31,32,1);})],[mk(armory,cap('#f93'))]],      // 16 gun shop: dark walls with an orange GUNS sign
+  ];
+})();
+// which part of the windows of a wall type has the light on in the evening (9 = always, all night)
+const LITK=[0,1,.5,.2,1.2,0,0,1.4,.2,0,0,.9,.9,.9,1,.9,9];
 // DT[wall type] = the door of that kind of building
 const DT={1:mk(leaf('#6a4428','#7c5232')),2:mk(leaf('#4a7aa0','#8ec0e0')),3:mk(leaf('#555b58','#676d6a')),4:mk(leaf('#2456a8','#3a6cc0')),
   7:mk(leaf('#e4e6ea','#d22')),8:mk(leaf('#c9a227','#e0bc4a')),11:mk(leaf('#f4f0e8','#d8d2c4')),12:mk(leaf('#f4f0e8','#d8d2c4')),13:mk(leaf('#f4f0e8','#d8d2c4')),
   14:mk(leaf('#3a4a5a','#4a5c6e')),15:mk(leaf('#4a2e1c','#5c3a24')),16:mk(leaf('#f93','#c60'))};
-// walls seen from inside a room: IWT[wall type] = [looks of the wall, look of the strip under the ceiling]
-const paper=(c,c2,skirt)=>x=>{R(x,c,0,0,32,32);for(let i=3;i<32;i+=8)R(x,c2,i,0,1,32);if(skirt)R(x,skirt,0,28,32,4);};
-const picture=x=>{R(x,'#5a3a20',9,7,14,11);R(x,'#9cc4dc',10,8,12,9);R(x,'#3a8a4a',10,13,12,4);R(x,'#fd3',17,9,3,3);};
-const inWin=x=>{R(x,'#f4f0e8',7,4,18,18);R(x,'#aee0ff',9,6,14,14);R(x,'#f4f0e8',15,6,2,14);R(x,'#f4f0e8',9,12,14,2);R(x,'#c44',5,3,4,20);R(x,'#c44',23,3,4,20);};
-const books=x=>{R(x,'#6a4428',6,3,20,25);for(let r=0;r<3;r++){R(x,'#3a2414',7,5+r*8,18,6);for(let b=0;b<6;b++)R(x,['#c33','#38c','#fd3','#3a7','#a3c','#eee'][(b+r)%6],8+b*3,6+r*8,2,5);}};
-const board=x=>{R(x,'#8a6a40',8,7,16,12);R(x,'#fff',10,9,5,4);R(x,'#fd8',16,9,6,3);R(x,'#aef',11,14,7,3);};
-const homeWalls=(c,c2)=>{const w=paper(c,c2,'#6a4a30');return[[mk(w),mk(w,picture),mk(w,inWin),mk(w),mk(w,books)],[mk(paper(c,c2))]];};
-const workWalls=(()=>{const w=paper('#e6e8ec','#dcdfe4','#8a9098');return[[mk(w),mk(w,board),mk(w,inWin),mk(w)],[mk(paper('#e6e8ec','#dcdfe4'))]];})();
+// walls seen from inside a room: IWT[wall type] = [looks of the wall, look of the strip under the ceiling]. "nt" = 1: the same picture at night
+const mi=(...parts)=>tex(32,(x,nt)=>parts.forEach(p=>p(x,nt)),1);
+const paper=(c,c2,skirt,plain)=>x=>{
+  R(x,c,0,0,32,32);
+  if(plain)for(let i=3;i<32;i+=8)R(x,c2,i,0,1,32);
+  else for(let j=0;j<4;j++)for(let i=0;i<4;i++){const a=i*8+(j%2?4:0)+2, b=j*8+3;R(x,c2,a,b,1,1);R(x,c2,a+2,b,1,1);R(x,c2,a+1,b-1,1,1);R(x,c2,a+1,b+1,1,1);}   // small flowers on the wallpaper
+  if(skirt){R(x,lum(skirt,1.25),0,26,32,1);R(x,skirt,0,27,32,4);R(x,lum(skirt,.7),0,31,32,1);}
+  else{R(x,'#f6f2ea',0,20,32,3);R(x,'rgba(0,0,0,.18)',0,23,32,1);}   // no skirt = the strip under the ceiling: it gets a white edge
+};
+const picture=x=>{R(x,'#3a2414',8,6,16,13);R(x,'#8a6434',9,7,14,11);R(x,'#9cc4dc',10,8,12,9);R(x,'#e8f4fa',11,9,4,1);R(x,'#3a8a4a',10,13,12,4);R(x,'#2f6e3c',10,15,12,2);R(x,'#fd3',17,9,3,3);R(x,'rgba(0,0,0,.15)',9,19,16,1);};
+const inWin=(x,nt)=>{   // by day the sky and a tree, at night the dark, stars and the moon
+  R(x,'#f4f0e8',7,4,18,19);R(x,nt?'#0c1230':'#9fd8ff',9,6,14,14);
+  if(nt){R(x,'#fff',11,8,1,1);R(x,'#fff',20,16,1,1);R(x,'#c4cbe8',13,15,1,1);R(x,'#e8ecff',17,8,3,3);R(x,'#0c1230',18,8,2,2);}
+  else{R(x,'#c8ecff',9,6,14,5);R(x,'#fff',11,8,5,2);R(x,'#fff',13,7,3,1);R(x,'#6ab06a',9,17,14,3);R(x,'#4f9a52',17,14,5,4);}
+  R(x,'#f4f0e8',15,6,2,14);R(x,'#f4f0e8',9,12,14,2);
+  R(x,'#c44',5,4,4,20);R(x,'#c44',23,4,4,20);R(x,'#a33',6,4,1,20);R(x,'#a33',25,4,1,20);R(x,'#7a5230',4,2,24,2);R(x,'#e0dccf',9,23,14,2);
+};
+const books=x=>{R(x,'#5a3a20',6,3,20,25);R(x,'#7c5232',6,3,20,1);for(let r=0;r<3;r++){R(x,'#2e1c10',7,5+r*8,18,6);for(let b=0;b<6;b++)R(x,['#c33','#38c','#fd3','#3a7','#a3c','#eee'][(b+r)%6],8+b*3,6+r*8+(b+r)%3%2,2,5-(b+r)%3%2);}};
+const board=x=>{R(x,'#6a4e2c',7,6,18,14);R(x,'#b89460',8,7,16,12);R(x,'#fff',10,9,5,4);R(x,'#fd8',16,9,6,3);R(x,'#aef',11,14,7,3);R(x,'#c33',12,9,1,1);R(x,'#c33',18,9,1,1);};
+const wlamp=x=>{   // a lamp on the wall with its light around it
+  for(const [r,a] of [[12,.1],[9,.12],[6,.16]]){x.fillStyle='rgba(255,236,170,'+a+')';for(let b=-r;b<=r;b++){const w=Math.sqrt(r*r-b*b)|0;x.fillRect(16-w,11+b,w*2,1);}}
+  R(x,'#6a4a30',15,13,2,6);R(x,'#ffe9a8',12,7,8,6);R(x,'#fff8d8',13,8,6,3);R(x,'#c9a05a',12,13,8,1);
+};
+const wclock=x=>{R(x,'#445',11,6,10,10);R(x,'#f4f4f0',12,7,8,8);R(x,'#223',15,8,1,4);R(x,'#223',16,11,3,1);};
+const homeWalls=(c,c2)=>{const w=paper(c,c2,'#6a4a30');return[[mi(w),mi(w,picture),mi(w,inWin),mi(w,wlamp),mi(w,books)],[mi(paper(c,c2))]];};
+const workWalls=(()=>{const w=paper('#e6e8ec','#dcdfe4','#8a9098',1);return[[mi(w),mi(w,board),mi(w,inWin),mi(w,wclock)],[mi(paper('#e6e8ec','#dcdfe4',0,1))]];})();
 const IWT=[];
 IWT[1]=IWT[15]=homeWalls('#e8dcc0','#dccfae'); IWT[11]=homeWalls('#f0d0d8','#e6c0ca'); IWT[12]=homeWalls('#cfe6e0','#bcd8d0'); IWT[13]=homeWalls('#f2e6b8','#e6d8a4');
 IWT[2]=IWT[4]=IWT[7]=IWT[8]=IWT[14]=IWT[16]=workWalls;
-IWT[3]=[[mk(metal)],[mk(metal)]];
-// floor parts, 16 x 16. FT[floor type]
-const speck=(x,a,b)=>{for(let i=0;i<14;i++)R(x,i%2?a:b,rnd()*16|0,rnd()*16|0,1,1);};
+IWT[3]=[[mi(metal)],[mi(metal)]];
+// floor parts, 32 x 32. FT[floor type]
+const asphalt=(x,c)=>{R(x,c,0,0,32,32);dots(x,64,46,[lum(c,1.1),lum(c,.9),lum(c,1.05)]);dots(x,65,4,[lum(c,.93)],2,1);};
+const paint=(x,c,a,b,w,hh)=>{R(x,lum(c,.86),a,b,w,hh);R(x,c,a,b,w-1,hh-1);for(let i=0;i<5;i++)R(x,'#77745e',a+(hsh(i,1,67)*w|0),b+(hsh(i,2,67)*hh|0),1,1);};   // old paint on the road
+const seaPic=f=>x=>{   // f = one of 4 pictures: the waves move sideways
+  R(x,'#2a7fc2',0,0,32,32);
+  for(let i=0;i<9;i++){const a=(hsh(i,1,68)*32+f*8)%32|0, b=(i*7+3+f%2)%32, w=7+(hsh(i,2,68)*7|0);RW(x,'#216fae',a+2,b+1,w,1);RW(x,'#4c9fdc',a,b,w,1);}
+  for(let i=0;i<4;i++)RW(x,'#c4e6ff',(hsh(i,3,68)*32+f*9)%32|0,hsh(i,4,68)*32|0,2,1);
+};
+const SEAF=[0,1,2,3].map(f=>tex(32,seaPic(f)));
 const FT=[
-  tex(16,x=>{R(x,'#4f9a4a',0,0,16,16);speck(x,'#63ad5a','#42863f');}),                          // 0 grass
-  tex(16,x=>{R(x,'#6a6c74',0,0,16,16);speck(x,'#74767e','#606269');}),                          // 1 road
-  tex(16,x=>{R(x,'#b4b0a8',0,0,16,16);R(x,'#9c988f',0,0,16,1);R(x,'#9c988f',0,0,1,16);R(x,'#9c988f',0,8,16,1);R(x,'#9c988f',8,0,1,16);}), // 2 pavement
-  tex(16,x=>{R(x,'#a9aab0',0,0,16,16);R(x,'#9b9ca3',0,0,8,8);R(x,'#9b9ca3',8,8,8,8);}),         // 3 square
-  tex(16,x=>{R(x,'#72747c',0,0,16,16);speck(x,'#7c7e86','#686a72');R(x,'#e8e8e8',0,0,1,16);}), // 4 car park
-  tex(16,x=>{R(x,'#6a6c74',0,0,16,16);speck(x,'#74767e','#606269');R(x,'#e8d870',7,2,2,9);}),  // 5 road, line down
-  tex(16,x=>{R(x,'#6a6c74',0,0,16,16);speck(x,'#74767e','#606269');R(x,'#e8d870',2,7,9,2);}),  // 6 road, line across
-  tex(16,x=>{R(x,'#2f86c8',0,0,16,16);R(x,'#5aa8e0',1,3,6,1);R(x,'#5aa8e0',9,11,5,1);R(x,'#2472b0',4,8,7,1);}),   // 7 sea
-  tex(16,x=>{R(x,'#a8794a',0,0,16,16);for(let i=0;i<16;i+=4)R(x,'#8c6238',0,i,16,1);R(x,'#8c6238',5,0,1,4);R(x,'#8c6238',11,4,1,4);R(x,'#8c6238',3,8,1,4);R(x,'#8c6238',9,12,1,4);}), // 8 wooden floor (indoors)
-  tex(16,x=>{R(x,'#dfe3e8',0,0,16,16);R(x,'#b9c4d0',0,0,8,8);R(x,'#b9c4d0',8,8,8,8);}),         // 9 tiles (indoors)
-  tex(16,x=>{R(x,'#e8d49a',0,0,16,16);speck(x,'#f2e2b0','#d6c084');}),                          // 10 sand
+  tex(32,x=>{R(x,'#4a9446',0,0,32,32);dots(x,61,44,['#57a552','#40863d'],1,2);dots(x,62,22,['#64b25b','#3a7c39']);dots(x,63,2,['#f2eec0']);}),   // 0 grass
+  tex(32,x=>asphalt(x,'#5f6169')),                                                                    // 1 road
+  tex(32,x=>{   // 2 pavement: four plates
+    for(let j=0;j<2;j++)for(let i=0;i<2;i++){const c=['#b6b2aa','#aeaaa2','#bab6ae','#b2aea6'][i+j*2];R(x,c,i*16,j*16,16,16);R(x,lum(c,1.1),i*16+1,j*16+1,15,1);R(x,lum(c,1.1),i*16+1,j*16+1,1,15);}
+    R(x,'#96928a',0,0,32,1);R(x,'#96928a',0,16,32,1);R(x,'#96928a',0,0,1,32);R(x,'#96928a',16,0,1,32);dots(x,66,10,['#a29e96','#c4c0b8']);
+  }),
+  tex(32,x=>{   // 3 square: small stones in two greys
+    for(let j=0;j<4;j++)for(let i=0;i<4;i++){const c=(i+j)%2?'#a9aab0':'#9c9da4';R(x,c,i*8,j*8,8,8);R(x,lum(c,1.12),i*8+1,j*8+1,6,1);}
+    for(let i=0;i<32;i+=8){R(x,'#8a8b92',i,0,1,32);R(x,'#8a8b92',0,i,32,1);}
+  }),
+  tex(32,x=>{asphalt(x,'#696b73');paint(x,'#e6e6e2',0,0,3,33);}),                                     // 4 car park
+  tex(32,x=>{asphalt(x,'#5f6169');paint(x,'#ead96a',14,5,4,20);}),                                    // 5 road, line down
+  tex(32,x=>{asphalt(x,'#5f6169');paint(x,'#ead96a',5,14,20,4);}),                                    // 6 road, line across
+  SEAF[0],                                                                                            // 7 sea
+  tex(32,x=>{   // 8 wooden floor (indoors): four boards
+    for(let j=0;j<4;j++){
+      const c=['#a8794a','#9d7044','#b08250','#a47646'][j];R(x,c,0,j*8,32,8);R(x,lum(c,1.1),0,j*8+1,32,1);
+      for(let i=0;i<3;i++)R(x,lum(c,.9),hsh(i,j,69)*26|0,j*8+3+i*2,5+(hsh(i,j,70)*6|0),1);
+      R(x,'#84592f',0,j*8,32,1);R(x,'#84592f',[9,22,4,17][j],j*8,1,8);
+    }
+  },1),
+  tex(32,x=>{   // 9 tiles (indoors)
+    for(let j=0;j<2;j++)for(let i=0;i<2;i++){const c=(i+j)%2?'#b9c4d0':'#dfe3e8';R(x,c,i*16,j*16,16,16);R(x,lum(c,1.3),i*16+1,j*16+1,14,1);R(x,lum(c,.93),i*16+1,j*16+15,15,1);}
+    R(x,'#a3aebb',0,0,32,1);R(x,'#a3aebb',0,0,1,32);R(x,'#a3aebb',0,16,32,1);R(x,'#a3aebb',16,0,1,32);
+  },1),
+  tex(32,x=>{   // 10 sand with small waves made by the wind
+    R(x,'#e6d298',0,0,32,32);
+    for(let j=0;j<5;j++)for(let i=0;i<32;i++){const b=j*6+3+Math.round(Math.sin((i+j*5)*Math.PI/8)*1.4);R(x,'#f2e3b2',i,b,1,1);R(x,'#d9c488',i,b+1,1,1);}
+    dots(x,71,6,['#cdb87c','#f8f0d0']);
+  }),
 ];
-const SEA1=FT[7], SEA2=tex(16,x=>{R(x,'#2f86c8',0,0,16,16);R(x,'#5aa8e0',5,5,6,1);R(x,'#5aa8e0',12,13,4,1);R(x,'#2472b0',0,10,7,1);});
-const CT=tex(16,x=>{R(x,'#d8d4cc',0,0,16,16);R(x,'#c2beb6',0,0,16,1);R(x,'#c2beb6',0,0,1,16);});   // ceiling of a room
-// sky: one wide picture that wraps around all 360 degrees
+// ceilings of rooms: CT over a wooden floor (white with a dark beam), CT2 over tiles (plates and a lamp)
+const CT=tex(32,x=>{R(x,'#e9e2d2',0,0,32,32);dots(x,72,10,['#f0eadc','#e0d8c6'],2,1);R(x,'#7c5632',0,0,32,6);R(x,'#946a40',0,1,32,1);R(x,'#5e4024',0,5,32,1);R(x,'rgba(0,0,0,.12)',0,6,32,1);},1);
+const CT2=tex(32,x=>{R(x,'#dcdcd6',0,0,32,32);R(x,'#c4c4bc',0,0,32,1);R(x,'#c4c4bc',0,0,1,32);R(x,'#c4c4bc',0,16,32,1);R(x,'#c4c4bc',16,0,1,32);R(x,'#b4b4aa',5,5,7,7);R(x,'#fffbe2',6,6,5,5);},1);
+// the tops of the trees at the edge of the map are not a straight line: how much lower the wall is at every column of its picture, two kinds
+const RAG=new Float32Array(64);
+[[[4,5,.34],[13,5,.5],[22,5,.28],[29,4,.42]],[[2,4,.4],[10,6,.5],[20,5,.33],[27,5,.46]]].forEach((crowns,k)=>{
+  for(let u=0;u<32;u++){let top=0;for(const [c,r,hh] of crowns)for(const o of [-32,0,32]){const q=(u-c-o)/r;if(q>-1&&q<1)top=Math.max(top,hh*Math.sqrt(1-q*q));}RAG[k*32+u]=.5-top;}
+});
+// sky: one wide picture that wraps around all 360 degrees. SKY is painted again when the time of day changes (skyPaint).
+// SKL = what is in the sky at a place: 0 nothing, 1 2 3 a cloud (top, middle, under), 4 a thin cloud, 5 far hills, 6 near hills, 7 far houses, 8 their windows
 const SKYW=1024;
-const SKY=new Uint32Array(spr(SKYW,HOR,x=>{
-  for(let y=0;y<HOR;y++){const t=y/HOR;R(x,`rgb(${60+195*t|0},${140+80*t|0},${235-75*t|0})`,0,y,SKYW,1);}
-  R(x,'#fff6c8',696,22,12,18);R(x,'#fff6c8',693,25,18,12);R(x,'#fff6c8',694,23,16,16);
-  for(let i=0;i<14;i++){
-    const cx=rnd()*(SKYW-70)|0, cy=5+rnd()*30|0, w=20+rnd()*40|0;
-    R(x,'rgba(255,255,255,.75)',cx,cy,w,4);R(x,'rgba(255,255,255,.75)',cx+6,cy-3,w-14,3);R(x,'rgba(255,255,255,.5)',cx+3,cy+4,w-8,2);
+const SKY=new Uint32Array(SKYW*HOR), SKL=new Uint8Array(SKYW*HOR);
+(()=>{
+  const put=(u,y,c)=>{if(y>=0&&y<HOR)SKL[y*SKYW+(u&SKYW-1)]=c;};
+  for(let n=0;n<10;n++){const cx=hsh(n,1,88)*SKYW|0, y=3+(hsh(n,2,88)*16|0), w=16+(hsh(n,3,88)*30|0);for(let i=0;i<w;i++){put(cx+i,y,4);if(i<w-10)put(cx+5+i,y+1,4);}}
+  for(let n=0;n<18;n++){   // a cloud: a few round parts on a flat bottom
+    const cx=hsh(n,1,81)*SKYW|0, by=9+(hsh(n,2,81)*36|0), k=2+(hsh(n,3,81)*4|0);
+    for(let j=0;j<k;j++){
+      const rx=5+(hsh(n,j,82)*8|0), ry=2+(hsh(n,j,83)*(by>30?3:5)|0), ox=cx+j*7+(hsh(n,j,84)*4|0);
+      for(let dy=-ry;dy<=0;dy++){const w=Math.round(rx*Math.sqrt(1-dy*dy/((ry+.5)*(ry+.5))));for(let dx=-w;dx<=w;dx++)put(ox+dx,by+dy,2);}
+    }
   }
-  for(let bx=0;bx<SKYW;){const w=8+rnd()*18|0, hh=4+rnd()*16|0;R(x,'#93a0b8',bx,HOR-hh,w,hh);bx+=w+(rnd()*6|0);}
-}).getContext('2d').getImageData(0,0,SKYW,HOR).data.buffer);
+  for(let i=SKL.length-1;i>=0;i--)if(SKL[i]===2){   // light on top of a cloud, shade under it
+    const up=i>=SKYW&&SKL[i-SKYW], dn=i+SKYW*2<SKL.length&&SKL[i+SKYW]&&SKL[i+SKYW*2];
+    SKL[i]=!up||up===4?1:dn?2:3;
+  }
+  // hills all around, but not over the sea in the south. A far town behind them
+  const hill=(code,f)=>{for(let u=0;u<SKYW;u++){const gp=clamp(u<40?(40-u)/40:(u-472)/40,0,1), hh=Math.round(gp*f(u*Math.PI*2/SKYW));for(let y=HOR-hh;y<HOR;y++)put(u,y,code);}};
+  hill(5,t=>8+5*Math.sin(t*3)+3*Math.sin(t*7+1)+2*Math.sin(t*13+2));
+  for(let b=0;b<30;b++){
+    const u0=(b<20?690:b<26?960:520)+(hsh(b,1,85)*(b<20?170:60)|0), w=4+(hsh(b,2,85)*6|0), hh=7+(hsh(b,3,85)*(b<20?19:10)|0);
+    for(let y=HOR-hh;y<HOR;y++)for(let i=0;i<w;i++)put(u0+i,y,(y-HOR+hh)%3===1&&i%2===1&&i<w-1&&hsh(u0+i,y,86)<.45?8:7);
+  }
+  hill(6,t=>3.5+2.5*Math.sin(t*5+.7)+1.5*Math.sin(t*11));
+})();
+const SKI=Uint32Array.from(SKL.keys()).filter(i=>SKL[i]);   // the places in the sky picture where something is
 const skyU=new Int32Array(W);
 for(let x=0;x<W;x++)skyU[x]=Math.round(Math.atan(PLANE*(2*x/W-1))*SKYW/(Math.PI*2));
+seed=1761298296;   // the old pictures took random numbers with rnd(). The city is built with the numbers that come after them, so go on from the same place
+
+// ---------- light ----------
+// colours for [day, dusk and dawn, night]. HAZE: far things and the low sky fade into it. AMB: what the light does to a colour outdoors
+const HAZE=[[198,216,234],[246,168,112],[24,33,72]], AMB=[[1,1,1],[1.02,.9,.8],[.78,.84,1]];
+const SKYTOP=[[46,112,214],[56,52,112],[8,11,38]], SKYMID=[[104,164,232],[176,96,128],[14,21,60]];
+const NIGHTA=.4;   // how strong the dark blue fill over the whole picture is in the deep night
+const SKC=[0,[[255,255,255],[255,222,172],[46,54,90]],[[234,241,250],[244,166,134],[32,40,72]],[[196,210,230],[170,98,122],[22,28,54]],[[150,190,238],[214,128,132],[13,19,46]],
+  [[150,178,208],[156,100,122],[15,21,48]],[[112,152,160],[110,70,104],[11,15,36]],[[140,160,192],[126,80,114],[13,17,42]],[[170,190,216],[255,214,150],[250,208,128]]];
+// where the sun and the moon are in the sky picture: [column, row], or null. The sun goes from the east over the sea to the west
+const sunAt=()=>{const s=(clock-5.75)/14;return s>0&&s<1?[s*512,HOR-3-Math.sin(s*Math.PI)*44]:null;};
+const moonAt=()=>{const s=(clock+4.75)%24/11;return s<1?[40+s*512,HOR-6-Math.sin(s*Math.PI)*46]:null;};
+const mixc=(a,b,t)=>rgb((a&255)+((b&255)-(a&255))*t,(a>>8&255)+((b>>8&255)-(a>>8&255))*t,(a>>16&255)+((b>>16&255)-(a>>16&255))*t);
+const LITQ=new Int16Array(32), FSH=new Float32Array(NV);
+// paint the sky for now. m3 = mixes the colours for day, dusk and night, hz = the haze, out = makes the number for the picture from a colour
+function skyPaint(nf,m3,hz,out){
+  const top=m3(SKYTOP), mid=m3(SKYMID), col=SKC.map(T=>T?out(...m3(T)):0);
+  for(let y=0,i=0;y<HOR;y++){
+    const t=y/(HOR-1), q=t<.5?t/.5:Math.min(1,(t-.5)/.42), a=t<.5?top:mid, b=t<.5?mid:hz, c=out(a[0]+(b[0]-a[0])*q,a[1]+(b[1]-a[1])*q,a[2]+(b[2]-a[2])*q);
+    SKY.fill(c,i,i+=SKYW);
+  }
+  for(const i of SKI)SKY[i]=col[SKL[i]];
+  // f(colour there now, how far from the middle 0..1, dx, dy) gives the new colour. Clouds and hills stay in front
+  const disc=(cu,cy,rx,ry,f)=>{
+    for(let y=Math.max(0,Math.ceil(cy-ry));y<=Math.min(HOR-1,cy+ry);y++)for(let u=Math.ceil(cu-rx);u<=cu+rx;u++){
+      const dx=(u-cu)/rx, dy=(y-cy)/ry, q=dx*dx+dy*dy, i=y*SKYW+(u&SKYW-1);
+      if(q<1&&!SKL[i])SKY[i]=f(SKY[i],q,dx,dy);
+    }
+  };
+  if(nf>.2){
+    const white=out(255,255,255), star=(u,y,b)=>{const i=y*SKYW+(u&SKYW-1);if(y>=0&&y<HOR&&!SKL[i])SKY[i]=mixc(SKY[i],white,b*nf);};
+    for(const s of STARS){const u=s.a*SKYW/(Math.PI*2)|0;star(u,s.y,s.big?1:.8);if(s.big){star(u+1,s.y,.45);star(u-1,s.y,.45);star(u,s.y+1,.45);star(u,s.y-1,.45);}}
+    for(let n=0;n<220;n++)star(hsh(n,1,87)*SKYW|0,hsh(n,2,87)*52|0,.22+hsh(n,3,87)*.35);
+  }
+  const s=sunAt(), m=moonAt();
+  if(s){   // low sun: big, orange, with a wide glow
+    const e=clamp((HOR-s[1])/44,0,1), w=1-e, sc=out(255,130+120*Math.min(1,e*2.2),70+150*Math.min(1,e*2)), r=16+26*w, cu=Math.round(s[0]), cy=Math.round(s[1]);
+    disc(cu,cy,r*(1+w),r,(c,q)=>mixc(c,sc,q<.1?.46:q<.36?.26:.11));
+    disc(cu,cy,5.5+2*w,5.5+2*w,()=>sc);
+  }
+  if(m&&nf>.15){
+    const mc=out(232,236,250), cu=Math.round(m[0]), cy=Math.round(m[1]);
+    disc(cu,cy,11,11,(c,q)=>mixc(c,mc,(q<.36?.17:.07)*nf));
+    disc(cu,cy,4.5,4.5,(c,q,dx,dy)=>(dx-.5)*(dx-.5)+(dy+.25)*(dy+.25)<.55?c:mixc(c,mc,nf));
+  }
+}
+// make PAL and the sky for now. They are made again only when the time has moved a bit, or when I go in or out of a house.
+// The sky is made more often (the sun moves), the colours more often while the light changes fast: evening and morning
+function relight(){
+  const inR=indoors(), nf=nightF(), k=duskF()*.9, kp=(clock*(nf%1||k?16:8)|0)*2+(inR?1:0)+PC.length*1e5, ks=(clock*32|0)*2+(inR?1:0);
+  if(kp===palKey&&ks===skyKey)return;
+  const m3=T=>[0,1,2].map(i=>(T[0][i]*(1-nf)+T[2][i]*nf)*(1-k)+T[1][i]*k), hz=m3(HAZE), am=m3(AMB);
+  // At night the whole picture gets a dark blue fill (see the end of render), a weak one when I am in a room.
+  // "out": a thing outdoors looks the same from a room as from the street. "keep": takes the fill away, so lit windows and rooms stay bright.
+  const aOut=nf*NIGHTA, aNow=aOut*(inR?.25:1), ko=(1-aOut)/(1-aNow), kk=1/(1-aNow), D=[6,10,40], bo=D.map(v=>v*(aOut-aNow)/(1-aNow)), bk=D.map(v=>-v*aNow/(1-aNow));
+  const pk=(r,gr,b)=>rgb(r<0?0:r>255?255:r|0,gr<0?0:gr>255?255:gr|0,b<0?0:b>255?255:b|0);
+  const out=(r,gr,b)=>pk(r*ko+bo[0],gr*ko+bo[1],b*ko+bo[2]);
+  if(ks!==skyKey){skyKey=ks;skyPaint(nf,m3,hz,out);}
+  if(kp===palKey)return;
+  palKey=kp;
+  if(PC.length>PN){PN=PC.length+63&~63;PAL=new Uint32Array(NV*NL*PN);}
+  const keep=(r,gr,b)=>{r=r*kk+bk[0];gr=gr*kk+bk[1];b=b*kk+bk[2];const m=Math.max(r,gr,b,255)/255;return pk(r/m,gr/m,b/m);};   // too bright: all three parts go down together, so the colour stays
+  FOG[0]=hz[0];FOG[1]=hz[1];FOG[2]=hz[2];FOGC=out(hz[0],hz[1],hz[2]);
+  // the walls that look at the sun (or the moon) are brighter
+  const lt=sunAt()||moonAt()||[256,0], az=lt[0]*Math.PI*2/SKYW, lo=.8+.08*nf;
+  [Math.cos(az),-Math.cos(az),Math.sin(az),-Math.sin(az)].forEach((v,f)=>FSH[f]=FSH[f+4]=(f<2?.94:1)*(lo+(1-lo)*Math.max(0,v)));
+  FSH[8]=1;
+  for(let n=0;n<PC.length;n++){
+    const c=PC[n], glow=c[0]===0&&(c[1]!==c[4]||c[2]!==c[5]||c[3]!==c[6]);
+    for(let v=0;v<NV;v++){
+      const i0=v*NL*PN+n;
+      if(c[0]===1){   // in a room: warm light, the same all day, a little darker far away
+        if(v){for(let L=0;L<NL;L++)PAL[i0+L*PN]=PAL[n+L*PN];continue;}
+        const r=c[1]+(c[4]-c[1])*nf, gr=(c[2]+(c[5]-c[2])*nf)*(1-.04*nf), b=(c[3]+(c[6]-c[3])*nf)*(1-.12*nf);
+        for(let L=0;L<NL;L++){const q=1-L*.025;PAL[i0+L*PN]=keep(r*q,gr*q,b*q);}
+      }else if(v>3&&v<8&&!glow){for(let L=0;L<NL;L++)PAL[i0+L*PN]=PAL[i0+(L-4*NL)*PN];}   // no light in this colour: the same as with the lights off
+      else if(v>3&&v<8){   // a window with the light on: bright, and seen from far
+        for(let L=0;L<NL;L++){const fa=L*.02, ia=1-fa;PAL[i0+L*PN]=keep(c[4]*ia+hz[0]*fa,c[5]*ia+hz[1]*fa,c[6]*ia+hz[2]*fa);}
+      }else{
+        const r=c[1]*am[0]*FSH[v], gr=c[2]*am[1]*FSH[v], b=c[3]*am[2]*FSH[v];
+        for(let L=0;L<NL;L++){const fa=L*.048, ia=1-fa;PAL[i0+L*PN]=out(r*ia+hz[0]*fa,gr*ia+hz[1]*fa,b*ia+hz[2]*fa);}
+      }
+    }
+  }
+  // lights in the windows: many in the evening, few late at night, some again before the morning
+  const lf=nf*(clock>12?.6:clock<2?.6-.2*clock:clock<5?.2:.2+.05*(clock-5));
+  LITK.forEach((q,t)=>LITQ[t]=q>8?(nf>.3?256:0):lf*q*256);
+}
+// street lamps at night: a soft light around the lamp, and a pool of light on the ground under it
+const glowPic=(w,hh,steps)=>spr(w,hh,x=>{for(const [k,a] of steps){x.fillStyle='rgba(255,214,140,'+a+')';for(let b=0;b<hh;b++){const q=(b+.5-hh/2)/(hh/2*k), ww=q*q<1?Math.round(w/2*k*Math.sqrt(1-q*q)):0;if(ww)x.fillRect(w/2-ww,b,ww*2,1);}}});
+const HALO=glowPic(18,18,[[1,.07],[.72,.1],[.46,.16],[.2,.5]]), POOL=glowPic(48,16,[[1,.09],[.74,.1],[.46,.12]]);
+function lampLight(){
+  for(const o of objs)if(o.k===K.lamp&&!o.broken){
+    const d=(o.x-camX)*dirX+(o.y-camY)*dirY, hh=2.8*CAMH/d;
+    if(d>1.5)add(POOL,o.x,o.y,hh,-hh/2,false,2.8);   // a flat round thing on the ground looks more flat when it is far
+    add(HALO,o.x,o.y,.9,1.2);
+  }
+  g.globalCompositeOperation='lighter';drawList();g.globalCompositeOperation='source-over';list.length=0;
+}
 
 // weapons. melee = for hitting, the others shoot. cap = bullets in the gun, pack = bullets in one box from the shop
 // look = how it is drawn in my hand, col = its colour, snd = the sound of a hit, low = a deep tone under the shot
@@ -537,12 +807,15 @@ const mini=spr(N,N,x=>{for(let y=0;y<N;y++)for(let i=0;i<N;i++)R(x,map[at(i,y)]?
 // ---------- helipads: the places where a helicopter can land ----------
 // A pad is 3 x 3 cells. Every cell has its own floor type (PAD to PAD+8), together they show one picture: a yellow ring with an H.
 const PAD=FT.length;
-const padPic=spr(48,48,x=>{
-  R(x,'#5c5e66',0,0,48,48);R(x,'#fd3',0,0,48,1);R(x,'#fd3',0,47,48,1);R(x,'#fd3',0,0,1,48);R(x,'#fd3',47,0,1,48);
-  x.strokeStyle='#fd3';x.lineWidth=3;x.beginPath();x.arc(24,24,19,0,7);x.stroke();
-  R(x,'#fff',15,13,5,22);R(x,'#fff',28,13,5,22);R(x,'#fff',15,21,18,5);
+const padPic=spr(96,96,x=>{
+  R(x,'#565860',0,0,96,96);
+  for(let i=0;i<260;i++)R(x,i%2?'#60626a':'#4c4e56',hsh(i,1,91)*96|0,hsh(i,2,91)*96|0,1,1);
+  R(x,'#fd3',0,0,96,2);R(x,'#fd3',0,94,96,2);R(x,'#fd3',0,0,2,96);R(x,'#fd3',94,0,2,96);
+  for(let b=0;b<96;b++)for(let a=0;a<96;a++){const d=Math.hypot(a-47.5,b-47.5);if(d>=34&&d<39.5)R(x,'#fd3',a,b,1,1);}   // the ring, without soft edges
+  R(x,'#fff',30,26,10,44);R(x,'#fff',56,26,10,44);R(x,'#fff',30,43,36,10);
+  for(let i=0;i<70;i++)R(x,'#565860',hsh(i,3,91)*96|0,hsh(i,4,91)*96|0,2,1);   // the paint is old
 });
-for(let k=0;k<9;k++){FT.push(tex(16,x=>x.drawImage(padPic,-(k%3)*16,-(k/3|0)*16)));FCOL[PAD+k]=k===4?'#fff':'#fd3';}
+for(let k=0;k<9;k++){FT.push(tex(32,x=>x.drawImage(padPic,-(k%3)*32,-(k/3|0)*32)));FCOL[PAD+k]=k===4?'#fff':'#fd3';}
 // The middle of every pad. One is in the yard of the police station (the hospital is just across the street),
 // the other one is far away in the car park in the north-east, so a ride between them is worth the money.
 const padRoom=rooms.find(r=>r.special==='station');
@@ -2025,27 +2298,28 @@ function drawList(){
   g.globalAlpha=1;
 }
 function render(){
-  FT[SEA]=(time*2|0)&1?SEA2:SEA1;   // the sea moves a little
-  const lx=dirX-rightX*PLANE, ly=dirY-rightY*PLANE, hazeC=rgb(FOG[0],FOG[1],FOG[2]);
+  relight();
+  FT[SEA]=SEAF[(time*3|0)&3];   // the sea moves a little
+  const lx=dirX-rightX*PLANE, ly=dirY-rightY*PLANE, hazeC=FOGC, pal=PAL, GO=8*NL*PN;   // pal = the colours for now, GO = where the colours of the ground start in it
   // sky, and the ceiling over the cells that are inside a house
   const base=Math.round(P.a*SKYW/(Math.PI*2));
   for(let y=0,p=0;y<hor;y++){
     const row=clamp(y+HOR-hor,0,HOR-1)*SKYW, rd=(CEIL-CAMH)*PROJ/(hor-y-.5);
     if(rd>30){for(let x=0;x<W;x++)buf[p++]=SKY[row+((base+skyU[x])&(SKYW-1))];continue;}
-    const lv=Math.min(7,rd/4|0), sx=rd*2*PLANE*rightX/W, sy=rd*2*PLANE*rightY/W;
+    const o=GO+Math.min(NL-1,rd*.5|0)*PN, sx=rd*2*PLANE*rightX/W, sy=rd*2*PLANE*rightY/W;
     let fx0=camX+rd*lx, fy0=camY+rd*ly;
     for(let x=0;x<W;x++,fx0+=sx,fy0+=sy){
       const cx=fx0|0, cy=fy0|0, f=cx<0||cy<0||cx>=N||cy>=N?0:flr[cy*N+cx];
-      buf[p++]=f===8||f===9?CT[lv][((fy0*16&15)<<4)|(fx0*16&15)]:SKY[row+((base+skyU[x])&(SKYW-1))];
+      buf[p++]=f===8||f===9?pal[o+(f===8?CT:CT2)[((fy0*32&31)<<5)|(fx0*32&31)]]:SKY[row+((base+skyU[x])&(SKYW-1))];
     }
   }
   // ground: every row of the screen is one distance from the camera
   for(let y=hor,p=hor*W;y<VH;y++){
-    const rd=CAMH*PROJ/(y-hor+.5), lv=Math.min(7,rd/4|0), sx=rd*2*PLANE*rightX/W, sy=rd*2*PLANE*rightY/W;
+    const rd=CAMH*PROJ/(y-hor+.5), o=GO+Math.min(NL-1,rd*.5|0)*PN, sx=rd*2*PLANE*rightX/W, sy=rd*2*PLANE*rightY/W;
     let fx0=camX+rd*lx, fy0=camY+rd*ly;
     for(let x=0;x<W;x++,fx0+=sx,fy0+=sy){
       const cx=fx0|0, cy=fy0|0;
-      buf[p++]=cx<0||cy<0||cx>=N||cy>=N||fx0<0||fy0<0?hazeC:FT[flr[cy*N+cx]][lv][((fy0*16&15)<<4)|(fx0*16&15)];
+      buf[p++]=cx<0||cy<0||cx>=N||cy>=N||fx0<0||fy0<0?hazeC:pal[o+FT[flr[cy*N+cx]][((fy0*32&31)<<5)|(fx0*32&31)]];
     }
   }
   // walls: one ray for every column of the screen
@@ -2054,7 +2328,7 @@ function render(){
     let mx=camX|0, my=camY|0;
     const ddx=Math.abs(1/(rdx||1e-9)), ddy=Math.abs(1/(rdy||1e-9)), sx=rdx<0?-1:1, sy=rdy<0?-1:1;
     let sdx=(rdx<0?camX-mx:mx+1-camX)*ddx, sdy=(rdy<0?camY-my:my+1-camY)*ddy, side=0, t=0, ci=0, d=0, fr=0, fF=0, leaf=0;
-    let lin=0, linD=0, linF=0, linT=0, linIn=false;   // the wall above an open door that this ray went through
+    let lin=0, linD=0, linF=0, linT=0, linIn=false, linFc=0;   // the wall above an open door that this ray went through
     for(let i=0;i<500;i++){
       if(sdx<sdy){sdx+=ddx;mx+=sx;side=0;}else{sdy+=ddy;my+=sy;side=1;}
       if(mx<0||my<0||mx>=N||my>=N){t=5;break;}
@@ -2070,7 +2344,7 @@ function render(){
       const lw=DL*(1-door[ci]*.93);
       if(f<DJ||f>=1-DJ){t=DOOR;d=dm;fF=f;leaf=0;break;}               // the wall beside the door
       if(f<DJ+lw){t=DOOR;d=dm;fF=f;fr=(f-DJ)/lw;leaf=1;break;}        // the leaf
-      if(!lin){lin=1;linD=dm;linF=f;linT=dWall[ci];const q=flr[side?ci-sy*N:ci-sx];linIn=q===8||q===9;}
+      if(!lin){lin=1;linD=dm;linF=f;linT=dWall[ci];linFc=side*2+((side?sy:sx)>0?1:0);const q=flr[side?ci-sy*N:ci-sx];linIn=q===8||q===9;}
     }
     if(!t)t=5;
     if(t!==DOOR)d=side?sdy-ddy:sdx-ddx;
@@ -2082,34 +2356,39 @@ function render(){
     else{let wx=side?camX+d*rdx:camY+d*rdy;wx-=Math.floor(wx);tx=wx*32|0;if((side===0&&rdx<0)||(side===1&&rdy>0))tx=31-tx;tx0=tx;}
     // a wall seen from a room has its inside look and ends at the ceiling
     const pf=flr[side?ci-sy*N:ci-sx], ins=(pf===8||pf===9)&&t!==5&&t!==10;
-    const dh=d/PROJ, y0=Math.max(0,Math.ceil(hor-((ins?CEIL:WALLH)-CAMH)/dh)), y1=Math.min(VH,Math.ceil(hor+CAMH/dh));
+    // the trees at the edge of the map have round tops. The wall at the end of the sea ends at the height of my eyes: on the horizon
+    const hs=(mx*7+my*13+side*3)>>>0, top=ins?CEIL:t===5?WALLH-RAG[(hs&1)<<5|tx]:t===10?CAMH:WALLH;
+    const dh=d/PROJ, y0=Math.max(0,Math.ceil(hor-(top-CAMH)/dh)), y1=Math.min(VH,Math.ceil(hor+CAMH/dh));
     wallTop[x]=y0;
-    const lv=Math.min(7,(d/4|0)+side), hs=(mx*7+my*13+side*3)>>>0, wt=t===DOOR?dWall[ci]:t, looks=ins?IWT[wt]||IWT[2]:WT[wt];
-    const t0=t===DOOR?(leaf?DT[wt]:looks[0][0])[lv]:looks[0][hs%looks[0].length][lv], t1=looks[1][(hs>>1)%looks[1].length][lv], t2=ins?t1:looks[2][(hs>>2)%looks[2].length][lv];
-    let hgt=CAMH-(y0-hor)*dh;   // height above the ground of this screen row
-    for(let y=y0,p=y0*W+x;y<y1;y++,p+=W,hgt-=dh){
-      const fl=hgt|0, ty=(31-((hgt-fl)*32&31))<<5;
-      buf[p]=fl<=0?t0[ty|tx0]:(fl===1?t1:t2)[ty|tx];   // the wall above a door never moves with the door
+    if(t===10){   // the end of the sea: go on drawing water up to the horizon, as if the sea had no end
+      const sea=FT[SEA];
+      for(let y=y0,p=y0*W+x;y<y1;y++,p+=W){
+        const rd=CAMH*PROJ/(y-hor+.5), fx=camX+rd*rdx, fy=camY+rd*rdy;
+        buf[p]=pal[GO+Math.min(NL-1,rd*.5|0)*PN+sea[((fy*32&31)<<5)|(fx*32&31)]];
+      }
+    }else{
+      // ob = where the colours for this wall start in PAL (its face and how far it is), ol = the same with the lights on.
+      // hl = three chance numbers, one for every floor: is the light on behind these windows?
+      const wt=t===DOOR?dWall[ci]:t, looks=ins?IWT[wt]||IWT[2]:WT[wt], hl=Math.imul(hs+1,0x9E3779B1)>>>8, q=LITQ[wt];
+      const ob=((side*2+((side?sy:sx)>0?1:0))*NL+Math.min(NL-1,d*.5|0))*PN, ol=ob+4*NL*PN;
+      const o0=(hl&255)<q?ol:ob, o1=(hl>>8&255)<q?ol:ob, o2=(hl>>16&255)<q?ol:ob;
+      const t0=t===DOOR?(leaf?DT[wt]:looks[0][0]):looks[0][hs%looks[0].length], t1=looks[1][(hs>>1)%looks[1].length], t2=ins?t1:looks[2][(hs>>2)%looks[2].length];
+      let hgt=CAMH-(y0-hor)*dh;   // height above the ground of this screen row
+      for(let y=y0,p=y0*W+x;y<y1;y++,p+=W,hgt-=dh){
+        const fl=hgt|0, ty=(31-((hgt-fl)*32&31))<<5;
+        buf[p]=fl<=0?pal[o0+t0[ty|tx0]]:fl===1?pal[o1+t1[ty|tx]]:pal[o2+t2[ty|tx]];   // the wall above a door never moves with the door
+      }
     }
     if(lin){   // draw the wall above the open door over what is behind it
       const dh2=linD/PROJ, ya=Math.max(0,Math.ceil(hor-((linIn?CEIL:WALLH)-CAMH)/dh2)), yb=Math.min(VH,Math.ceil(hor-(1-CAMH)/dh2));
-      const lv2=Math.min(7,linD/4|0), lk=linIn?IWT[linT]||IWT[2]:WT[linT], u1=lk[1][0][lv2], u2=linIn?u1:lk[2][0][lv2], tx2=linF*32|0;
+      const o=(linFc*NL+Math.min(NL-1,linD*.5|0))*PN, lk=linIn?IWT[linT]||IWT[2]:WT[linT], u1=lk[1][0], u2=linIn?u1:lk[2][0], tx2=linF*32|0;
       if(ya<wallTop[x])wallTop[x]=ya;
       let hg=CAMH-(ya-hor)*dh2;
-      for(let y=ya,p=ya*W+x;y<yb;y++,p+=W,hg-=dh2){const fl=hg|0;buf[p]=(fl<=1?u1:u2)[((31-((hg-fl)*32&31))<<5)|tx2];}
+      for(let y=ya,p=ya*W+x;y<yb;y++,p+=W,hg-=dh2){const fl=hg|0;buf[p]=pal[o+(fl<=1?u1:u2)[((31-((hg-fl)*32&31))<<5)|tx2]];}
     }
   }
   g.putImageData(frameImg,0,0);
   const nf=nightF(), inR=indoors();
-  if(nf>.3&&!inR){   // stars, only where no wall hides the sky
-    g.fillStyle='#fff';
-    for(const s of STARS){
-      let da=s.a-P.a; da-=Math.round(da/(Math.PI*2))*Math.PI*2;
-      if(Math.abs(da)>.66)continue;
-      const x=W/2+Math.tan(da)*PROJ|0, y=s.y+hor-HOR;
-      if(x>=0&&x<W-1&&y>=0&&y<wallTop[x])g.fillRect(x,y,s.big?2:1,s.big?2:1);
-    }
-  }
 
   // flat pictures: things, cars, people, pick-ups, lights, me. Far ones first.
   list.length=0;
@@ -2180,12 +2459,12 @@ function render(){
     }
   }
   // night makes everything dark and blue, the evening and the morning are orange. Lights are drawn on top after that.
-  const dark=nf*.34*(inR?.25:1), warm=duskF()*.14;   // the night is dark blue, but I can still see well
+  const dark=nf*NIGHTA*(inR?.25:1), warm=duskF()*.14;   // the night is dark blue, but I can still see well
   if(dark>.01){g.fillStyle='rgba(6,10,40,'+dark.toFixed(3)+')';g.fillRect(0,0,W,VH);}
   if(warm>.01){g.fillStyle='rgba(255,110,40,'+warm.toFixed(3)+')';g.fillRect(0,0,W,VH);}
   if(nf>.3){
     list.length=0;
-    for(const o of objs)if(o.k===K.lamp&&!o.broken)add(IM.glow,o.x,o.y,.6,1.4);
+    lampLight();
     for(const c of cars)if(!c.wreck&&(c.ai||c===P.car))add(Math.cos(c.a)*dirX+Math.sin(c.a)*dirY>0?IM.glowR:IM.glowW,c.x,c.y,.16,.22);
     drawList();
   }
@@ -2209,25 +2488,175 @@ function render(){
 }
 
 // ---------- text, status bar, radar ----------
-function T(t,x,y,size,col,align){
-  h.font='bold '+size+'px monospace'; h.textAlign=align||'center';
-  h.fillStyle='#000'; h.fillText(t,x+3,y+3); h.fillStyle=col; h.fillText(t,x,y);
+// hudText writes on any canvas, T writes on the HUD. The black edge all around keeps the letters readable on any background.
+function hudText(x,t,px,py,size,col,align){
+  x.font='bold '+size+'px monospace'; x.textAlign=align||'center';
+  x.lineJoin='round'; x.lineWidth=size<16?3:4; x.strokeStyle='#000'; x.strokeText(t,px+1,py+1);
+  x.fillStyle=col; x.fillText(t,px,py);
 }
-function box(x,y,w,hh){R(h,'#4a6a8a',x,y,w,hh);R(h,'#0b1520',x+3,y+3,w-6,hh-6);}
-function star(cx,cy,r,col){
-  h.fillStyle=col; h.beginPath();
-  for(let i=0;i<10;i++){const a=-Math.PI/2+i*Math.PI/5, rr=i%2?r*.45:r;h.lineTo(cx+Math.cos(a)*rr,cy+Math.sin(a)*rr);}
-  h.fill();
+function T(t,x,y,size,col,align){hudText(h,t,x,y,size,col,align);}
+// a panel: a steel frame with light from above and a dark inside. box draws one on the HUD.
+function hudPanel(x,a,b,w,hh){
+  R(x,'#03060a',a-2,b-2,w+4,hh+4); R(x,'#4a6a8a',a,b,w,hh);
+  R(x,'#8ab0d4',a,b,w,1); R(x,'#8ab0d4',a,b,1,hh); R(x,'#2a425a',a,b+hh-1,w,1); R(x,'#2a425a',a+w-1,b,1,hh);
+  R(x,'#0b1520',a+3,b+3,w-6,hh-6); R(x,'#060c13',a+3,b+3,w-6,2);
 }
+function box(x,y,w,hh){hudPanel(h,x,y,w,hh);}
+// a dark strip with cut corners, to put behind a line of text
+function hudStrip(x,y,w,hh){h.fillStyle='rgba(0,0,0,.55)';h.fillRect(x+3,y,w-6,3);h.fillRect(x,y+3,w,hh-6);h.fillRect(x+3,y+hh-3,w-6,3);}
+// one line of text in the middle of the view, on its own strip. A very long line gets smaller letters, so it stays left of the radar.
+function hudHint(t,y,size,col){size=Math.min(size,716/(Math.max(1,t.length)*.6)|0);const w=t.length*size*.6+28;hudStrip(380-w/2,y-size,w,size+7);T(t,380,y,size,col);}
+
+// big pixel letters, drawn in code so they look the same on every computer: 5 x 7 dots, one base-32 digit for each row.
+// There are only capitals, digits and signs: small letters are shown as capitals.
+const HUDFONT={};
+'0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ!"$%\'()*+,-./:=?<>^'.split('').forEach((ch,i)=>HUDFONT[ch]='ehjlphe4c4444eeh1248vu11e11u26aiv22vgu11heegguhhev124888ehhehheehhf11eehhvhhhuhhuhhuehgggheuhhhhhuvgguggvvggugggehgnhhehhhvhhhe44444e72222ichikokihggggggvhrllhhhhpljhhhehhhhheuhhugggehhhliduhhukihfgge11uv444444hhhhhhehhhhha4hhhllrhhha4ahhhha4444v1248gv4444404aa000004fke5u4pp248jj4400000248884284222480level0044v4400000448000v00000000cc11248gg0cc0cc000v0v00eh12404248g84284212484ah0000'.substr(i*7,7).split('').map(d=>parseInt(d,32)));
+// the dots of a text. grow = every dot is that much bigger on all sides (the black edge), sh = and longer down and right (the shadow)
+function hudDots(x,t,s,ox,oy,grow,sh,col){
+  x.fillStyle=col;
+  for(let i=0;i<t.length;i++){
+    const gl=HUDFONT[t[i]]; if(!gl)continue;
+    for(let r=0;r<7;r++)for(let c=0;c<5;c++)if(gl[r]>>(4-c)&1)x.fillRect(ox+(i*6+c)*s-grow,oy+r*s-grow,s+grow*2+sh,s+grow*2+sh);
+  }
+}
+// a picture of a text in pixel letters: light top, dark foot, black edge, shadow. It is made once and then kept.
+const hudPixKept=new Map(), hudPixEdge=s=>s>3?3:s>2?2:1;   // how thick the black edge is
+function hudPix(t,s,col){
+  const key=s+col+t; let c=hudPixKept.get(key);
+  if(!c){
+    if(hudPixKept.size>300)hudPixKept.clear();   // numbers like the cash make new pictures all the time
+    const u=(t+'').toUpperCase(), w=Math.max(1,u.length*6-1)*s, o=hudPixEdge(s);
+    const face=spr(w,7*s,x=>{hudDots(x,u,s,0,0,0,0,col);x.globalCompositeOperation='source-atop';R(x,'rgba(255,255,255,.45)',0,0,w,s*2);R(x,'rgba(0,0,0,.3)',0,s*5,w,s*2);});
+    c=spr(w+o*3,7*s+o*3,x=>{hudDots(x,u,s,o,o,o,o,'#000');x.drawImage(face,o,o);});
+    hudPixKept.set(key,c);
+  }
+  return c;
+}
+// how big the pixel letters of a text can be (at most "max") so that it fits in "room" pixels. Never 0: a picture of size 0 cannot be drawn.
+const hudFit=(t,max,room)=>Math.max(1,Math.min(max,room/(Math.max(1,(t+'').length)*6)|0));
+// pixel letters on the HUD. x, y work like in T (y = the foot of the letters). k = show it k times bigger around its middle (a "pop").
+function hudBig(t,x,y,s,col,align,k){
+  const c=hudPix(t,s,col), o=hudPixEdge(s), ax=align==='left'?0:align==='right'?1:.5; k=k||1;
+  h.drawImage(c,Math.round(x-(o+(c.width-o*3)*ax)*k),Math.round(y-s*3.5-(o+s*3.5)*k),c.width*k,c.height*k);
+}
+
+// small pictures for the HUD. Every letter of a row is one dot, the list "pal" says which colour a letter is.
+const HUDPAL={k:'#15151a',w:'#f4f4f4',r:'#e33',R:'#f99',d:'#a11',y:'#fd4',Y:'#fff3a0',o:'#c8811a',b:'#5af',B:'#bdf',n:'#8a5a2e',N:'#b98248',m:'#5a3a1c',s:'#c9ced6',S:'#f2f4f7',e:'#59606b',f:'#e8b88a',F:'#bf8a60',a:'#5f7340',A:'#7e9458'};
+function hudArt(rows,pal){return spr(rows[0].length,rows.length,x=>rows.forEach((r,y)=>{for(let i=0;i<r.length;i++)if(pal[r[i]])R(x,pal[r[i]],i,y,1,1);}));}
+function hudIcon(rows,pal){   // the same with a black edge around it
+  const a=hudArt(rows,pal||HUDPAL), k=tint(a,'#000');
+  return spr(a.width+2,a.height+2,x=>{for(const [dx,dy] of [[0,1],[2,1],[1,0],[1,2]])x.drawImage(k,dx,dy);x.drawImage(a,1,1);});
+}
+const HUDIC={
+  heart:hudIcon(['.rr.rr.','rRrrrrr','rrrrrrr','.rrrrd.','..rrd..','...d...']),
+  bag:hudIcon(['..mmmm..','.m....m.','nnnnnnnn','nNNNNNNn','nnnyynnn','nnnyynnn','nnnnnnnn','.mmmmmm.']),
+  aim:hudIcon(['..sss..','.s...s.','s..r..s','s.rrr.s','s..r..s','.s...s.','..sss..']),
+  ammo:hudIcon(['.o...o...o.','ooo.ooo.ooo','yyy.yyy.yyy','yYy.yYy.yYy','yYy.yYy.yYy','yyy.yyy.yyy','mmm.mmm.mmm']),
+  star:hudIcon(['...y...','...y...','yyyyyyy','.yyyyy.','..yyy..','.yy.yy.','.y...y.']),
+  coin:hudIcon(['..yyy..','.yYYyo.','yYyyyyo','yYyyyyo','yyyyyoo','.yyooo.','..ooo..']),
+  med:hudIcon(['..eeee..','wwwwwwww','wwwrrwww','wwrrrrww','wwwrrwww','wwwwwwww']),
+  shield:hudIcon(['bbbbb','bBbbb','bBbbb','bbbbb','.bbb.','..b..']),
+  vest:hudIcon(['bb....bb','bbb..bbb','bbbbbbbb','bBbbbbbb','bBbbbbbb','bbbbbbbb','.bbbbbb.']),
+  sun:hudIcon(['...y...','.y.y.y.','..yyy..','yyyYyyy','..yyy..','.y.y.y.','...y...']),
+  moon:hudIcon(['..BBB.','.BB...','BBB...','BBB...','BBB...','.BB...','..BBB.']),
+  tank:hudIcon(['.....AAAAA......','.....aaaaaeeeeee','.aaaaaaaaaaaaaa.','kkkkkkkkkkkkkkkk','kekekekekekekeke','.kkkkkkkkkkkkkk.']),
+};
+// a weapon from the side, by its "look". c = the colour of that weapon, C = the same but lighter.
+const HUDLOOK={
+  pistol:['CCCCCCCCCCC','ccccccccccc','nnnee......','nnn.e......','nnn........','nnn........'],
+  knife:['....e.........','nnnnesssssss..','nnnnesSSSSSSss','....e.........'],
+  smg:['....CCCCCCCC...','ccccccccccccccc','c...cccccccc...','....cc..kk.....','....cc..kk.....','........kk.....'],
+  long:['....CCCeeeeeeeeeeeee','ccccccceeeeeeeeeeeee','cccccc.e..cccc......','cccc................','cc..................'],
+  fist:['.ffff..','fFfFfFf','fffffff','fffffff','.fffff.','..FFF..'],
+  bat:['..........nnnnn.','m....nnnnnnNNNnn','mmnnnnnnnnnnnnnn','m....nnnnnnnnnn.'],
+  mg:['......CCCCCC........','cccccccccccccccccccc','cccccccccccccc......','.cc..yyyy....e.e....','.cc..yYYy...e...e...','.....yyyy...........'],
+  tube:['..CCCCCCCCCCCCCCCC..','ccccccccccccccccccrr','ccccccccccccccccccrr','..cccccccccccccccc..','.....kk....kk.......','.....kk....kk.......'],
+};
+// a lighter shade of a colour like '#22222a': a dark gun must still show on a dark panel
+const hudLite=(c,f)=>/^#[0-9a-f]{6}$/i.test(c)?'rgb('+[1,3,5].map(i=>Math.round(parseInt(c.substr(i,2),16)*(1-f)+255*f))+')':c;
+// one picture for every weapon. The rifle (a long gun that does not spray) gets a scope on top.
+const HUDWPIC=WP.map(k=>hudIcon(k.look==='long'&&!k.wide?['........sssss.......'].concat(HUDLOOK.long):HUDLOOK[k.look]||HUDLOOK.fist,Object.assign({},HUDPAL,{c:hudLite(k.col||'#888888',.3),C:hudLite(k.col||'#888888',.6)})));
+// the small picture for a row of the bag or the shop: found by the name at the start of the row
+function hudRowPic(t){
+  const w=WP.findIndex(k=>t===k.name||t.startsWith(k.name+' '));
+  return w>=0?HUDWPIC[w]:t.startsWith('MEDKIT')?HUDIC.med:t.startsWith('ARMOR')?HUDIC.vest:t.startsWith('CASH')?HUDIC.coin:null;
+}
+// one row of the bag or the shop as a ready picture: the small picture, the name, and what stands on the right.
+// It is painted again only when something on it changes. odd = the row has the darker stripe, sel = it is the chosen row.
+const hudRowKept=new Map();
+function hudRow(r,odd,sel){
+  const key=(sel?2:odd)+(r.on?'+':'-')+r.text+'|'+r.right; let c=hudRowKept.get(key);
+  if(!c){
+    if(hudRowKept.size>150)hudRowKept.clear();
+    c=spr(648,ROWH,x=>{
+      const col=sel?'#fd4':r.on?'#fff':'#789', ic=hudRowPic(r.text);
+      x.imageSmoothingEnabled=false;
+      if(sel){R(x,'#2b4a68',0,0,648,ROWH-2);R(x,'#fd4',0,0,4,ROWH-2);}
+      else if(odd)R(x,'#101d2b',0,0,648,ROWH-2);
+      if(ic)x.drawImage(ic,34-ic.width,11-ic.height,ic.width*2,ic.height*2);
+      hudText(x,r.text,66,18,18,col,'left'); hudText(x,r.right||'',634,18,18,r.on?'#6d6':col,'right');
+    });
+    hudRowKept.set(key,c);
+  }
+  return c;
+}
+
+function star(cx,cy,r,col,x){   // x = another canvas to draw on (the HUD when left out)
+  x=x||h; x.fillStyle=col; x.beginPath();
+  for(let i=0;i<10;i++){const a=-Math.PI/2+i*Math.PI/5, rr=i%2?r*.5:r;x.lineTo(cx+Math.cos(a)*rr,cy+Math.sin(a)*rr);}
+  x.fill();
+}
+// the wanted stars as ready pictures: HUDSTAR[0] is a dark one, HUDSTAR[1] a lit one. HUDGLOW[n] is the glow behind n lit stars,
+// HUDSTARS[n] is the whole row of six with n of them lit.
+const HUDSTAR=[['#070c12','#1d2b39','#2b3f54'],['#000','#e09a18','#ffdf52']].map(([e,lo,hi])=>spr(28,28,x=>{star(14,15,12.5,e,x);star(14,15,9,lo,x);x.beginPath();x.rect(0,0,28,16);x.clip();star(14,15,9,hi,x);}));
+const HUDGLOW=[0,1,2,3,4,5,6].map(n=>spr(150,44,x=>{for(let i=0;i<n;i++){const cx=75.5+(i-2.5)*23, q=x.createRadialGradient(cx,22,2,cx,22,17);q.addColorStop(0,'rgba(255,150,30,.75)');q.addColorStop(1,'rgba(255,150,30,0)');x.fillStyle=q;x.fillRect(cx-17,5,34,34);}}));
+const HUDSTARS=[0,1,2,3,4,5,6].map(n=>spr(150,44,x=>{for(let i=0;i<6;i++)x.drawImage(HUDSTAR[i<n?1:0],4+i*23,8);}));
 function ring(x,y,r,label){
-  h.strokeStyle='rgba(255,255,255,.5)'; h.lineWidth=4; h.beginPath(); h.arc(x,y,r,0,Math.PI*2); h.stroke();
+  h.fillStyle='rgba(0,0,0,.25)'; h.beginPath(); h.arc(x,y,r,0,Math.PI*2); h.fill();
+  h.strokeStyle='rgba(255,255,255,.6)'; h.lineWidth=4; h.stroke();
   if(label)T(label,x,y+6,18,'#fff');
 }
-function arrow(cx,cy,ang,col){   // ang 0 = straight ahead
-  h.save(); h.translate(cx,cy); h.rotate(ang);
-  for(const [c,s] of [['#000',1.3],[col,1]]){h.fillStyle=c;h.beginPath();h.moveTo(0,-16*s);h.lineTo(11*s,11*s);h.lineTo(0,4*s);h.lineTo(-11*s,11*s);h.closePath();h.fill();}
+function arrow(cx,cy,ang,col,k){   // ang 0 = straight ahead. k = how big (1 when left out)
+  h.save(); h.translate(cx,cy); h.rotate(ang); if(k)h.scale(k,k);
+  h.beginPath(); h.moveTo(0,-16); h.lineTo(11,11); h.lineTo(0,4); h.lineTo(-11,11); h.closePath();
+  h.lineJoin='round'; h.lineWidth=6; h.strokeStyle='#000'; h.stroke(); h.fillStyle=col; h.fill();
   h.restore();
 }
+// dark corners for the 3D view, and the same in red for when I am hit: small pictures, stretched over the view
+function hudEdges(r,g,b,mid,rim){
+  return spr(160,84,x=>{
+    const im=x.createImageData(160,84), d=im.data;
+    for(let y=0;y<84;y++)for(let i=0;i<160;i++){
+      const v=clamp((Math.hypot((i-79.5)/80,(y-41.5)/42)-.55)/.85,0,1), o=(y*160+i)*4;
+      d[o]=r; d[o+1]=g; d[o+2]=b; d[o+3]=255*(mid+(rim-mid)*v*v);
+    }
+    x.putImageData(im,0,0);
+  });
+}
+const HUDVIG=hudEdges(0,0,0,0,.5), HUDHURT=hudEdges(230,0,0,.12,.8);
+// parts of the HUD that never change are painted once: the status bar without its numbers, the frame of the radar,
+// the N for north, the gloss and the gaps of the health bar, the dark disc behind the arrow
+const HUDBAR=spr(960,96,x=>{
+  x.imageSmoothingEnabled=false;
+  R(x,'#1c2b3a',0,0,960,96); for(let y=8;y<92;y+=6)R(x,'#192735',0,y,960,3);
+  R(x,'#8ab0d4',0,0,960,2); R(x,'#4a6a8a',0,2,960,3); R(x,'#0d1620',0,5,960,1); R(x,'#0d1620',0,92,960,4);
+  ['HEALTH','BAG','WEAPON','AMMO','WANTED','CASH'].forEach((l,i)=>{
+    const a=8+i*158, ic=[HUDIC.heart,HUDIC.bag,HUDIC.aim,HUDIC.ammo,HUDIC.star,HUDIC.coin][i];
+    hudPanel(x,a,12,150,72); R(x,'#16283a',a+3,15,144,19); R(x,'#2a425a',a+3,34,144,1);
+    x.drawImage(ic,a+8,25-ic.height,ic.width*2,ic.height*2); x.drawImage(hudPix(l,2,'#8ac'),a+12+ic.width*2,17);
+  });
+  R(x,'#03060a',18,42,131,18); R(x,'#22313f',19,43,129,16);                                        // health
+  x.drawImage(HUDIC.shield,19,62,14,16); R(x,'#03060a',37,65,112,10); R(x,'#22313f',38,66,110,8);   // armor vest
+  x.drawImage(HUDIC.med,175,42,20,16);                                                              // medkits in the bag
+  R(x,'#16283a',333,38,132,25); R(x,'#060c13',333,38,132,2);                                        // the weapon lies here
+});
+const HUDRADAR=spr(200,200,x=>{R(x,'#03060a',0,0,200,200);R(x,'#4a6a8a',1,1,198,198);R(x,'#8ab0d4',1,1,198,1);R(x,'#8ab0d4',1,1,1,198);R(x,'#2a425a',1,198,198,1);R(x,'#2a425a',198,1,1,198);R(x,'#03060a',3,3,194,194);});
+const HUDNORTH=spr(20,18,x=>{R(x,'#03060a',0,0,20,18);R(x,'#4a6a8a',1,0,18,17);hudDots(x,'N',2,5,1,0,0,'#fff');});
+const HUDTICKS=spr(129,16,x=>{R(x,'rgba(255,255,255,.35)',0,0,129,4);R(x,'rgba(0,0,0,.25)',0,12,129,4);for(let i=1;i<10;i++)R(x,'#0b1520',i*13-1,0,1,16);});
+const HUDDISC=spr(60,60,x=>{x.fillStyle='rgba(0,0,0,.5)';x.beginPath();x.arc(30,30,28,0,7);x.fill();x.strokeStyle='rgba(255,255,255,.35)';x.lineWidth=2;x.stroke();});
+// what the HUD showed last time. When a value changes, it starts a short "pop". hudPop() goes from 1 down to 0 in "len" seconds.
+const hudSeen={stars:0,starT:-9,cash:0,cashT:-9,ban:null,banT:0};
+const hudPop=(t0,len)=>{const a=time-t0;return a>=0&&a<len?1-a/len:0;};
 // a short line that tells me what the light next to me is for (the paint shop says more when I am right on it)
 function lightHint(){
   if(indoors())return null;
@@ -2240,36 +2669,82 @@ function lightHint(){
 // what the light colours mean: a small list under the radar, on the title screen and when the game is paused
 const LIGHTS=[[['job','job2','job3'],'missions'],[['goal'],'go here now'],[['guns'],'gun shop'],[['home'],'your home: sleep'],[['paint'],'paint shop']];
 function lightLegend(){
-  box(760,214,200,168); T('LIGHTS',860,242,18,'#fd4');
+  box(760,214,200,168); hudBig('LIGHTS',860,241,2,'#fd4');
   LIGHTS.forEach(([ks,text],i)=>{
     const y=256+i*24;
-    ks.forEach((k,n)=>{R(h,'#000',771+n*18,y-1,16,16);R(h,MARKCOL[k],772+n*18,y,14,14);});
+    ks.forEach((k,n)=>{R(h,'#000',771+n*18,y-1,16,16);R(h,MARKCOL[k],772+n*18,y,14,14);R(h,'rgba(255,255,255,.45)',772+n*18,y,14,3);});
     T(text,776+ks.length*18,y+13,15,'#fff','left');
+  });
+}
+// the title screen never changes, so it is painted once and kept: the name of the game, the keys in two columns, the tips
+let hudTitleKept=null;
+function hudTitlePic(){
+  return spr(760,504,x=>{
+    x.imageSmoothingEnabled=false;
+    // thick pixel letters with a dark side, gold on top and orange at the foot
+    const s=11, word=(t,ox,oy)=>{
+      const w=(t.length*6-1)*s, f=spr(w,7*s,q=>{hudDots(q,t,s,0,0,0,0,'#fff');q.globalCompositeOperation='source-atop';[['#fff6c0',0,2],['#ffe066',2,2],['#fdc23a',4,1],['#f0921e',5,2]].forEach(([c,a,n])=>R(q,c,0,a*s,w,n*s));});
+      hudDots(x,t,s,ox,oy,4,8,'#000'); for(let d=7;d>0;d--)hudDots(x,t,s,ox+d,oy+d,0,0,d>4?'#5a1c0c':'#9a3a14');
+      x.drawImage(f,ox,oy);
+    };
+    // between the two words: a gold coin with the head in the black mask
+    const mask=spr(16,16,q=>{
+      for(let y=0;y<16;y++)for(let i=0;i<16;i++){const d=Math.hypot(i-7.5,y-7.5);if(d<8.3)R(q,d<7.2?(i+y<13?'#ffe066':'#fdc23a'):'#000',i,y,1,1);}
+      q.drawImage(hudArt(['...kkkkkk...','..kkkkkkkk..','.kkKkkkkkkk.','.kkKkkkkkkk.','.kffffffffk.','.kfwkffwkfk.','.kkffffffkk.','.kkkkkkkkkk.','.kkkkkkkkkk.','..kkkeekkk..','..kkkkkkkk..','...kkkkkk...'],Object.assign({},HUDPAL,{K:'#3a3a44'})),2,2);
+    });
+    word('BLACK',28,14); x.drawImage(mask,365,6,96,96); word('MASK',479,14);
+    hudText(x,'A big sunny city by the sea. Take cars, do missions, earn cash.',380,122,18,'#8ac');
+    hudPanel(x,12,134,736,184);
+    const cap=(t,a,b,w)=>{R(x,'#03060a',a-1,b-1,w+2,21);R(x,'#dfe6ee',a,b,w,16);R(x,'#8a9bb0',a,b+16,w,3);hudDots(x,t,2,a+((w-(t.length*6-1)*2)>>1),b+1,0,0,'#16222e');};
+    const row=(t,d,a,b,w)=>{cap(t,a,b,w);hudText(x,d,a+w+12,b+15,16,'#fff','left');};
+    [['W A S D','or arrows : walk or drive'],['E','open a door, get in or out of a car'],['SPACE','attack'],['Q','next weapon'],['R','reload'],['I','bag']].forEach(([t,d],i)=>row(t,d,28,145+i*24,92));
+    [['H','medkit'],['M','city map'],['Z','car radio'],['G','horn'],['T','taxi job'],['N','sound']].forEach(([t,d],i)=>row(t,d,520,145+i*24,34));
+    cap('MOUSE',28,290,92); hudText(x,'click the game, then move it to look around. Left button shoots.',132,305,15,'#6d6','left');
+    [['Follow the arrow to a mission light. Then go to the yellow lights.','#5cf'],['If people see a crime, they call the police.','#f93'],['Lose the police: get out of their sight. Hide in a house or drive away.','#f93'],['You start with only your fists. Buy weapons in the gun shop.','#6d6']].forEach(([t,c],i)=>hudText(x,t,380,343+i*21,17,c));
   });
 }
 function hud(){
   h.clearRect(0,0,960,600);
-  if(P.hurt>0&&state==='play')R(h,'rgba(255,0,0,'+Math.min(.4,P.hurt*1.6)+')',0,0,960,504);
+  // soft dark corners on the 3D view. When I am hit the edges flash red, and with little health left they pulse red.
+  const red=state==='play'?Math.max(Math.min(1,P.hurt*5),P.hp<=30?.2+.12*Math.sin(time*6):0):0;
+  h.imageSmoothingEnabled=true; h.drawImage(HUDVIG,0,0,960,504);
+  if(red>0){h.globalAlpha=red;h.drawImage(HUDHURT,0,0,960,504);h.globalAlpha=1;}
+  h.imageSmoothingEnabled=false;
   if(rideT>0)R(h,'rgba(0,0,0,'+clamp(1-Math.abs(rideT-.9)/.7,0,1).toFixed(2)+')',0,0,960,504);   // the helicopter ride: dark, then light again
-  R(h,'#1c2b3a',0,504,960,96); R(h,'#4a6a8a',0,504,960,4); R(h,'#0d1620',0,596,960,4);
-  ['HEALTH','BAG','WEAPON','AMMO','WANTED','CASH'].forEach((l,i)=>{const x=8+i*158;box(x,516,150,72);T(l,x+75,540,16,'#8ac');});
-  R(h,'#345',20,552,126,16); R(h,P.hp>30?'#3c6':'#e33',20,552,126*clamp(P.hp,0,100)/100,16);
-  R(h,'#345',20,571,126,6); R(h,'#5af',20,571,126*clamp(P.armor,0,100)/100,6);   // the thin blue bar is the armor vest
-  T('medkit x'+P.med,241,564,18,P.med?'#fd4':'#678'); T(touchUsed?'tap: open':'I: open',241,582,13,'#8ac');
-  const w=P.weapon, wn=inTank()?'TANK GUN':WP[w].name;
-  T(wn,399,576,Math.min(24,136/(wn.length*.6)|0),'#fd4');   // a long name gets smaller letters, so it stays in its box
-  T(melee()||inTank()?'-':P.reload>0?'RELOAD':P.mags[w]+' / '+P.res[w],557,576,24,'#fd4');
-  // the stars blink while the police cannot see me (the level is going down)
-  for(let i=0;i<6;i++)star(715+(i-2.5)*23,566,10,i<stars&&!(unseen>1&&time%.6<.3)?'#fd4':'#345');
-  T('$'+money,873,576,24,'#6d6');
+  h.drawImage(HUDBAR,0,504);
+  if(stars>hudSeen.stars)hudSeen.starT=time; hudSeen.stars=stars;
+  if(money!==hudSeen.cash){hudSeen.cashT=time;hudSeen.cash=money;}
+  // health: green, yellow under 60, red and blinking under 30. The thin blue bar is the armor vest.
+  const hp=clamp(P.hp,0,100), hc=hp>60?'#3c6':hp>30?'#eb3':time%.5<.25?'#f55':'#b22', hw=Math.ceil(129*hp/100), aw=110*clamp(P.armor,0,100)/100;
+  if(hw>0){R(h,hc,19,547,hw,16);h.drawImage(HUDTICKS,0,0,hw,16,19,547,hw,16);}
+  hudBig(Math.ceil(hp),152,536,2,hc,'right');
+  if(aw>0){R(h,'#5af',38,570,aw,8);R(h,'#bdf',38,570,aw,2);}
+  hudBig('MEDKIT X'+P.med,199,561,2,P.med?'#fd4':'#678','left'); hudBig(touchUsed?'TAP: OPEN':'I: OPEN',241,580,2,'#8ac');
+  const w=P.weapon, wn=inTank()?'TANK GUN':WP[w].name, wp=inTank()?HUDIC.tank:HUDWPIC[w];
+  h.drawImage(wp,Math.round(399-wp.width*1.5),Math.round(554-wp.height*1.5),wp.width*3,wp.height*3);
+  if(wn.length<12)hudBig(wn,399,581,2,'#fd4'); else T(wn,399,580,Math.min(16,136/(wn.length*.6)|0),'#fd4');   // a very long name gets thin letters, so it stays in its box
+  // ammo: in the gun / in the bag. The small bar is the magazine; it fills up in blue while I reload.
+  const gun=!melee()&&!inTank(), at=!gun?'-':P.reload>0?'RELOAD':P.mags[w]+'/'+P.res[w];
+  hudBig(at,557,gun?567:573,hudFit(at,3,138),gun&&!P.mags[w]&&!P.res[w]?'#f55':'#fd4');
+  if(gun){R(h,'#03060a',493,573,128,8);R(h,'#22313f',494,574,126,6);R(h,P.reload>0?'#5af':'#fd4',494,574,126*clamp(P.reload>0?1-P.reload:P.mags[w]/WP[w].cap,0,1),6);}
+  // the stars blink while the police cannot see me (the level is going down). Lit stars glow, a new star pops.
+  const lit=!(unseen>1&&time%.6<.3), sp=hudPop(hudSeen.starT,.5);
+  if(stars>0&&unseen<.3)R(h,time%.5<.25?'#f33':'#36f',643,538,144,3);
+  if(stars>0&&lit){h.globalAlpha=.55+.45*Math.sin(time*7);h.drawImage(HUDGLOW[Math.min(6,stars)],640,541);h.globalAlpha=1;}
+  h.drawImage(HUDSTARS[lit?Math.min(6,stars):0],640,541);
+  if(sp>0&&lit&&stars>0){const k=1+sp*.7;h.drawImage(HUDSTAR[1],635+stars*23-14*k,563-14*k,28*k,28*k);}
+  const ct='$'+money, cp=hudPop(hudSeen.cashT,.35);
+  hudBig(ct,873,574,hudFit(ct,3,138),cp>0?'#fff':'#6d6',0,1+cp*.25);
 
   // radar: the part of the city around me, north is up
   const RX=764, RY=8, RC=64, RS=3, sx0=clamp(Math.round(P.x-RC/2),0,N-RC), sy0=clamp(Math.round(P.y-RC/2),0,N-RC);
-  R(h,'#000',RX-4,RY-4,RC*RS+8,RC*RS+8); h.drawImage(mini,sx0,sy0,RC,RC,RX,RY,RC*RS,RC*RS);
-  const blip=(x,y,col,s,edge)=>{   // edge = keep it on the rim when it is outside the radar
+  h.drawImage(HUDRADAR,RX-4,RY-4); h.drawImage(mini,sx0,sy0,RC,RC,RX,RY,RC*RS,RC*RS); h.drawImage(HUDNORTH,RX+86,RY);
+  const blip=(x,y,col,s,edge)=>{   // edge = keep it on the rim when it is outside the radar. Big blips have cut corners.
     let px=(x-sx0)*RS, py=(y-sy0)*RS;
     if(px<0||py<0||px>RC*RS||py>RC*RS){if(!edge)return;px=clamp(px,3,RC*RS-3);py=clamp(py,3,RC*RS-3);}
-    R(h,'#000',RX+px-s-1,RY+py-s-1,s*2+2,s*2+2); R(h,col,RX+px-s,RY+py-s,s*2,s*2);
+    px=RX+Math.round(px); py=RY+Math.round(py);
+    if(s<3){R(h,'#000',px-s-1,py-s-1,s*2+2,s*2+2);R(h,col,px-s,py-s,s*2,s*2);return;}
+    R(h,'#000',px-s-1,py-s,s*2+2,s*2); R(h,'#000',px-s,py-s-1,s*2,s*2+2); R(h,col,px-s,py-s+1,s*2,s*2-2); R(h,col,px-s+1,py-s,s*2-2,s*2);
   };
   blip(SPOT.hospital[0],SPOT.hospital[1],'#f4f4f4',4); blip(SPOT.hospital[0],SPOT.hospital[1],'#d22',1);
   for(const p of picks)blip(p.x,p.y,p.k==='ammo'?'#fd3':p.k==='cash'?'#6d6':'#fff',1);
@@ -2282,12 +2757,13 @@ function hud(){
   // a helicopter that is low or on the ground: bigger, always on, with a blue (police) or red middle
   for(const e of [heli,air])if(e&&e.z<HLOW){blip(e.x,e.y,'#fff',5,true);blip(e.x,e.y,e===heli?'#36f':'#d22',2,true);}
   const mx=RX+(P.x-sx0)*RS, my=RY+(P.y-sy0)*RS;
-  h.strokeStyle='#fff'; h.lineWidth=2; h.beginPath(); h.moveTo(mx,my); h.lineTo(mx+dirX*12,my+dirY*12); h.stroke();
-  R(h,'#000',mx-4,my-4,8,8); R(h,'#fff',mx-3,my-3,6,6);
+  arrow(mx,my,Math.atan2(dirY,dirX)+Math.PI/2,'#fff',.55);   // me: a white arrow that points where I look
 
   if(state==='play'||state==='down'||state==='brief'||state==='pause'||state==='menu'||state==='map'){
-    T(jobText(),16,34,20,'#fd3','left');
-    T(clockText(),700,34,22,nightF()>.5?'#9cf':'#fff');
+    // the top line on a dark strip: what to do now (smaller letters when the line is long), and the clock with a sun or a moon
+    const jt=jobText(), nt=nightF()>.5;
+    if(jt){const js=Math.min(20,600/(jt.length*.6)|0);hudStrip(8,12,Math.min(616,jt.length*js*.6+18),30);T(jt,16,34,js,'#fd3','left');}
+    hudStrip(632,12,120,30); h.drawImage(nt?HUDIC.moon:HUDIC.sun,638,18,nt?16:18,18); hudBig(clockText(),744,37,3,nt?'#9cf':'#fff','right');
     if(state==='play'&&P.wet){
       if(P.car)T('THE CAR IS SINKING!  '+(touchUsed?'USE':'E')+': get out',380,160,24,'#f55');
       else{T(P.swim>12?'YOU ARE DROWNING - swim to the beach!':'SWIMMING - you get tired, go back to the beach',380,150,18,P.swim>12?'#f55':'#6cf');R(h,'#234',280,158,200,10);R(h,'#6cf',280,158,200*clamp(1-P.swim/12,0,1),10);}
@@ -2296,46 +2772,61 @@ function hud(){
     const m=ms[0];
     if(m&&isTarget(m.k)&&state==='play'){
       const d=Math.hypot(m.x-P.x,m.y-P.y);
-      arrow(380,92,Math.atan2(m.y-P.y,m.x-P.x)-P.a,MARKCOL[m.k]);
+      h.drawImage(HUDDISC,350,62); arrow(380,92,Math.atan2(m.y-P.y,m.x-P.x)-P.a,MARKCOL[m.k]);
       T(Math.round(d*2.5)+' m',380,132,18,'#fff');
     }
     if(stars>0&&state==='play'){
       // how to lose the police: nobody sees me = the stars go away
-      if(unseen<.3)T((stars>=6?'THE ARMY SEES YOU':'THE POLICE SEE YOU')+' - get out of sight',16,62,18,'#f55','left');
-      else{T(unseen>4?'HIDDEN - the stars are going away':'OUT OF SIGHT - stay hidden',16,62,18,'#6d6','left');R(h,'#234',16,70,200,8);R(h,'#6d6',16,70,200*clamp(unseen/4,0,1),8);}
+      if(unseen<.3){const t=(stars>=6?'THE ARMY SEES YOU':'THE POLICE SEE YOU')+' - get out of sight';hudStrip(8,45,t.length*10.8+18,26);T(t,16,64,18,'#f55','left');}
+      else{const t=unseen>4?'HIDDEN - the stars are going away':'OUT OF SIGHT - stay hidden';hudStrip(8,45,t.length*10.8+18,40);T(t,16,64,18,'#6d6','left');R(h,'#000',15,71,202,10);R(h,'#234',16,72,200,8);R(h,'#6d6',16,72,200*clamp(unseen/4,0,1),8);}
     }
-    if(job&&(job.type==='bank'||job.type==='jail')&&job.step===1){R(h,'#234',280,150,200,14);R(h,'#fd3',280,150,200*(1-job.t/(job.type==='bank'?5:4)),14);}
-    if(msgT>0&&state==='play')T(msg,380,180,26,'#fff');
+    if(job&&(job.type==='bank'||job.type==='jail')&&job.step===1){R(h,'#000',278,148,204,18);R(h,'#234',280,150,200,14);R(h,'#fd3',280,150,200*(1-job.t/(job.type==='bank'?5:4)),14);}
+    if(msgT>0&&state==='play'){
+      // "WANTED LEVEL ..." is an event: big pixel letters in red and blue that pop in. Other messages: white, on a strip.
+      if(msg.startsWith('WANTED LEVEL'))hudBig(msg,380,190,hudFit(msg,4,730),time%.4<.2?'#f55':'#6af',0,1+Math.max(0,msgT-2.3)*(msg.length>20?.5:2));
+      else hudHint(msg,180,26,'#fff');
+    }
     else if(state==='play'&&!banner){const q=lightHint();if(q){R(h,'rgba(0,0,0,.6)',10,161,740,28);T(q[0],380,181,18,MARKCOL[q[1]]);}}   // what the light next to me is for
     if(state==='play'&&time%.3<.2&&cars.some(c=>c.aim))T('TANK FIRE - MOVE!',380,214,26,'#f55');   // the whistle before a shell
     if(state==='play'){
       const c=P.car?null:nearestCar(), di=P.car?-1:doorAhead();
       if(P.car){
-        T(Math.round(Math.abs(P.car.v)*14)+' km/h',340,470,20,'#fff');
-        R(h,'#234',400,458,90,10); R(h,P.car.hp>2?'#6d6':'#f44',400,458,90*clamp(P.car.hp/5,0,1),10);   // how broken the car is
-        T('RADIO: '+(radio?RADIO[radio].name:'off')+(touchUsed?'':'   [Z]'),600,470,16,radio?'#fd3':'#8ac');
-        if(P.car.k.taxi&&!taxi&&!job&&!touchUsed&&time%6<3)T('T: taxi job',380,440,16,'#fd3');
+        hudStrip(258,449,478,30);
+        hudBig(Math.round(Math.abs(P.car.v)*14),318,473,3,'#fff','right'); T('km/h',324,470,15,'#8ac','left');
+        R(h,'#000',398,456,94,14); R(h,'#234',400,458,90,10); R(h,P.car.hp>2?'#6d6':'#f44',400,458,90*clamp(P.car.hp/5,0,1),10);   // how broken the car is
+        T('RADIO: '+(radio?RADIO[radio].name:'off')+(touchUsed?'':'   [Z]'),612,470,16,radio?'#fd3':'#8ac');
+        if(P.car.k.taxi&&!taxi&&!job&&!touchUsed&&time%6<3)hudHint('T: taxi job',440,16,'#fd3');
       }
-      if(banner){T(banner.text,380,240,52,banner.bad?'#f55':'#fd4');if(banner.sub)T(banner.sub,380,292,38,'#6d6');}
-      if(P.car&&!touchUsed&&time%8<4)T('E: get out',380,494,16,'#8ac');
-      if(atHeli()&&rideT<=0)T((touchUsed?'USE':'E')+': fly to the other helipad '+(rideFee()?'($100)':'(free)'),380,468,18,'#fd3');
-      else if(!P.car&&!air&&padAt(P.x,P.y)>=0)T('Helipad: wait here, a helicopter will come',380,468,16,'#8ac');
-      if(di>=0)T(touchUsed?'USE: door':'E: '+(doorAt.get(di).want?'close':'open')+' the door',380,494,18,'#fd3');
-      else if(indoors()&&near(SPOT.home[0],SPOT.home[1],1.3))T((touchUsed?'USE':'E')+': sleep until the morning',380,494,18,'#fd3');
-      else if(c)T(touchUsed?'USE: get in':'E: get in the '+(c.k.tank?'tank':'car'),380,494,18,'#fd3');
+      if(banner){
+        // a banner is an event: a dark band over the street, big pixel letters that pop in, the second line a moment later
+        if(banner!==hudSeen.ban){hudSeen.ban=banner;hudSeen.banT=time;}
+        const age=Math.max(0,time-hudSeen.banT), bc=banner.bad?'#f55':'#fd4';
+        R(h,'rgba(0,0,0,.55)',0,208,960,114); R(h,bc,0,208,960,3); R(h,bc,0,319,960,3);
+        hudBig(banner.text,480,274,hudFit(banner.text,8,900),age<.08?'#fff':bc,0,1+Math.max(0,.2-age)*1.25);
+        if(banner.sub&&age>.25)hudBig(banner.sub,480,311,hudFit(banner.sub,4,900),'#6d6',0,1+Math.max(0,.4-age)*2);
+      }
+      if(P.car&&!touchUsed&&time%8<4)hudHint('E: get out',494,16,'#8ac');
+      if(atHeli()&&rideT<=0)hudHint((touchUsed?'USE':'E')+': fly to the other helipad '+(rideFee()?'($100)':'(free)'),468,18,'#fd3');
+      else if(!P.car&&!air&&padAt(P.x,P.y)>=0)hudHint('Helipad: wait here, a helicopter will come',468,16,'#8ac');
+      if(di>=0)hudHint(touchUsed?'USE: door':'E: '+(doorAt.get(di).want?'close':'open')+' the door',494,18,'#fd3');
+      else if(indoors()&&near(SPOT.home[0],SPOT.home[1],1.3))hudHint((touchUsed?'USE':'E')+': sleep until the morning',494,18,'#fd3');
+      else if(c)hudHint(touchUsed?'USE: get in':'E: get in the '+(c.k.tank?'tank':'car'),494,18,'#fd3');
       if(touchUsed){
         if(stickId!==null){ring(stickOX,stickOY,70);ring(stickOX+stickX*70,stickOY+stickY*70,26);}
         else ring(150,400,70,P.car?'DRIVE':'MOVE');
         ring(850,400,62,'ATTACK'); ring(850,280,48,'USE'); ring(725,440,42,'GUN'); ring(725,345,38,'BAG'); ring(610,455,34,'MED');
       }
     }else if(state==='down'){
-      R(h,'rgba(0,0,0,.6)',0,0,960,504);
-      T(down.text,480,250,84,'#f44');
-      T(down.fine&&money?'It will cost you $'+Math.min(money,down.fine):'',480,310,24,'#fff');
+      // big letters that pop in on a dark band: red, or blue and red like a police light when I am arrested
+      R(h,'rgba(0,0,0,.6)',0,0,960,504); R(h,'rgba(0,0,0,.5)',0,212,960,160);
+      const dc=down.text==='ARRESTED'&&time%.6<.3?'#6af':'#f44';
+      R(h,dc,0,212,960,3); R(h,dc,0,369,960,3);
+      hudBig(down.text,480,312,hudFit(down.text,12,900),dc,0,1+clamp(down.t-2.8,0,.2)*2);
+      T(down.fine&&money?'It will cost you $'+Math.min(money,down.fine):'',480,352,24,'#fff');
     }else if(state==='map'){   // the whole city with everything worth knowing
-      R(h,'rgba(0,0,0,.85)',0,0,960,504);
+      R(h,'rgba(3,8,13,.92)',0,0,960,504);
       const MX=30, MY=22, MS=3.58;
-      R(h,'#000',MX-4,MY-4,N*MS+8,N*MS+8); h.drawImage(mini,MX,MY,N*MS,N*MS);
+      box(MX-7,MY-7,N*MS+14,N*MS+14); h.drawImage(mini,MX,MY,N*MS,N*MS); h.drawImage(HUDNORTH,MX+N*MS/2-10|0,MY);
       const dot=(x,y,col,sz,letter)=>{R(h,'#000',MX+x*MS-sz-2,MY+y*MS-sz-2,sz*2+4,sz*2+4);R(h,col,MX+x*MS-sz,MY+y*MS-sz,sz*2,sz*2);if(letter){h.font='bold 13px monospace';h.textAlign='center';h.fillStyle='#000';h.fillText(letter,MX+x*MS,MY+y*MS+5);}};
       const legend=[];
       const put=(x,y,col,letter,text)=>{dot(x,y,col,7,letter);legend.push([col,letter,text]);};
@@ -2352,51 +2843,46 @@ function hud(){
       for(const c of cops)if(!c.dead&&(c.gang||(stars>0&&c.alert)))dot(c.x,c.y,c.gang?'#f80':'#f33',3);
       if(cops.some(c=>c.gang))legend.push(['#f80','','Orange: the gang']);
       legend.push(['#fd3','','Yellow: where to go now']);
-      dot(P.x,P.y,'#fff',5); h.strokeStyle='#fff'; h.lineWidth=3; h.beginPath(); h.moveTo(MX+P.x*MS,MY+P.y*MS); h.lineTo(MX+P.x*MS+dirX*16,MY+P.y*MS+dirY*16); h.stroke();
+      arrow(MX+P.x*MS,MY+P.y*MS,Math.atan2(dirY,dirX)+Math.PI/2,'#fff',.8);   // me
       legend.push(['#fff','','White: you']);
-      T('CITY MAP',730,60,34,'#fd4');
-      legend.forEach((l,i)=>{const y=96+(i*Math.min(32,374/legend.length)|0);R(h,'#000',528,y-2,24,24);R(h,l[0],530,y,20,20);if(l[1]){h.font='bold 15px monospace';h.textAlign='center';h.fillStyle='#000';h.fillText(l[1],540,y+16);}T(l[2],562,y+17,15,'#fff','left');});
-      T(touchUsed?'tap to go back':'M or ESC: back to the game',730,484,16,'#8ac');
+      // the list on the right: a panel with a head, one row for every kind of place
+      box(508,14,440,476); R(h,'#16283a',511,17,434,52); R(h,'#2a425a',511,69,434,1);
+      hudBig('CITY MAP',728,58,4,'#fd4');
+      legend.forEach((l,i)=>{const y=84+(i*Math.min(30,374/legend.length)|0);R(h,'#000',528,y-2,24,24);R(h,l[0],530,y,20,20);R(h,'rgba(255,255,255,.4)',530,y,20,3);if(l[1]){h.font='bold 15px monospace';h.textAlign='center';h.fillStyle='#000';h.fillText(l[1],540,y+16);}T(l[2],562,y+16,15,'#fff','left');});
+      R(h,'#2a425a',511,463,434,1); T(touchUsed?'tap to go back':'M or ESC: back to the game',728,482,16,'#8ac');
     }else if(state==='menu'){   // the bag or the shop: a list of rows, the chosen one is yellow
       const rows=menuRows();
-      R(h,'rgba(0,0,0,.7)',0,0,960,504); box(150,84,660,400);
-      T(menu.title,480,114,30,'#fd4'); T('$'+money,780,114,22,'#6d6','right');
-      rows.forEach((r,i)=>{
-        const y=ROW0+i*ROWH, c=i===menu.sel?'#fd4':r.on?'#fff':'#789';
-        if(i===menu.sel)R(h,'#24384c',166,y,628,ROWH-2);
-        T(r.text,184,y+18,18,c,'left'); T(r.right||'',776,y+18,18,r.on?'#6d6':c,'right');
-      });
+      // a panel with a head (what it is, my cash), a small picture on every row, a line of help at the foot
+      R(h,'rgba(0,0,0,.7)',0,0,960,504); box(150,84,660,400); R(h,'#16283a',153,87,654,33); R(h,'#2a425a',153,120,654,1); R(h,'#2a425a',153,453,654,1);
+      const hi=menu.shop?HUDWPIC[0]:HUDIC.bag, mt='$'+money;
+      h.drawImage(hi,168,Math.round(104-hi.height*1.5),hi.width*3,hi.height*3);
+      hudBig(menu.title,480,114,3,'#fd4'); hudBig(mt,792,111,2,'#6d6','right'); h.drawImage(HUDIC.coin,770-mt.length*12,94,18,18);
+      rows.forEach((r,i)=>h.drawImage(hudRow(r,i%2,i===menu.sel),156,ROW0+i*ROWH));
       T(touchUsed?'tap a row to choose it. Tap beside the list to leave':'up / down: choose     ENTER: '+(menu.shop?'buy':'use')+'     ESC: leave',480,472,16,'#8ac');
     }else if(state==='pause'){
       R(h,'rgba(0,0,0,.6)',0,0,960,504);
-      T('PAUSED',380,230,72,'#fd4');
-      T('Click the game or press ENTER to go on',380,290,22,'#fff');
-      T('ESC: back to the title screen',380,324,18,'#8ac');
+      R(h,'rgba(0,0,0,.5)',0,150,752,196); R(h,'#fd4',0,150,752,3); R(h,'#fd4',0,343,752,3);
+      hudBig('PAUSED',380,250,12,'#fd4');
+      T('Click the game or press ENTER to go on',380,292,22,'#fff');
+      T('ESC: back to the title screen',380,326,18,'#8ac');
       lightLegend();
     }else{   // the mission card: what to do, in short steps
-      R(h,'rgba(0,0,0,.7)',0,0,960,504); box(130,96,700,330);
-      T('MISSION: '+brief.name,480,148,38,'#fd4');
-      T(brief.from.name+':  "'+brief.from.says+'"',480,182,17,MARKCOL[brief.from.k]);
-      brief.how.forEach((l,i)=>T((i+1)+'. '+l,160,232+i*36,19,'#fff','left'));
-      T('Pay: $'+brief.pay,480,356,24,'#6d6');
-      T(touchUsed?'TAP to start':'ENTER or SPACE to start',480,396,22,'#5cf');
+      // a wide card: a head with the name, who gives the job, numbered steps, the pay
+      R(h,'rgba(0,0,0,.7)',0,0,960,504); box(70,84,820,350); R(h,'#16283a',73,87,814,74); R(h,'#2a425a',73,161,814,1); R(h,'#2a425a',73,332,814,1);
+      hudBig('MISSION',480,109,2,'#8ac'); hudBig(brief.name,480,152,hudFit(brief.name,5,780),'#fd4');
+      T(brief.from.name+':  "'+brief.from.says+'"',480,190,17,MARKCOL[brief.from.k]);
+      const gap=Math.min(36,108/brief.how.length), fs=Math.min(19,700/(Math.max(...brief.how.map(l=>l.length))*.6)|0);
+      brief.how.forEach((l,i)=>{const y=234+i*gap;R(h,'#03060a',108,y-20,28,28);R(h,'#2b4a68',110,y-18,24,24);hudBig(i+1,122,y+1,2,'#fd4');T(l,150,y,fs,'#fff','left');});
+      h.drawImage(HUDIC.coin,408-String(brief.pay).length*9,346,27,27); hudBig('PAY: $'+brief.pay,494,370,3,'#6d6');
+      h.globalAlpha=.6+.4*Math.abs(Math.sin(time*3)); T(touchUsed?'TAP to start':'ENTER or SPACE to start',480,412,22,'#5cf'); h.globalAlpha=1;
     }
   }else{
     R(h,'rgba(0,0,0,.6)',0,0,960,504);
-    T('BLACK MASK',380,96,84,'#fd4');
-    T('A big sunny city by the sea. Take cars, do missions, earn cash.',380,138,19,'#8ac');
-    T('W A S D or arrows : walk or drive',380,180,19,'#fff');
-    T('E : open a door, get in or out of a car',380,206,19,'#fff');
-    T('SPACE : attack    Q : next weapon    R : reload    I : bag    H : medkit',380,232,17,'#fff');
-    T('MOUSE : click the game, then move it to look around. Left button shoots.',380,256,17,'#6d6');
-    T('M : city map    Z : car radio    G : horn    T : taxi job    N : sound',380,280,17,'#fff');
-    T('Follow the arrow to a mission light. Then go to the yellow lights.',380,312,17,'#5cf');
-    T('If people see a crime, they call the police.',380,344,18,'#f93');
-    T('Lose the police: get out of their sight. Hide in a house or drive away.',380,368,17,'#f93');
-    T('You start with only your fists. Buy weapons in the gun shop.',380,394,17,'#6d6');
-    T(touchUsed?'TAP to start':'ENTER to start',380,438,36,'#fd4');
+    if(!hudTitleKept)hudTitleKept=hudTitlePic();
+    h.drawImage(hudTitleKept,0,0);
+    h.globalAlpha=.78+.22*Math.sin(time*5); hudBig(touchUsed?'TAP TO START':'ENTER TO START',380,453,4,'#fd4'); h.globalAlpha=1;   // it pulses
     lightLegend();
-    if(best)T('Most cash so far: $'+best,380,470,20,'#8ac');
+    if(best)T('Most cash so far: $'+best,380,488,19,'#8ac');
   }
 }
 

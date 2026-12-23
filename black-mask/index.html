@@ -58,6 +58,55 @@ function tex(size,draw,kind){
 }
 function tint(im,col){return spr(im.width,im.height,x=>{x.drawImage(im,0,0);x.globalCompositeOperation='source-atop';x.fillStyle=col;x.fillRect(0,0,im.width,im.height);});}
 function flip(im){return spr(im.width,im.height,x=>{x.translate(im.width,0);x.scale(-1,1);x.drawImage(im,0,0);});}
+// help for the pictures of people, cars and things. Colours: mix two of them (f = 0..1), make one lighter or darker
+const hex3=c=>{c=c.slice(1);if(c.length===3)c=c[0]+c[0]+c[1]+c[1]+c[2]+c[2];const n=parseInt(c,16);return[n>>16,n>>8&255,n&255];};
+const cMix=(a,b,f)=>{const p=hex3(a),q=hex3(b);return'#'+p.map((v,i)=>Math.round(v+(q[i]-v)*f).toString(16).padStart(2,'0')).join('');};
+const cLite=(c,f)=>cMix(c,'#ffffff',f), cDark=(c,f)=>cMix(c,'#000000',f);
+// a filled oval (cx, cy = its middle) and a shape with slanted sides (from x0..x1 in row y0 to x2..x3 in row y1)
+function oval(x,c,cx,cy,rx,ry){x.fillStyle=c;for(let j=-ry;j<=ry;j++){const w=Math.round(rx*Math.sqrt(1-(j/(ry+.5))**2));x.fillRect(cx-w,cy+j,w*2+1,1);}}
+function slope(x,c,x0,x1,y0,x2,x3,y1){x.fillStyle=c;for(let y=y0;y<=y1;y++){const f=y1>y0?(y-y0)/(y1-y0):0,a=Math.round(x0+(x2-x0)*f);x.fillRect(a,y,Math.round(x1+(x3-x1)*f)-a+1,1);}}
+// a dark line around everything that is drawn so far, in a dark shade of the colour next to it: the picture stands out from any background
+function ink(x,w,hh){
+  const d=x.getImageData(0,0,w,hh), a=d.data, o=new Uint8ClampedArray(a);
+  for(let py=0;py<hh;py++)for(let px=0;px<w;px++){
+    const i=(py*w+px)*4;
+    if(a[i+3]>160)continue;
+    for(const [u,v] of [[0,1],[-1,0],[1,0],[0,-1]]){
+      const qx=px+u, qy=py+v, j=(qy*w+qx)*4;
+      if(qx<0||qy<0||qx>=w||qy>=hh||a[j+3]<=160)continue;
+      o[i]=a[j]*.28;o[i+1]=a[j+1]*.26;o[i+2]=a[j+2]*.34;o[i+3]=255;break;
+    }
+  }
+  d.data.set(o);x.putImageData(d,0,0);
+}
+// a picture with that line. over = what is drawn after the line: light, fire, and (under everything) the shadow on the ground
+function art(w,hh,draw,over){
+  const t=spr(w,hh,x=>{draw(x);ink(x,w,hh);});
+  return spr(w,hh,x=>{x.drawImage(t,0,0);if(over)over(x);});
+}
+function under(x,draw){x.globalCompositeOperation='destination-over';draw(x);x.globalCompositeOperation='source-over';}
+// the same picture at half the size: far away the big one would lose thin lines and flicker.
+// SMALL keeps the small copy of a picture ({lo, lim}). Nothing is written on the picture itself, that keeps drawing fast.
+const SMALL=new Map();
+function half(im){
+  const w=im.width>>1, hh=im.height>>1;
+  if(w<6||hh<6)return im;
+  const s=im.getContext('2d').getImageData(0,0,w*2,hh*2).data;
+  const lo=spr(w,hh,x=>{
+    const d=x.createImageData(w,hh), o=d.data;
+    for(let y=0;y<hh;y++)for(let px=0;px<w;px++){
+      let r=0,gg=0,b=0,al=0,n=0;
+      for(let k=0;k<4;k++){const j=((y*2+(k>>1))*w*2+px*2+(k&1))*4, q=s[j+3];al+=q;if(q>160)n++;r+=s[j]*q;gg+=s[j+1]*q;b+=s[j+2]*q;}
+      const i=(y*w+px)*4;
+      if(!al)continue;
+      o[i]=r/al;o[i+1]=gg/al;o[i+2]=b/al;o[i+3]=n>=2?255:n?0:al/4;   // an edge stays sharp, a soft shadow stays soft
+    }
+    x.putImageData(d,0,0);
+  });
+  SMALL.set(im,{lo,lim:im.height*.6});   // lim: below this height on the screen the small copy is used
+  return im;
+}
+const lods=im=>{half(im);const s=SMALL.get(im);if(s)half(s.lo);return im;};
 
 // helpers for the pictures of walls and floors
 // hsh = a fixed "random" number from 0 to 1 for a place. A picture is the same every time, and rnd() is left alone: the city is built with it
@@ -438,65 +487,250 @@ const noGuns=()=>({weapon:FISTS,own:WP.map((k,w)=>w===FISTS?1:0),mags:WP.map(()=
 
 // me: seen from behind, black clothes and a balaclava. k = the weapon in my hand (one of WP)
 function playerImg(k,step,attack){
-  return spr(28,40,x=>{
-    const J='#17171c', J2='#2a2a32', PT='#101015', GL='#000', SH='#5a5a62';
-    const l1=step===1?2:0, l2=step===2?2:0, a1=step===1?1:0, a2=step===2?1:0;
-    R(x,'rgba(0,0,0,.35)',7,38,14,2);
-    R(x,PT,10,25,4,12-l1);R(x,SH,10,37-l1,4,2);R(x,PT,15,25,4,12-l2);R(x,SH,15,37-l2,4,2);
-    R(x,J,9,12,10,13);R(x,J2,9,12,1,13);R(x,J2,18,12,1,13);R(x,J2,13,14,2,9);R(x,'#3a3a44',9,23,10,2);
-    R(x,'#0b0b0e',11,4,6,8);R(x,'#34343e',11,4,6,1);R(x,'#34343e',11,5,1,5);R(x,'#1c1c22',12,11,4,1);
-    R(x,J,6,13+a1,3,10);R(x,GL,6,23+a1,3,2);
-    const L=k.look;
+  const J='#1c1c25', J2='#30303d', J3='#0d0d12', RIM='#52526a', PT='#15151c', PT2='#262633', GL='#060608', M='#0c0c11';
+  const s1=step===1, s2=step===2, a1=s1?2:s2?-2:0, L=k.look, up=attack?2:0, C=k.col||'#888', C2=cLite(C,.25), C3=cDark(C,.4);
+  return art(42,60,x=>{
+    const leg=(lx,air,out)=>{
+      const n=air?11:14;
+      R(x,PT,lx,40,6,n);R(x,PT2,lx,40,1,n);R(x,'#0a0a0e',lx+5,40,1,n);
+      R(x,'#09090c',lx+out,39+n,7,3);R(x,'#34343f',lx+out,39+n,2,1);R(x,'#5c5c68',lx+out,42+n,7,1);   // boots with pale soles
+    };
+    R(x,PT,14,37,14,3);leg(14,s1,-1);leg(22,s2,0);
+    // the jacket: light on the left shoulder, a seam down the back, a pale mask as a sign
+    R(x,J,12,18,18,3);R(x,J,13,21,16,13);R(x,J,14,34,14,3);
+    R(x,RIM,13,18,6,1);R(x,J2,13,19,1,14);R(x,J3,26,21,3,13);R(x,J2,15,22,12,1);R(x,J3,20,23,2,11);
+    R(x,J2,14,34,14,1);for(let i=15;i<28;i+=2)R(x,J3,i,35,1,2);
+    R(x,'#a9a9bb',17,25,8,3);R(x,'#a9a9bb',18,28,2,1);R(x,'#a9a9bb',22,28,2,1);R(x,J,18,26,2,1);R(x,J,22,26,2,1);
+    R(x,J2,15,16,12,2);R(x,RIM,15,16,5,1);
+    // the head in the mask
+    R(x,M,16,4,10,10);R(x,M,17,3,8,13);R(x,'#3a3a48',17,4,5,1);R(x,'#262630',16,5,1,7);R(x,'#000',24,5,2,9);R(x,'#22222b',17,13,8,1);
+    // left arm
+    R(x,J,9,19,4,15+a1);R(x,J2,9,19,1,14+a1);R(x,J3,12,21,1,13+a1);R(x,J2,9,33+a1,4,1);R(x,GL,9,34+a1,4,3);
     if(!k.melee){
-      const up=attack?1:0;   // the arm is bent forward with the gun next to the shoulder
-      R(x,J,19,13,3,6);R(x,J,20,15-up,3,4);R(x,GL,21,12-up,2,3);
-      if(L==='tube'){R(x,k.col,18,1-up,6,17);R(x,'#2c3820',18,1-up,6,2);R(x,'#2c3820',18,16-up,6,2);R(x,'#62754a',19,3-up,1,13);R(x,GL,22,10-up,2,3);}   // a thick tube on the shoulder
-      else if(L==='mg'){R(x,k.col,20,1-up,4,12);R(x,'#111',21,0,2,2);R(x,'#3d5a2e',24,7-up,2,4);R(x,'#33333a',21,13-up,2,4);}   // long and dark, with a box of bullets on the side
-      else if(L==='long'){R(x,k.col,20,2-up,4,11);R(x,'#55555e',21,0,2,4);R(x,'#33333a',21,13-up,2,4);}
-      else if(L==='smg'){R(x,k.col,20,5-up,4,8);R(x,'#33333a',21,13-up,2,4);}
-      else{R(x,k.col,21,8-up,2,5);R(x,'#77777f',21,12-up,3,2);}
-      if(attack){R(x,'#ff7',19,1,6,5);R(x,'#fff',21,2,2,3);if(L==='tube')R(x,'#ff7',19,18,4,3);}
+      // the arm is bent, the gun is up next to the shoulder
+      R(x,J,29,19,4,9);R(x,J3,32,19,1,9);R(x,J,31,21-up,4,7);R(x,J3,34,21-up,1,7);R(x,J2,31,21-up,1,6);
+      if(L==='tube'){   // a thick tube on the shoulder
+        R(x,C,28,1-up,8,26);R(x,C2,29,4-up,2,19);R(x,C3,34,4-up,2,19);R(x,'#2c3820',28,1-up,8,3);R(x,'#2c3820',28,24-up,8,3);R(x,'#111116',36,9-up,2,5);
+        R(x,GL,33,15-up,4,4);
+      }else{
+        if(L==='mg'){R(x,C,30,3-up,6,15);R(x,C2,30,3-up,1,15);R(x,'#0c0c10',32,0,2,4);R(x,'#3d5a2e',36,9-up,4,7);R(x,'#56803f',36,9-up,4,1);R(x,'#444450',31,6-up,4,1);}   // long and dark, with a box of bullets on the side
+        else if(L==='long'){
+          R(x,C,31,4-up,4,14);R(x,C2,31,4-up,1,14);R(x,'#55555e',32,0,2,5);
+          if(k.wide){R(x,C2,31,8-up,4,4);R(x,'#55555e',34,1,1,6);}else{R(x,'#0c0c10',35,6-up,2,7);R(x,'#7ac',35,6-up,2,1);}   // shotgun: a pump. Rifle: a scope
+        }
+        else if(L==='smg'){R(x,C,31,7-up,5,11);R(x,C2,31,7-up,1,11);R(x,'#22222a',32,3-up,2,4);R(x,'#2a2a32',36,10-up,2,6);}
+        else{R(x,C,32,9-up,3,9);R(x,C3,34,9-up,1,9);R(x,C2,32,9-up,1,2);R(x,C3,32,21-up,3,2);}
+        R(x,GL,31,17-up,4,4);R(x,'#2a2a34',31,17-up,1,3);
+      }
     }else if(attack){
-      R(x,J,19,13,5,3);R(x,GL,24,13,2,3);
-      if(L==='knife'){R(x,'#e8e8f0',26,8,1,6);R(x,'#666',25,13,3,1);}
-      if(L==='bat'){R(x,'#b88a4a',25,7,2,6);R(x,'#c89a5a',24,0,3,8);}
+      // the arm goes out to hit
+      seg(x,J,29,20,34,15,4);R(x,J3,31,22,5,1);R(x,GL,35,12,5,5);R(x,'#2a2a34',35,12,2,1);
+      if(L==='knife'){R(x,'#e8e8f0',37,3,2,9);R(x,'#9a9aa6',38,4,1,8);R(x,'#666',36,11,4,1);}
+      if(L==='bat'){seg(x,'#b88a4a',37,10,38,7,2);seg(x,'#c89a5a',37,6,39,0,3);R(x,'#e0b878',37,1,1,5);}
     }else{
-      R(x,J,19,13+a2,3,10);R(x,GL,19,23+a2,3,2);
-      if(L==='knife')R(x,'#d8d8e0',22,22+a2,1,6);
-      if(L==='bat'){R(x,'#b88a4a',22,20+a2,2,6);R(x,'#c89a5a',22,26+a2,3,9);}
+      R(x,J,29,19,4,15-a1);R(x,J3,32,19,1,14-a1);R(x,J2,29,33-a1,4,1);R(x,GL,29,34-a1,4,3);
+      if(L==='knife'){R(x,'#666',29,37-a1,4,1);R(x,'#d8d8e0',30,38-a1,2,8);R(x,'#9a9aa6',31,38-a1,1,7);}
+      if(L==='bat'){R(x,'#b88a4a',30,37-a1,2,5);R(x,'#c89a5a',29,42-a1,4,13);R(x,'#e0b878',29,42-a1,1,12);}
     }
+  },x=>{
+    if(attack&&!k.melee){spark(x,33,L==='tube'?3:L==='pistol'?7:5,L==='smg'||L==='pistol'?6:8);if(L==='tube')spark(x,32,29,5);}
+    feetShadow(x);
   });
 }
 const PL=WP.map(k=>({walk:[0,1,2].map(s=>playerImg(k,s,false)),atk:playerImg(k,0,true)}));
-
-// other people: seen from the front. k = colours. Police have a cap or a helmet, the rest have hair.
-// pose 0 = walking, 1 = aiming, 2 = shooting, 3 = on the phone
-function personImg(k,pose,step,back){
-  return spr(28,40,x=>{
-    const l1=step===1?2:0, l2=step===2?2:0, a1=step===1?1:0, a2=step===2?1:0;
-    R(x,'rgba(0,0,0,.35)',7,38,14,2);
-    R(x,k.legs,10,25,4,12-l1);R(x,'#111',10,37-l1,4,2);R(x,k.legs,15,25,4,12-l2);R(x,'#111',15,37-l2,4,2);
-    R(x,k.body,9,12,10,13);R(x,k.dark,13,12,2,11);
-    if(!k.hair){if(!k.army)R(x,'#fd3',16,14,2,2);R(x,'#111',9,23,10,2);R(x,'#cc3',13,23,2,2);}   // a soldier has no police badge
-    R(x,k.skin,11,6,6,6);
-    if(back){R(x,k.hair||k.hat,11,6,6,4);R(x,k.body,16,14,2,2);R(x,k.dark,13,12,2,11);}   // from behind: no face, no badge
-    else{R(x,'#111',12,8,1,1);R(x,'#111',15,8,1,1);}
-    if(k.hair){R(x,k.hair,10,3,8,4);R(x,k.hair,10,6,1,3);R(x,k.hair,17,6,1,3);}
-    else if(k.helmet){R(x,k.hat,10,2,8,6);if(k.army)R(x,k.dark,10,7,8,1);else R(x,'#7ac',11,7,6,2);}   // SWAT: a visor. Soldier: an open helmet
-    else{R(x,k.hat,10,3,8,3);R(x,'#111',9,6,10,1);R(x,'#fd3',13,4,2,1);}
-    if(pose===3){
-      R(x,k.body,6,13,3,9);R(x,k.skin,6,22,3,2);R(x,k.body,19,9,3,7);R(x,k.skin,18,7,2,3);R(x,'#222',17,5,2,5);
-    }else if(pose){   // aiming at me: both hands in front, the gun points at the camera
-      R(x,k.body,7,13,4,4);R(x,k.body,17,13,4,4);R(x,k.body,10,15,8,4);R(x,k.skin,12,16,4,3);R(x,'#222',13,15,2,4);R(x,'#000',13,16,2,2);
-      if(pose===2){R(x,'#ff7',11,13,6,7);R(x,'#fff',13,15,2,3);}
-    }else{
-      R(x,k.body,6,13+a1,3,9);R(x,k.skin,6,22+a1,3,2);R(x,k.body,19,13+a2,3,9);R(x,k.skin,19,22+a2,3,2);
-      if(!k.hair||k.gun)R(x,'#222',20,24+a2,1,3);
+// what I see of myself in a room: my arm, my hand in a glove and the weapon, from my own eyes (56 x 84, drawn in the bottom right corner).
+// mx, my = where the fire comes out of a gun
+function fpImg(k){
+  const L=k.look, C=k.col||'#888', C2=cLite(C,.28), C3=cDark(C,.45), GL='#0a0a0d', GH='#2c2c38';
+  const fist=()=>{   // the glove: four knuckles and a thumb
+    R(x0,GL,16,50,20,14);R(x0,GL,17,49,18,16);for(const px of [17,22,27,32])R(x0,GH,px,50,3,2);R(x0,GL,13,54,5,8);R(x0,GH,13,54,2,3);R(x0,'#000',17,58,18,1);
+  };
+  let x0, mx=27, my=24;
+  const im=art(56,84,x=>{
+    x0=x;
+    slope(x,'#1c1c25',19,37,62,24,50,83);slope(x,'#30303d',19,21,62,24,26,83);slope(x,'#0d0d12',34,37,62,46,50,83);R(x,'#30303d',19,62,19,2);
+    if(L==='knife'){slope(x,'#d8d8e0',27,28,8,23,30,47);slope(x,'#fff',27,27,10,23,24,47);slope(x,'#9a9aa6',28,28,10,29,30,47);R(x,'#55555f',18,47,17,3);R(x,'#8a8a94',18,47,17,1);fist();}
+    else if(L==='bat'){slope(x,'#c89a5a',22,31,1,24,29,50);slope(x,'#e0b878',22,24,1,24,25,50);slope(x,'#a07840',29,31,1,28,29,50);R(x,'#c89a5a',23,0,8,1);R(x,'#6a4a28',24,44,6,6);fist();}
+    else if(L==='fist'){fist();R(x,GH,17,49,18,1);}
+    else if(L==='tube'){   // a thick tube on my shoulder
+      mx=31;my=6;
+      slope(x,C,25,37,4,17,45,60);slope(x,C2,26,29,4,19,24,60);slope(x,C3,35,37,4,39,45,60);
+      R(x,'#2c3820',25,4,13,3);slope(x,'#2c3820',21,41,30,20,42,33);R(x,'#2c3820',17,57,29,4);oval(x,'#0c0c10',31,5,4,1);
+      R(x,'#111116',12,30,7,10);R(x,'#7ac',13,31,5,2);R(x,GL,14,46,8,12);R(x,GH,14,46,3,2);
+    }
+    else{
+      if(L==='mg'){
+        mx=27;my=8;
+        slope(x,C,24,30,8,18,36,54);slope(x,C2,24,25,8,18,21,54);slope(x,C3,29,30,8,33,36,54);
+        for(let i=0;i<5;i++)R(x,'#000',26,12+i*5,3,2);R(x,C3,25,6,5,3);R(x,'#55555f',20,34,15,2);
+        R(x,'#3d5a2e',37,38,13,15);R(x,'#56803f',37,38,13,2);R(x,'#2a4020',47,40,3,13);for(let i=0;i<3;i++)R(x,'#fd3',34+i*2,36-i,2,3);
+      }else if(L==='long'){
+        mx=27;my=4;
+        slope(x,C,25,29,6,19,35,54);slope(x,C2,25,25,6,19,21,54);slope(x,C3,29,29,6,33,35,54);
+        if(k.wide){slope(x,'#55555e',25,29,4,23,31,26);slope(x,'#8a8a94',25,25,4,23,24,26);slope(x,C2,22,32,30,20,34,42);for(let i=0;i<4;i++)R(x,C3,21,31+i*3,13,1);}   // shotgun: a grey barrel and a pump
+        else{R(x,'#0c0c10',23,28,9,18);R(x,'#2a2a34',23,28,2,18);R(x,'#7ac',24,43,7,3);R(x,'#c4e4f6',25,43,2,1);R(x,'#55555e',26,4,3,3);}   // rifle: a scope
+      }else if(L==='smg'){
+        mx=27;my=20;
+        slope(x,C,23,31,22,19,35,54);slope(x,C2,23,24,22,19,21,54);slope(x,C3,30,31,22,33,35,54);
+        R(x,'#22222a',26,18,3,5);for(let i=0;i<3;i++){R(x,'#000',24,26+i*5,2,2);R(x,'#000',29,26+i*5,2,2);}R(x,'#2a2a32',8,42,12,5);R(x,'#44444e',8,42,12,1);
+      }else{
+        mx=27;my=26;
+        slope(x,C,23,31,28,20,34,54);slope(x,C2,23,24,28,20,22,54);slope(x,C3,30,31,28,32,34,54);
+        R(x,C3,26,26,3,3);R(x,C3,20,46,15,4);R(x,'#000',26,46,3,2);R(x,C3,30,34,2,6);
+      }
+      fist();
     }
   });
+  return{im,mx,my};
 }
-function personDown(k){return spr(36,10,x=>{R(x,'rgba(0,0,0,.3)',1,8,34,2);R(x,k.legs,0,4,10,5);R(x,k.body,9,3,18,6);R(x,k.skin,27,3,5,5);R(x,k.hair||k.hat,31,2,3,7);});}
-const people=k=>{const walk=[0,1,2].map(s=>personImg(k,0,s));return{walk,back:[0,1,2].map(s=>personImg(k,0,s,true)),aim:personImg(k,1,0),fire:personImg(k,2,0),call:personImg(k,3,0),hurt:tint(walk[0],'rgba(255,255,255,.7)'),down:personDown(k)};};
+const FPW=WP.map(fpImg), FPF=spr(28,28,x=>spark(x,14,14,13));
+
+// a thick line from x0,y0 to x1,y1, made of squares of t x t
+function seg(x,c,x0,y0,x1,y1,t){x.fillStyle=c;const n=Math.max(Math.abs(x1-x0),Math.abs(y1-y0))||1;for(let i=0;i<=n;i++)x.fillRect(Math.round(x0+(x1-x0)*i/n),Math.round(y0+(y1-y0)*i/n),t||1,t||1);}
+// a small star of fire: the flash of a gun, a bullet that hits. r = how far its points reach
+function spark(x,cx,cy,r){
+  const m=Math.max(1,Math.round(r*.55)), q=Math.max(1,m>>1);
+  R(x,'#f70',cx-r,cy-1,r*2,2);R(x,'#f70',cx-1,cy-r,2,r*2);
+  seg(x,'#f90',cx-m-1,cy-m-1,cx+m,cy+m,1);seg(x,'#f90',cx-m-1,cy+m,cx+m,cy-m-1,1);
+  for(let i=1;i<=m;i++)R(x,'#fd4',cx-i,cy-(m+1-i),i*2,(m+1-i)*2);
+  R(x,'#fff',cx-q,cy-q,q*2,q*2);
+}
+// the soft shadow under somebody who stands (the pictures of people are 42 x 60)
+function feetShadow(x){under(x,x=>{R(x,'rgba(0,0,0,.3)',10,56,22,3);R(x,'rgba(0,0,0,.3)',13,55,16,5);});}
+// other people: seen from the front. k = colours. Police have a cap or a helmet, the rest have hair.
+// pose 0 = walking, 1 = aiming, 2 = shooting, 3 = on the phone
+// More keys of k, all optional: cut = hair cut (long, bald, cap, bun, afro), top = clothes (open, tee, suit, dress, hood),
+// low = 'shorts', shoe, in = colour of the shirt under an open jacket, beard, gun = a gun in the hand and dark glasses
+function personImg(k,pose,step,back){
+  const B=k.body, D=k.dark, BL=cLite(B,.22), BD=cMix(B,D,.65), LG=k.top==='dress'?B:k.legs, LD=cDark(LG,.35), LL=cLite(LG,.16), LM=cMix(LG,LD,.45);
+  const SK=k.skin, SD=cDark(SK,.2), HR=k.hair||k.hat, HL=cLite(HR,.2), HD=cDark(HR,.35);
+  const uni=!k.hair, swat=k.helmet&&!k.army, GUN='#17171c', SH=k.shoe||(k.army?'#4a3a24':'#15151a'), SHL=cLite(SH,.3);
+  const HAND=swat?'#111116':SK, cut=k.cut, top=k.top, bare=top==='tee'||top==='dress';
+  const s1=step===1, s2=step===2, a1=s1?2:s2?-2:0;
+  return art(42,60,x=>{
+    // legs: a foot in the air makes its leg shorter
+    const leg=(lx,up,out)=>{
+      const n=up?11:14, t=k.low||top==='dress'?5:n;
+      R(x,up?LM:LG,lx,40,6,t);R(x,LL,lx,40,1,t);R(x,LD,lx+5,40,1,t);
+      if(t<n){R(x,up?SD:SK,lx+1,40+t,4,n-t);R(x,SD,lx+4,40+t,1,n-t);}
+      R(x,SH,lx+out,40+n,7,3);R(x,SHL,lx+out+1,40+n,3,1);
+      if(swat)R(x,'#111116',lx,46,6,3);                                   // knee pads
+      if(k.army){R(x,D,lx+1,42,3,2);R(x,BL,lx+2,48,3,2);}                 // camouflage
+    };
+    R(x,LG,14,37,14,3);R(x,LD,20,39,2,1);
+    leg(14,s1,-1);leg(22,s2,0);
+    if(top==='dress'){slope(x,B,14,27,37,12,29,46);slope(x,BD,25,27,37,26,29,46);R(x,BL,14,38,1,8);}
+    // body
+    R(x,B,12,18,18,3);R(x,B,14,21,14,16);R(x,BL,13,18,7,1);
+    R(x,BL,14,21,1,14);R(x,BD,25,21,3,16);
+    if(!back)R(x,SD,18,16,6,3);
+    if(uni&&!k.helmet){   // an officer: tie, badge, shoulder marks, belt with a holster
+      if(!back){R(x,BL,17,18,3,2);R(x,BL,22,18,3,2);R(x,k.hat,20,19,2,9);R(x,'#fd3',23,22,3,3);R(x,'#b82',24,23,1,1);R(x,BD,16,23,3,1);}
+      else R(x,BD,20,19,1,15);
+      R(x,k.hat,12,18,3,2);R(x,k.hat,27,18,3,2);
+      R(x,'#111116',14,34,14,3);if(!back)R(x,'#fd3',19,34,4,3);
+    }else if(swat){       // a dark vest with pockets and a white name bar
+      R(x,cDark(B,.3),15,19,12,15);R(x,cLite(B,.12),15,19,12,1);
+      R(x,'#e8e8f0',back?16:17,back?21:22,back?10:8,back?3:2);
+      if(!back)for(const px of [16,20,24])R(x,cLite(B,.2),px,28,3,4);
+      R(x,'#111116',14,34,14,3);
+    }else if(k.army){     // camouflage, straps and a belt with pockets
+      R(x,D,15,22,4,3);R(x,BL,21,20,4,2);R(x,D,22,27,4,3);R(x,BL,16,29,3,2);R(x,D,18,31,3,2);
+      if(back){R(x,cDark(D,.15),16,19,10,13);R(x,D,16,19,10,2);R(x,BD,17,24,8,1);R(x,cDark(D,.4),16,31,10,1);}   // a pack on the back
+      else{R(x,cDark(D,.25),16,18,2,16);R(x,cDark(D,.25),24,18,2,16);}
+      R(x,'#2c2416',14,34,14,3);R(x,D,15,33,3,4);R(x,D,24,33,3,4);
+    }else if(back){
+      if(top==='hood'){R(x,BD,16,17,10,5);R(x,B,17,17,8,4);}
+      else if(top!=='tee'&&top!=='dress')R(x,BD,20,20,1,16);
+    }else if(top==='open'){   // an open jacket over a shirt
+      R(x,k.in||'#e8e8ee',18,18,6,19);R(x,cDark(k.in||'#e8e8ee',.2),18,35,6,2);R(x,BD,17,19,1,18);R(x,BD,24,19,1,18);
+    }else if(top==='suit'){   // a white shirt and a tie
+      slope(x,'#f0f0f4',17,24,18,20,21,27);R(x,k.in||'#b22',20,19,2,10);R(x,BD,20,28,2,9);R(x,BD,16,19,1,5);R(x,BD,25,19,1,5);
+    }else if(top==='tee'||top==='dress'){
+      slope(x,SK,18,23,18,20,21,20);if(top==='tee')R(x,k.in||BL,18,24,6,5);
+    }else if(top==='hood'){   // a hood behind the neck, strings, one big pocket
+      R(x,BD,15,17,3,3);R(x,BD,24,17,3,3);R(x,'#ddd',19,20,1,5);R(x,'#ddd',22,20,1,5);R(x,BD,16,29,10,1);R(x,BD,16,30,1,5);R(x,BD,25,30,1,5);
+    }else{R(x,D,20,18,2,19);R(x,BL,17,18,3,2);R(x,BL,22,18,3,2);}        // a jacket, closed
+    // head
+    R(x,SK,16,6,10,9);R(x,SK,17,5,8,11);R(x,SD,25,7,1,7);R(x,SD,15,9,1,3);R(x,SD,26,9,1,3);
+    if(!back){
+      if(k.gun){R(x,'#111116',17,9,8,3);R(x,'#55555f',18,10,2,1);R(x,'#55555f',23,10,1,1);}   // dark glasses
+      else{R(x,'#17171c',18,10,1,2);R(x,'#17171c',23,10,1,2);}
+      R(x,cDark(SK,.4),19,13,4,1);
+      if(k.beard){R(x,HR,16,12,10,3);R(x,HR,17,15,8,1);R(x,cDark(SK,.4),19,13,4,1);}
+    }
+    if(k.helmet){
+      R(x,k.hat,15,3,12,6);R(x,k.hat,16,2,10,1);R(x,k.hat,17,1,8,1);R(x,cLite(k.hat,.25),17,3,5,1);R(x,cDark(k.hat,.3),25,3,2,6);
+      if(back){R(x,k.hat,15,9,12,3);R(x,cDark(k.hat,.3),15,11,12,1);R(x,swat?'#111116':SK,17,12,8,4);}
+      else if(k.army){R(x,D,14,8,14,1);R(x,cDark(D,.3),16,9,1,6);R(x,cDark(D,.3),25,9,1,6);R(x,BL,19,4,4,2);}   // an open helmet with a strap
+      else{R(x,'#6aa6cc',16,8,10,4);R(x,'#c4e4f6',17,9,4,1);R(x,'#3d6a8a',16,11,10,1);R(x,k.hat,15,8,1,7);R(x,k.hat,26,8,1,7);}   // SWAT: a visor
+    }else if(uni){   // a cap with a badge and a shiny peak
+      R(x,k.hat,15,2,12,4);R(x,k.hat,16,1,10,1);R(x,cLite(k.hat,.2),16,2,6,1);R(x,cDark(k.hat,.4),15,6,12,1);
+      if(back)R(x,'#2a2018',16,7,10,5);
+      else{R(x,'#0c0c12',14,7,14,2);R(x,'#3a3a48',15,7,8,1);R(x,'#fd3',19,3,4,3);}
+    }else if(back){  // hair from behind
+      if(cut==='bald'){R(x,cLite(SK,.25),18,6,3,2);R(x,HR,16,11,10,2);}
+      else{R(x,HR,16,3,10,10);R(x,HR,17,2,8,1);R(x,HR,15,4,1,7);R(x,HR,26,4,1,7);R(x,HL,18,3,4,1);R(x,HD,24,4,2,9);}
+      if(cut==='long'){R(x,HR,14,5,14,15);R(x,HD,24,6,4,14);R(x,HL,16,6,1,12);}
+      if(cut==='afro'){oval(x,HR,20,6,7,6);oval(x,HR,21,6,7,6);R(x,HL,17,2,4,1);}
+      if(cut==='bun'){R(x,HR,18,0,6,3);R(x,HL,19,0,2,1);}
+      if(cut==='cap'){R(x,k.cap||D,15,2,12,6);R(x,k.cap||D,16,1,10,1);R(x,cDark(k.cap||D,.35),19,6,4,2);}
+    }else{           // hair from the front
+      if(cut==='bald'){R(x,cLite(SK,.25),18,5,3,1);R(x,HR,15,8,1,3);R(x,HR,26,8,1,3);}
+      else{R(x,HR,16,3,10,3);R(x,HR,17,2,8,1);R(x,HR,15,4,1,5);R(x,HR,26,4,1,5);R(x,HR,16,6,2,2);R(x,HR,24,6,2,1);R(x,HL,18,3,4,1);}
+      if(cut==='long'){R(x,HR,14,5,2,14);R(x,HR,26,5,2,14);R(x,HR,16,6,10,1);R(x,HD,27,7,1,12);}
+      if(cut==='afro'){oval(x,HR,20,5,7,5);oval(x,HR,21,5,7,5);R(x,SK,17,8,8,3);R(x,HL,17,1,4,1);}
+      if(cut==='bun'){R(x,HR,18,0,6,3);R(x,HL,19,0,2,1);}
+      if(cut==='cap'){R(x,k.cap||D,15,2,12,4);R(x,k.cap||D,16,1,10,1);R(x,cDark(k.cap||D,.35),14,6,14,2);R(x,cLite(k.cap||D,.25),17,2,5,1);}
+    }
+    // arms
+    const arm=(ax,dy,lit)=>{
+      const n=15+dy, t=bare?5:n;
+      R(x,B,ax,19,4,t);R(x,lit?BL:BD,lit?ax:ax+3,19,1,t);R(x,BD,lit?ax+3:ax,21,1,t-2);
+      if(t<n){R(x,SK,ax+(lit?1:0),19+t,3,n-t);R(x,SD,ax+(lit?3:2),19+t,1,n-t);}
+      R(x,HAND,ax,19+n,4,3);R(x,swat?'#2a2a32':SD,ax+3,19+n,1,3);
+    };
+    if(pose===3){       // on the phone: one hand at the ear
+      arm(10,0,1);
+      R(x,B,28,19,4,5);R(x,BD,31,19,1,5);R(x,B,27,12,4,9);R(x,BD,30,12,1,9);R(x,SK,26,9,4,4);R(x,'#17171c',26,5,3,7);R(x,'#55555f',27,6,1,2);
+    }else if(pose){     // aiming at me: both hands in front, the gun points at the camera
+      R(x,B,10,19,4,8);R(x,BL,10,19,1,8);R(x,B,28,19,4,8);R(x,BD,31,19,1,8);
+      R(x,B,12,24,7,4);R(x,BD,12,27,7,1);R(x,B,23,24,7,4);R(x,BD,23,27,7,1);
+      R(x,HAND,17,23,8,5);R(x,GUN,19,21,4,7);R(x,'#000',20,22,2,3);R(x,'#55555f',20,20,2,1);
+      if(k.helmet){R(x,GUN,18,20,6,7);R(x,'#000',20,22,2,3);R(x,GUN,19,27,3,5);R(x,'#3a3a44',18,20,6,1);}   // a rifle is bigger
+    }else if(k.helmet){ // SWAT and soldiers carry a rifle in both hands
+      const by=s1||s2?1:0;
+      R(x,B,10,19,4,9);R(x,BL,10,19,1,9);R(x,B,28,19,4,8);R(x,BD,31,19,1,8);
+      if(back){R(x,B,11,26,4,4);R(x,B,27,25,4,4);seg(x,GUN,9,31+by,12,29+by,2);}
+      else{
+        seg(x,GUN,10,32+by,30,21+by,3);R(x,GUN,18,29+by,3,5);R(x,'#3a3a44',26,22+by,5,1);R(x,cDark(D,.3),28,20+by,5,4);
+        R(x,B,11,26+by,6,4);R(x,HAND,15,27+by,4,3);R(x,B,24,25+by,6,3);R(x,HAND,22,25+by,3,3);
+      }
+    }else{
+      arm(10,a1,1);arm(28,-a1,0);
+      if((uni||k.gun)&&!back){R(x,GUN,29,36-a1,2,6);R(x,GUN,30,36-a1,3,2);}   // a gun in the hand
+    }
+  },x=>{
+    if(pose===2)spark(x,21,24,9);
+    feetShadow(x);
+  });
+}
+// somebody who lies on the ground, the head to the right
+function personDown(k){
+  const B=k.body, LG=k.top==='dress'?B:k.legs, SK=k.skin, HR=k.hair||k.hat, SH=k.shoe||(k.army?'#4a3a24':'#15151a');
+  return art(54,15,x=>{
+    R(x,LG,3,6,15,6);R(x,cDark(LG,.3),3,10,15,2);R(x,SH,1,3,3,9);R(x,cLite(SH,.3),1,3,3,1);
+    R(x,B,18,4,20,8);R(x,cLite(B,.22),18,4,20,1);R(x,cMix(B,k.dark,.65),18,9,20,3);R(x,k.dark,27,5,1,5);
+    R(x,B,22,10,12,3);R(x,k.helmet&&!k.army?'#111116':SK,34,10,4,3);
+    R(x,cDark(SK,.2),38,6,2,4);R(x,SK,40,4,8,8);R(x,cDark(SK,.2),40,10,8,2);R(x,'#17171c',43,6,2,1);
+    R(x,HR,46,3,4,10);R(x,cLite(HR,.2),46,3,4,1);if(k.helmet||!k.hair)R(x,HR,44,3,3,4);
+  },x=>under(x,x=>{R(x,'rgba(0,0,0,.3)',2,11,50,4);R(x,'rgba(0,0,0,.3)',0,12,54,2);}));
+}
+const people=k=>{
+  const walk=[0,1,2].map(s=>personImg(k,0,s)), S={walk,back:[0,1,2].map(s=>personImg(k,0,s,true)),aim:personImg(k,1,0),fire:personImg(k,2,0),call:personImg(k,3,0),hurt:tint(walk[0],'rgba(255,255,255,.7)'),down:personDown(k)};
+  [...S.walk,...S.back,S.aim,S.fire,S.call,S.hurt,S.down].forEach(lods);   // small copies for far away
+  return S;
+};
 // the three units that hunt me: 0 officer, 1 SWAT, 2 soldier (the army, at 6 stars). The pictures, then what they can do:
 // hp, dmg = what one hit takes from me, aim = seconds to aim, sp = speed, acc = how well they hit
 // 3 = a gangster in a dark red jacket. Not police: he lives in the same list (c.gang), only the GANG FIGHT mission brings him.
@@ -505,133 +739,457 @@ const COPS=[{body:'#2a5cc0',dark:'#1e428a',legs:'#1a2a50',skin:'#e8b890',hat:'#1
             {body:'#5a7038',dark:'#3c4c26',legs:'#46582c',skin:'#e8b890',hat:'#3c4c26',helmet:1,army:1},
             {body:'#7a1a1a',dark:'#4c0e0e',legs:'#1c1c22',skin:'#e8b890',hair:'#111',gun:1}].map(people);
 const UNIT=[{hp:2,dmg:5,aim:.6,sp:2.5,acc:1},{hp:4,dmg:8,aim:.4,sp:2.9,acc:1.2},{hp:6,dmg:11,aim:.3,sp:3,acc:1.3},{hp:3,dmg:5,aim:.75,sp:2.4,acc:.9}];
-const PEDS=[{body:'#c44',dark:'#922',legs:'#345',skin:'#e8b890',hair:'#421'},{body:'#4a4',dark:'#272',legs:'#543',skin:'#b07848',hair:'#111'},
-            {body:'#fc3',dark:'#b82',legs:'#234',skin:'#e8b890',hair:'#c93'},{body:'#a5c',dark:'#638',legs:'#222',skin:'#8a5a38',hair:'#111'},
-            {body:'#eee',dark:'#aaa',legs:'#456',skin:'#e8b890',hair:'#888'},{body:'#f7a',dark:'#b47',legs:'#e8d49a',skin:'#e8b890',hair:'#fd8'},
-            {body:'#3bd',dark:'#17a',legs:'#fff',skin:'#b07848',hair:'#321'}].map(people);
+const PEDS=[{body:'#c44',dark:'#922',legs:'#345',skin:'#e8b890',hair:'#421'},{body:'#4a4',dark:'#272',legs:'#543',skin:'#b07848',hair:'#111',top:'tee'},
+            {body:'#fc3',dark:'#b82',legs:'#234',skin:'#e8b890',hair:'#c93',top:'open'},{body:'#a5c',dark:'#638',legs:'#222',skin:'#8a5a38',hair:'#111',cut:'afro',top:'hood'},
+            {body:'#eee',dark:'#aaa',legs:'#456',skin:'#e8b890',hair:'#888',cut:'bald',beard:1},{body:'#f7a',dark:'#b47',legs:'#e8d49a',skin:'#e8b890',hair:'#fd8',cut:'long',top:'dress',shoe:'#b47'},
+            {body:'#3bd',dark:'#17a',legs:'#fff',skin:'#b07848',hair:'#321',cut:'cap',cap:'#e33',top:'tee',low:'shorts',shoe:'#eee'},
+            {body:'#2c3440',dark:'#1a2028',legs:'#2c3440',skin:'#e8b890',hair:'#2a1c10',top:'suit'},{body:'#e8843a',dark:'#a85a20',legs:'#3a4a6a',skin:'#c89468',hair:'#5a2e14',cut:'bun',top:'tee',in:'#fff'},
+            {body:'#5a6a7a',dark:'#3a4654',legs:'#28303a',skin:'#8a5a38',hair:'#111',cut:'long',top:'open',in:'#c44'}].map(people);
 
-// cars: one picture from the side, one from behind, one from the front. shape = sedan, sports, van or pickup
+// cars: one picture from the side (92 x 36, the front is on the right), one from behind and one from the front (44 x 36).
+// shape = sedan, sports, van, pickup, taxi or jeep
+const GLASS='#8fc0dc', GLASS2='#5f93b4', SHINE='#d8eef9';
+// a window: darker at the bottom, with a white streak. The numbers are the same as for slope()
+function pane(x,x0,x1,y0,x2,x3,y1){
+  slope(x,GLASS,x0,x1,y0,x2,x3,y1);
+  const m=Math.round(y0+(y1-y0)*.55), f=(m-y0)/(y1-y0||1), ct=(x0+x1)>>1, cb=(x2+x3)>>1;
+  slope(x,GLASS2,Math.round(x0+(x2-x0)*f),Math.round(x1+(x3-x1)*f),m,x2,x3,y1);
+  if(x1-x0>5){seg(x,SHINE,cb-2,y1-1,ct+1,y0+1,1);if(x1-x0>11)seg(x,SHINE,cb+1,y1-1,ct+3,y0+2,1);}
+}
+function wheel(x,cx,cy,r){
+  oval(x,'#121216',cx,cy,r,r);oval(x,'#2c2c34',cx,cy,r-2,r-2);oval(x,'#a4a4b0',cx,cy,r-3,r-3);
+  R(x,'#e4e4ec',cx-2,cy-2,2,1);R(x,'#4c4c58',cx-1,cy-1,3,3);R(x,'#a4a4b0',cx,cy,1,1);
+}
+const NAVY='#27407a', NAVY2='#1b2e5a';   // the dark ends of a police car
 function carSide(body,dark,police,shape){
-  return spr(46,18,x=>{
-    R(x,'rgba(0,0,0,.35)',2,16,42,2);
-    R(x,body,1,7,44,7);
-    if(shape==='van'){R(x,body,4,0,38,8);R(x,'#9cc4dc',31,2,9,5);R(x,'#9cc4dc',8,2,8,4);}
-    else if(shape==='pickup'){R(x,body,20,1,16,7);R(x,'#9cc4dc',22,2,12,5);R(x,dark,2,6,17,1);}
-    else if(shape==='sports'){R(x,body,13,3,18,5);R(x,'#9cc4dc',15,4,14,3);}
-    else{R(x,body,10,1,24,7);R(x,'#9cc4dc',12,2,9,5);R(x,'#9cc4dc',23,2,9,5);}
-    R(x,dark,1,12,44,2);
-    R(x,'#111',6,11,8,7);R(x,'#111',32,11,8,7);R(x,'#888',8,13,4,3);R(x,'#888',34,13,4,3);R(x,'#fe8',43,8,2,2);R(x,'#e33',1,8,1,2);
-    if(police===true){R(x,'#2456a8',1,9,44,2);R(x,'#445',19,0,7,1);}
-    if(police==='army')R(x,'#dfe6c8',26,9,3,2);   // the army has no blue stripe, only a pale mark on the door
-    if(shape==='taxi'){R(x,'#222',19,0,8,1);R(x,'#fff',20,-0,6,1);for(let i=2;i<44;i+=4)R(x,'#111',i,9,2,2);}   // roof sign and a checked stripe
-  });
+  const lit=cLite(body,.3), mid=cMix(body,dark,.55), low=cDark(dark,.25), line=cDark(dark,.45), cop=police===true;
+  return art(92,36,x=>{
+    // the long lower part of every car. top = its first row
+    const base=top=>{
+      R(x,body,3,top,86,27-top);R(x,lit,4,top,84,1);R(x,line,3,20,86,1);R(x,mid,3,21,86,4);R(x,low,3,25,86,2);
+      if(cop){for(const px of [3,68]){R(x,NAVY,px,top,21,20-top);R(x,cLite(NAVY,.25),px,top,21,1);R(x,NAVY2,px,21,21,6);}R(x,'#2f66c4',24,17,44,2);R(x,'#fd3',55,15,3,1);}
+      R(x,'#3c3c46',1,22,3,4);R(x,'#3c3c46',88,22,3,4);R(x,'#70707c',1,22,3,1);R(x,'#70707c',88,22,3,1);
+      R(x,'#fff6c8',86,top+1,3,3);R(x,'#f0a030',86,top+4,3,1);R(x,'#e03030',3,top+1,2,4);R(x,'#7a1616',3,top+5,2,1);
+    };
+    const wheels=(a,b,r)=>{
+      for(const cx of [a,b]){x.save();x.beginPath();x.rect(0,0,92,27);x.clip();oval(x,'#0a0a0e',cx,27,r+2,r+2);x.restore();wheel(x,cx,27,r);}
+    };
+    if(shape==='van'){
+      base(14);R(x,body,4,2,66,12);slope(x,body,4,70,2,4,86,13);R(x,lit,5,2,64,1);
+      pane(x,60,69,4,60,81,12);R(x,body,70,4,2,9);pane(x,8,22,5,8,22,10);
+      R(x,line,30,3,1,23);R(x,line,57,3,1,23);R(x,line,31,13,26,1);R(x,line,52,15,3,1);R(x,line,82,12,3,2);
+      R(x,cLite(body,.5),8,16,46,1);R(x,mid,8,17,46,1);
+      wheels(20,71,6);
+    }else if(shape==='pickup'){
+      base(14);slope(x,body,44,60,3,40,68,14);R(x,lit,45,3,15,1);pane(x,46,59,5,43,65,13);R(x,body,53,5,2,9);
+      R(x,body,3,11,37,3);R(x,lit,3,11,37,1);R(x,line,5,13,33,1);R(x,line,40,11,1,15);R(x,line,68,14,1,7);
+      R(x,line,45,16,4,1);R(x,line,66,11,3,2);R(x,mid,12,15,1,5);R(x,mid,26,15,1,5);
+      wheels(20,71,6);
+    }else if(shape==='sports'){
+      base(15);slope(x,body,40,56,7,29,70,15);R(x,lit,41,7,15,1);pane(x,41,55,9,33,67,14);R(x,body,50,9,2,6);
+      R(x,line,2,11,10,2);R(x,line,5,13,2,2);R(x,cLite(body,.55),3,18,86,1);R(x,line,29,22,7,2);R(x,line,51,15,1,11);R(x,line,53,17,4,1);R(x,line,68,13,3,2);
+      wheels(19,72,6);
+    }else if(shape==='jeep'){
+      base(15);R(x,body,60,13,28,2);R(x,lit,60,13,28,1);R(x,body,3,12,22,3);R(x,lit,3,12,22,1);
+      R(x,line,22,3,37,2);R(x,line,22,4,3,9);R(x,line,40,4,2,11);slope(x,line,56,58,4,58,60,13);R(x,GLASS,58,5,1,7);
+      R(x,'#2a2a22',29,8,7,7);R(x,'#2a2a22',46,8,6,7);R(x,'#111',53,10,3,1);R(x,'#111',55,10,1,4);
+      R(x,line,26,15,1,11);R(x,line,58,15,1,11);R(x,line,38,17,3,1);
+      for(const [px,py,w] of [[49,16,1],[48,17,3],[46,18,7],[48,19,3],[47,20,2],[50,20,2]])R(x,'#dfe6c8',px,py,w,1);   // the star of the army
+      R(x,low,12,14,6,8);R(x,mid,13,13,3,1);R(x,'#2a2a22',88,20,4,5);
+      wheels(20,71,7);wheel(x,6,18,5);
+    }else{   // sedan, taxi, police
+      base(14);slope(x,body,31,59,3,22,69,14);R(x,lit,32,3,27,1);pane(x,32,43,5,26,43,13);pane(x,47,58,5,47,65,13);
+      R(x,line,45,14,1,12);R(x,line,24,15,1,6);R(x,line,67,14,1,7);R(x,line,27,16,4,1);R(x,line,48,16,4,1);R(x,line,66,11,3,2);
+      if(cop){R(x,'#22222a',37,1,18,2);R(x,'#e33',38,0,7,2);R(x,'#fbb',39,0,2,1);R(x,'#36f',47,0,7,2);R(x,'#bcf',48,0,2,1);}   // the light bar
+      if(shape==='taxi'){   // a roof sign and a checked stripe
+        R(x,'#151515',39,0,14,3);R(x,'#ffe680',40,0,12,2);for(const px of [42,45,48])R(x,'#151515',px,1,2,1);
+        for(let i=0;i<42;i++)R(x,'#151515',4+i*2,i%2?16:18,2,2);
+      }
+      wheels(20,71,6);
+    }
+  },x=>under(x,x=>{R(x,'rgba(0,0,0,.3)',4,32,84,3);R(x,'rgba(0,0,0,.3)',9,31,74,5);}));
 }
 function carEnd(body,dark,front,police,shape){
-  return spr(22,18,x=>{
-    R(x,'rgba(0,0,0,.35)',1,16,20,2);
-    R(x,'#111',1,11,4,6);R(x,'#111',17,11,4,6);
-    R(x,body,1,7,20,7);R(x,dark,1,12,20,2);
-    const gl=front?'#b4d8ec':'#9cc4dc';
-    if(shape==='van'){R(x,body,2,0,18,8);R(x,gl,4,1,14,5);}
-    else if(shape==='sports'){R(x,body,4,3,14,5);R(x,gl,5,4,12,3);}
-    else{R(x,body,3,1,16,7);R(x,gl,4,2,14,5);}
-    if(front){R(x,'#ffc',2,8,4,2);R(x,'#ffc',16,8,4,2);R(x,'#333',8,9,6,2);}
-    else{R(x,'#e33',2,8,4,2);R(x,'#e33',16,8,4,2);R(x,'#eee',8,9,6,2);}
-    if(police===true){R(x,'#2456a8',1,10,20,1);R(x,'#445',7,0,8,1);}
-    if(shape==='taxi'){R(x,'#fff',8,0,6,1);for(let i=1;i<20;i+=4)R(x,'#111',i,10,2,1);}
-  });
+  const lit=cLite(body,.3), mid=cMix(body,dark,.55), low=cDark(dark,.25), line=cDark(dark,.45), cop=police===true;
+  const van=shape==='van', sports=shape==='sports', jeep=shape==='jeep', bed=shape==='pickup'&&!front;
+  return art(44,36,x=>{
+    for(const px of [2,35]){R(x,'#121216',px,21,7,13);R(x,'#2a2a32',px+2,22,1,11);R(x,'#2a2a32',px+4,22,1,11);}
+    // the cabin
+    if(van){slope(x,body,5,38,1,3,40,13);R(x,lit,6,1,32,1);if(front)pane(x,7,36,3,5,38,11);else{pane(x,7,20,4,6,20,10);pane(x,23,36,4,23,37,10);}}
+    else if(sports){slope(x,body,11,32,7,6,37,13);R(x,lit,12,7,20,1);pane(x,13,30,9,9,34,12);}
+    else if(jeep){
+      R(x,line,7,2,3,12);R(x,line,34,2,3,12);R(x,line,7,2,30,2);
+      if(front){pane(x,10,20,4,10,20,11);pane(x,23,33,4,23,33,11);R(x,line,21,4,2,9);}
+      else{R(x,'#2a2a22',11,7,9,7);R(x,'#2a2a22',24,7,9,7);R(x,line,10,4,24,1);}
+    }
+    else if(bed){slope(x,body,10,33,3,8,35,11);R(x,lit,11,3,22,1);pane(x,12,31,5,10,33,9);}
+    else{slope(x,body,9,34,2,5,38,13);R(x,lit,10,2,24,1);pane(x,11,32,4,7,36,11);}
+    // the body
+    const top=bed?10:13;
+    R(x,body,2,top,40,27-top);R(x,lit,3,top,38,1);R(x,mid,2,20,40,4);R(x,low,2,24,40,3);
+    if(cop){R(x,NAVY,2,13,40,7);R(x,cLite(NAVY,.25),3,13,38,1);R(x,'#2f66c4',2,20,40,2);R(x,'#22222a',12,1,20,2);R(x,'#e33',13,0,8,2);R(x,'#fbb',14,0,2,1);R(x,'#36f',23,0,8,2);R(x,'#bcf',24,0,2,1);}
+    if(shape==='taxi'){R(x,'#151515',15,0,14,3);R(x,'#ffe680',16,0,12,2);for(const px of [18,21,24])R(x,'#151515',px,1,2,1);for(let i=0;i<20;i++)R(x,'#151515',2+i*2,i%2?20:22,2,2);}
+    R(x,jeep?'#2a2a22':'#3c3c46',1,24,42,3);R(x,jeep?'#4a4a40':'#70707c',1,24,42,1);
+    if(front){
+      R(x,'#16161c',13,15,18,5);for(let i=14;i<31;i+=jeep?2:3)R(x,jeep?body:'#55555f',i,jeep?15:16,1,jeep?5:3);
+      for(const px of [3,33]){R(x,'#fff6c8',px,15,8,4);R(x,'#fff',px+2,16,3,2);R(x,'#f0a030',px,19,8,1);}
+      R(x,'#f4f4f4',17,21,10,3);R(x,'#333',19,22,6,1);
+      if(jeep)R(x,'#70707c',19,25,6,2);
+    }else{
+      for(const px of [3,32]){R(x,'#e03030',px,15,9,4);R(x,'#ff8a7a',px+1,16,4,1);R(x,'#7a1616',px,19,9,1);}
+      if(sports){R(x,'#e03030',12,16,20,2);R(x,line,3,9,38,2);R(x,line,8,11,2,2);R(x,line,34,11,2,2);R(x,'#16161c',30,27,4,2);}
+      if(bed){R(x,mid,6,13,32,1);R(x,line,6,14,32,1);R(x,line,6,22,32,1);R(x,line,20,16,4,1);}
+      else R(x,line,13,14,18,1);
+      R(x,'#f4f4f4',17,jeep?20:19,10,4);R(x,'#333',19,jeep?21:20,6,2);R(x,'#16161c',9,27,4,2);
+      if(jeep)wheel(x,22,14,6);   // the spare wheel
+    }
+  },x=>under(x,x=>{R(x,'rgba(0,0,0,.3)',2,32,40,3);R(x,'rgba(0,0,0,.3)',4,31,36,5);}));
 }
 // police: true = a police car, 'army' = an army car. Both count as police cars (k.police), the army ones also have k.army.
-function mkCar(body,dark,max,police,shape){const side=carSide(body,dark,police,shape);return{side,sideL:flip(side),rear:carEnd(body,dark,false,police,shape),front:carEnd(body,dark,true,police,shape),max,police:!!police,army:police==='army',taxi:shape==='taxi'};}
+function mkCar(body,dark,max,police,shape){const side=lods(carSide(body,dark,police,shape));return{side,sideL:lods(flip(side)),rear:lods(carEnd(body,dark,false,police,shape)),front:lods(carEnd(body,dark,true,police,shape)),max,police:!!police,army:police==='army',taxi:shape==='taxi'};}
 const CK=[['#c33','#822',11],['#3a7','#175',11],['#dd4','#a92',11],['#888','#555',10],['#38c','#157',11],['#f7a','#b47',11],
           ['#a3c','#515',14,'sports'],['#f80','#a50',14.5,'sports'],['#eee','#aaa',9,'van'],['#964','#642',10,'pickup'],['#2bb','#177',10,'pickup'],['#fc0','#a80',11,'taxi'],['#fc0','#a80',11,'taxi']]
   .map(c=>mkCar(c[0],c[1],c[2],false,c[3]));
 const PCK=mkCar('#eee','#aaa',12.5,true);
-const JEEP=mkCar('#5a6b3a','#3c4a26',12,'army','pickup');   // the chase car at 6 stars
+const JEEP=mkCar('#5a6b3a','#3c4a26',12,'army','jeep');   // the chase car at 6 stars
 // The tank has its own, bigger pictures. len, wid, hgt = its size in the world (a normal car is 1.58 long, .76 wide, .62 high).
 // rad = how far from its middle it pushes things away (a normal car: .5).
 const TANK=(()=>{
-  const G='#56683a', D='#3a4826', K='#1c1f18';
-  const side=spr(60,22,x=>{
-    R(x,'rgba(0,0,0,.35)',2,20,56,2);
-    R(x,K,3,12,54,8);R(x,K,1,14,58,4);
-    for(let i=5;i<54;i+=8)R(x,'#5b6150',i,14,5,5);
-    R(x,G,2,8,56,6);R(x,D,2,12,56,2);
-    R(x,G,18,2,22,7);R(x,D,18,7,22,1);R(x,D,24,0,6,2);
-    R(x,D,40,4,18,2);R(x,K,56,3,4,4);
-    R(x,'#dfe6c8',27,4,3,3);
-  });
-  const end=front=>spr(32,22,x=>{
-    R(x,'rgba(0,0,0,.35)',1,20,30,2);
-    R(x,K,1,10,7,10);R(x,K,24,10,7,10);
-    R(x,G,3,8,26,8);R(x,D,3,14,26,2);
-    R(x,G,9,2,14,7);R(x,D,9,7,14,1);R(x,D,12,0,6,2);
-    if(front){R(x,K,13,3,6,5);R(x,'#000',15,4,2,3);R(x,'#ffc',5,10,3,2);R(x,'#ffc',24,10,3,2);}
-    else{R(x,D,11,3,10,3);R(x,'#e33',5,10,3,2);R(x,'#e33',24,10,3,2);}
-  });
-  return{side,sideL:flip(side),rear:end(false),front:end(true),max:5.5,police:true,army:true,tank:true,len:2.3,wid:1.25,hgt:.85,rad:.85};
+  const G='#56683a', D='#3a4826', K='#1c1f18', GL=cLite(G,.25), GD=cDark(D,.3), TR='#33382c';
+  const side=art(120,44,x=>{
+    // the tracks: a dark band with links, six road wheels and a small wheel at both ends
+    R(x,K,6,24,108,16);R(x,K,3,27,114,10);R(x,TR,6,24,108,1);
+    for(let i=5;i<115;i+=4){R(x,'#000',i,38,1,2);R(x,'#0c0e0a',i,25,1,1);}
+    for(let i=0;i<6;i++){const cx=18+i*17;oval(x,'#3c4232',cx,31,6,6);oval(x,'#5b6150',cx,31,4,4);oval(x,'#2a2e22',cx,31,1,1);R(x,'#7c8270',cx-3,28,2,1);}
+    oval(x,'#4a5040',7,30,3,3);oval(x,'#4a5040',112,30,3,3);
+    // the hull, with a slanted front and dark spots
+    slope(x,G,8,100,13,4,114,17);R(x,G,4,17,112,7);R(x,GL,9,13,91,1);R(x,D,4,22,112,2);
+    for(let i=12;i<112;i+=14)R(x,GD,i,18,1,4);
+    R(x,D,18,15,11,3);R(x,D,58,17,15,3);R(x,D,92,15,9,2);R(x,GL,38,16,9,2);R(x,GL,78,19,8,2);
+    R(x,GD,6,15,5,5);R(x,K,2,18,4,2);
+    // the turret with a hatch, an aerial and the star
+    slope(x,G,42,72,3,36,80,13);R(x,GL,43,3,29,1);R(x,D,36,12,45,2);slope(x,D,70,72,4,75,80,11);
+    R(x,D,50,1,11,2);R(x,GD,52,0,7,1);R(x,K,40,0,1,4);R(x,D,44,6,7,3);
+    for(const [px,py,w] of [[58,5,1],[57,6,3],[55,7,7],[57,8,3],[56,9,2],[59,9,2]])R(x,'#dfe6c8',px,py,w,1);
+    // the gun
+    R(x,GD,77,5,5,7);R(x,D,82,7,31,3);R(x,GL,82,7,31,1);R(x,K,111,6,7,5);R(x,'#000',116,7,2,3);R(x,GD,95,6,3,5);
+  },x=>under(x,x=>{R(x,'rgba(0,0,0,.3)',3,40,114,3);R(x,'rgba(0,0,0,.3)',8,39,104,5);}));
+  const end=front=>art(64,44,x=>{
+    for(const px of [2,49]){R(x,K,px,20,13,20);for(let y=21;y<40;y+=3)R(x,TR,px+1,y,11,1);}
+    R(x,GD,15,28,34,8);
+    R(x,G,6,16,52,13);R(x,GL,6,16,52,1);R(x,D,6,26,52,3);R(x,D,10,19,9,3);R(x,GL,42,21,8,2);
+    slope(x,G,20,43,3,16,47,15);R(x,GL,21,3,22,1);R(x,D,16,14,32,2);R(x,D,26,1,12,2);R(x,GD,28,0,8,1);R(x,K,21,0,1,4);
+    if(front){
+      slope(x,cLite(G,.1),8,55,17,6,57,22);R(x,GD,24,5,16,9);oval(x,K,32,9,4,4);oval(x,'#000',32,9,2,2);R(x,D,25,5,14,1);
+      for(const px of [8,51]){R(x,'#fff6c8',px,18,5,3);R(x,'#fff',px+1,19,2,1);}
+      R(x,K,18,27,4,3);R(x,K,42,27,4,3);
+    }else{
+      R(x,D,22,5,20,7);R(x,GD,22,11,20,1);R(x,GL,22,5,20,1);
+      R(x,GD,18,19,28,6);for(let i=19;i<46;i+=3)R(x,K,i,20,1,4);
+      for(const px of [8,52]){R(x,'#e03030',px,18,4,3);R(x,'#ff8a7a',px,18,2,1);}
+      R(x,K,10,23,5,3);R(x,K,49,23,5,3);
+    }
+  },x=>under(x,x=>{R(x,'rgba(0,0,0,.3)',1,40,62,3);R(x,'rgba(0,0,0,.3)',4,39,56,5);}));
+  const rear=lods(end(false)), front=lods(end(true));
+  return{side:lods(side),sideL:lods(flip(side)),rear,front,max:5.5,police:true,army:true,tank:true,len:2.3,wid:1.25,hgt:.85,rad:.85};
 })();
 
-function pine(c1,c2){return spr(24,40,x=>{R(x,'#531',10,28,4,12);for(let t=0;t<3;t++)for(let r=0;r<12;r++){const w=2+r*(1.2+t*.3)|0;R(x,r%4<2?c1:c2,12-(w>>1),t*8+r,w,1);}});}
+// the shadow on the ground under a thing: cx = its middle, y = the last row of the picture, rw = half of its width
+function ground(x,cx,y,rw){under(x,x=>{R(x,'rgba(0,0,0,.28)',cx-rw,y-2,rw*2,3);R(x,'rgba(0,0,0,.28)',cx-rw+3,y-3,rw*2-6,4);});}
+// n small spots of colour c on what is drawn so far, inside the box x0,y0,w,hh. sd = a start number: the same spots every time
+function spots(x,c,n,sd,x0,y0,w,hh){
+  x.globalCompositeOperation='source-atop';x.fillStyle=c;
+  for(let i=0;i<n;i++){sd=(sd*16807)%2147483647;const px=x0+sd%w;sd=(sd*16807)%2147483647;x.fillRect(px,y0+sd%hh,2,1);}
+  x.globalCompositeOperation='source-over';
+}
+// a round bush or the top of a tree: a few dark balls, then lighter ones on their upper left side
+function leaves(x,balls,c){
+  const dk=cDark(c,.3), lt=cLite(c,.22);
+  for(const [cx,cy,rx,ry] of balls)oval(x,dk,cx,cy,rx,ry);
+  x.globalCompositeOperation='source-atop';
+  for(const [cx,cy,rx,ry] of balls)oval(x,c,cx-2,cy-2,rx-1,ry-1);
+  for(const [cx,cy,rx,ry] of balls)if(rx>4)oval(x,lt,cx-(rx>>1),cy-(ry>>1),rx>>1,ry>>1);
+  x.globalCompositeOperation='source-over';
+}
+function pine(c1,c2){
+  const c0=cDark(c1,.4), c3=cLite(c2,.3);
+  return art(48,80,x=>{
+    R(x,'#4a2e14',21,60,6,19);R(x,'#6a4420',21,60,2,19);R(x,'#35200c',25,60,2,19);
+    for(let t=3;t>=0;t--){   // four rings of branches, the lowest first
+      const y0=2+t*13, w=9+t*4;
+      for(let r=0;r<24;r++){
+        const hw=Math.max(1,Math.round(1+(w-1)*r/23))+(r%4===3?1:0), y=y0+r, m=hw*.45|0;
+        R(x,c1,24-hw,y,hw*2,1);R(x,c2,24-hw,y,Math.max(1,hw*.6|0),1);R(x,c0,24+m,y,hw-m,1);
+        if(r%4===1&&hw>3)R(x,c3,24-(hw*.7|0),y,2,1);
+      }
+      R(x,c0,24-w+3,y0+23,w*2-6,1);
+    }
+  },x=>ground(x,24,79,13));
+}
+function frond(x,c,pts){   // one palm leaf: a bent line with small leaves that hang from it
+  const dk=cDark(c,.3), lt=cLite(c,.25);
+  for(let i=1;i<pts.length;i++){
+    const [ax,ay]=pts[i-1], [bx,by]=pts[i], n=Math.max(Math.abs(bx-ax),Math.abs(by-ay));
+    for(let j=0;j<=n;j++){const px=Math.round(ax+(bx-ax)*j/n), py=Math.round(ay+(by-ay)*j/n);R(x,dk,px,py+1,2,3+(j+i)%3);R(x,c,px,py,2,2);}
+  }
+  for(let i=1;i<pts.length;i++)seg(x,lt,pts[i-1][0],pts[i-1][1],pts[i][0],pts[i][1],1);
+}
 // things: im = picture, h = height in the world, r = how wide it blocks the way (0 = walk through), soft = a car knocks it over
 const K={
-  pine:{im:pine('#162','#1a3'),h:2.6,r:.3},
-  leafy:{im:spr(24,36,x=>{R(x,'#531',10,20,4,16);R(x,'#2f8a3a',4,2,16,20);R(x,'#2f8a3a',1,6,22,12);R(x,'#48a852',6,3,10,6);R(x,'#48a852',3,8,6,5);R(x,'#48a852',14,12,6,4);}),h:2.2,r:.3},
-  palm:{im:spr(24,44,x=>{
-    for(let r=0;r<30;r++)R(x,r%4<2?'#8a6a44':'#75583a',11+Math.round(2*Math.sin(r/8)),14+r,3,1);
-    R(x,'#2a9a4a',3,9,18,3);R(x,'#3bb85c',6,6,12,3);R(x,'#2a9a4a',9,3,6,3);R(x,'#2a9a4a',0,11,6,2);R(x,'#2a9a4a',18,11,6,2);
-    R(x,'#1c7c3a',0,13,3,5);R(x,'#1c7c3a',21,13,3,5);R(x,'#531',10,12,2,2);R(x,'#531',13,12,2,2);
-  }),h:2.9,r:.2},
-  bush:{im:spr(16,10,x=>{R(x,'#173',2,3,12,7);R(x,'#1a4',4,1,8,4);R(x,'#3c5',5,2,3,2);R(x,'#152',0,6,16,4);}),h:.42,r:0},
-  lamp:{im:spr(12,40,x=>{R(x,'#556',5,5,2,33);R(x,'#556',2,3,8,2);R(x,'#ffc',3,5,6,2);R(x,'#334',4,37,4,3);}),h:1.9,r:.15,soft:1},
-  crate:{im:spr(14,12,x=>{R(x,'#a67c42',0,0,14,12);R(x,'#7c5a2c',0,0,14,1);R(x,'#7c5a2c',0,11,14,1);R(x,'#7c5a2c',0,0,1,12);R(x,'#7c5a2c',13,0,1,12);R(x,'#7c5a2c',2,5,10,2);}),h:.5,r:.3,soft:1},
-  barrel:{im:spr(10,14,x=>{R(x,'#b33',1,0,8,14);R(x,'#d55',2,0,2,14);R(x,'#822',1,3,8,1);R(x,'#822',1,10,8,1);}),h:.48,r:.22,soft:1},
-  bench:{im:spr(20,9,x=>{R(x,'#8a5a30',0,0,20,2);R(x,'#8a5a30',0,4,20,2);R(x,'#444',2,2,2,7);R(x,'#444',16,2,2,7);}),h:.36,r:.3,soft:1,dp:0.35},
-  parasol:{im:spr(20,20,x=>{R(x,'#ddd',9,6,2,14);R(x,'#e33',1,4,18,3);R(x,'#e33',4,2,12,2);R(x,'#e33',7,0,6,2);R(x,'#fff',5,2,3,5);R(x,'#fff',12,2,3,5);}),h:1.1,r:.15,soft:1},
-  plant:{im:spr(12,18,x=>{R(x,'#8a4a2a',3,12,6,6);R(x,'#2a9a4a',1,2,10,10);R(x,'#3bb85c',3,0,6,6);}),h:.55,r:.2,soft:1},
+  pine:{im:pine('#16662a','#1f8f3a'),h:2.6,r:.3},
+  leafy:{im:art(48,72,x=>{
+    R(x,'#4a2e14',21,38,6,33);R(x,'#6a4420',21,38,2,33);R(x,'#35200c',25,38,2,33);seg(x,'#4a2e14',24,44,15,34,2);seg(x,'#4a2e14',25,42,33,33,2);
+    leaves(x,[[24,24,21,16],[13,17,11,10],[33,14,12,11],[23,10,11,9],[36,27,10,9],[11,29,9,8]],'#2f8a3a');
+    spots(x,'#5cc266',26,7,6,3,30,22);spots(x,'#1c5f28',30,11,14,16,30,24);
+  },x=>ground(x,24,71,13)),h:2.2,r:.3},
+  palm:{im:art(48,88,x=>{
+    for(let r=0;r<60;r++){const px=21+Math.round(4*Math.sin(r/15));R(x,r%5<3?'#8a6a44':'#6e5234',px,27+r,5,1);R(x,'#a8865a',px,27+r,1,1);R(x,'#5a4028',px+4,27+r,1,1);}
+    frond(x,'#2a9a4a',[[24,25],[14,17],[5,19],[1,28]]);frond(x,'#2a9a4a',[[24,25],[34,17],[43,19],[46,28]]);
+    frond(x,'#23873f',[[24,26],[13,26],[6,33],[4,41]]);frond(x,'#23873f',[[24,26],[35,26],[42,33],[44,41]]);
+    frond(x,'#3bb85c',[[24,24],[18,10],[11,4],[5,5]]);frond(x,'#3bb85c',[[24,24],[30,10],[37,4],[43,5]]);frond(x,'#3bb85c',[[24,24],[24,12],[23,3]]);
+    oval(x,'#5a3a1c',21,28,2,2);oval(x,'#5a3a1c',27,29,2,2);R(x,'#8a6238',20,27,1,1);R(x,'#8a6238',26,28,1,1);
+  },x=>ground(x,25,87,11)),h:2.9,r:.2},
+  bush:{im:art(32,20,x=>{
+    leaves(x,[[16,13,14,6],[9,10,7,6],[22,9,8,7],[16,7,6,5]],'#1f8a3c');
+    spots(x,'#52c468',12,5,4,3,24,10);R(x,'#f6d0e0',8,8,2,2);R(x,'#fff',21,6,2,2);R(x,'#f6d0e0',25,12,2,2);
+  },x=>ground(x,16,19,14)),h:.42,r:0},
+  lamp:{im:art(24,80,x=>{
+    R(x,'#4c4c5c',11,10,3,62);R(x,'#7a7a8c',11,10,1,62);R(x,'#2e2e3a',13,10,1,62);
+    R(x,'#3a3a48',8,72,9,7);R(x,'#5a5a6c',8,72,9,1);R(x,'#4c4c5c',10,68,5,4);R(x,'#4c4c5c',10,30,5,2);
+    R(x,'#4c4c5c',3,7,18,3);R(x,'#7a7a8c',3,7,18,1);R(x,'#3a3a48',5,5,14,2);R(x,'#3a3a48',9,3,6,2);
+    R(x,'#fff6c0',4,10,7,2);R(x,'#fff6c0',13,10,7,2);R(x,'#ffe27a',4,12,7,1);R(x,'#ffe27a',13,12,7,1);
+  },x=>ground(x,12,79,7)),h:1.9,r:.15,soft:1},
+  crate:{im:art(28,24,x=>{
+    R(x,'#b08448',1,1,26,22);R(x,'#c89c5c',1,1,26,1);
+    for(const py of [6,12,18])R(x,'#8a6434',3,py,22,1);
+    R(x,'#7c5a2c',1,1,3,22);R(x,'#7c5a2c',24,1,3,22);R(x,'#7c5a2c',1,1,26,3);R(x,'#7c5a2c',1,20,26,3);
+    seg(x,'#94703a',4,19,22,4,2);R(x,'#a67c42',1,1,26,1);R(x,'#5e4420',25,2,2,21);R(x,'#5e4420',2,22,25,1);
+    for(const [px,py] of [[2,2],[25,2],[2,21],[25,21]])R(x,'#d8d8e0',px,py,1,1);
+  },x=>ground(x,14,23,13)),h:.5,r:.3,soft:1},
+  barrel:{im:art(20,28,x=>{
+    R(x,'#b83030',2,2,16,24);R(x,'#b83030',3,1,14,26);R(x,'#de5a4e',4,3,3,22);R(x,'#f08a7a',5,4,1,20);R(x,'#7c1c1c',14,2,4,24);
+    for(const py of [8,18]){R(x,'#7c1c1c',2,py,16,2);R(x,'#de5a4e',4,py,3,1);}
+    R(x,'#8e2424',3,1,14,2);R(x,'#d04a40',5,1,8,1);R(x,'#fd3',8,11,5,5);R(x,'#151515',10,12,1,2);R(x,'#151515',10,15,1,1);
+  },x=>ground(x,10,27,9)),h:.48,r:.22,soft:1},
+  bench:{im:art(40,18,x=>{
+    for(const px of [5,32]){R(x,'#3a3a44',px,3,3,14);R(x,'#5a5a68',px,3,1,14);R(x,'#3a3a44',px-2,16,7,1);R(x,'#3a3a44',px-1,8,6,1);}
+    for(const py of [1,4]){R(x,'#9a6838',1,py,38,2);R(x,'#b88448',1,py,38,1);}
+    R(x,'#8a5a30',1,9,38,3);R(x,'#b88448',1,9,38,1);R(x,'#6a4424',1,11,38,1);
+  },x=>ground(x,20,17,18)),h:.36,r:.3,soft:1,dp:0.35},
+  parasol:{im:art(40,40,x=>{
+    R(x,'#c8c8d0',19,10,2,28);R(x,'#8a8a94',20,10,1,28);R(x,'#70707c',14,37,12,2);R(x,'#a4a4b0',14,37,12,1);
+    slope(x,'#e03a3a',18,21,2,2,37,12);
+    for(const [a,b,c,d] of [[18,19,2,9],[20,21,13,18],[21,21,26,31]]){slope(x,'#f4f4f4',a,b,2,c,d,12);}
+    slope(x,'#b02828',21,21,2,32,37,12);slope(x,'#d8d8de',21,21,5,27,31,12);
+    for(let i=0;i<6;i++){R(x,i%2?'#f4f4f4':'#e03a3a',2+i*6,13,6,2);R(x,i%2?'#d8d8de':'#b02828',3+i*6,15,4,1);}
+    R(x,'#fd3',19,0,2,2);
+  },x=>ground(x,20,39,9)),h:1.1,r:.15,soft:1},
+  plant:{im:art(24,36,x=>{
+    slope(x,'#a85a34',5,18,25,7,16,34);R(x,'#c87a4c',4,23,16,3);R(x,'#e09a6c',5,23,6,1);slope(x,'#7c3e22',15,18,26,14,16,34);
+    leaves(x,[[12,14,8,8],[7,11,5,6],[17,10,5,6],[12,6,4,5]],'#2a9a4a');
+    seg(x,'#1c6f34',12,22,12,8,1);seg(x,'#1c6f34',12,18,6,9,1);seg(x,'#1c6f34',12,18,18,9,1);
+  },x=>ground(x,12,35,9)),h:.55,r:.2,soft:1},
   // furniture for the rooms
-  bed:{im:spr(26,12,x=>{R(x,'#6a4428',0,2,2,10);R(x,'#6a4428',24,6,2,6);R(x,'#4a2e1c',2,9,22,2);R(x,'#eee',2,5,22,4);R(x,'#c44',9,4,15,5);R(x,'#fff',3,3,6,3);}),h:.42,r:.4,dp:0.5},
-  hbed:{im:spr(26,12,x=>{R(x,'#aab',0,2,2,10);R(x,'#aab',24,6,2,6);R(x,'#889',2,9,22,2);R(x,'#fff',2,5,22,4);R(x,'#8cd',9,4,15,5);R(x,'#eef',3,3,6,3);}),h:.42,r:.4,dp:0.5},
-  sofa:{im:spr(24,12,x=>{R(x,'#356',0,3,24,7);R(x,'#467',2,1,20,5);R(x,'#245',0,2,3,8);R(x,'#245',21,2,3,8);R(x,'#222',2,10,2,2);R(x,'#222',20,10,2,2);}),h:.42,r:.4,dp:0.45},
-  table:{im:spr(18,11,x=>{R(x,'#8a5a30',0,2,18,3);R(x,'#6a4428',2,5,2,6);R(x,'#6a4428',14,5,2,6);R(x,'#eee',5,0,3,2);R(x,'#c33',10,0,3,2);}),h:.38,r:.32,dp:0.7},
-  tv:{im:spr(16,16,x=>{R(x,'#4a2e1c',1,10,14,6);R(x,'#111',0,0,16,10);R(x,'#3ad',1,1,14,8);R(x,'#8ef',3,2,5,3);R(x,'#fd3',10,5,3,3);}),h:.6,r:.28},
-  wardrobe:{im:spr(14,26,x=>{R(x,'#6a4428',0,0,14,26);R(x,'#7c5232',1,1,5,24);R(x,'#7c5232',8,1,5,24);R(x,'#fd3',6,12,2,3);}),h:1.05,r:.3},
-  locker:{im:spr(14,26,x=>{R(x,'#6a7480',0,0,14,26);R(x,'#7c8894',1,1,5,24);R(x,'#7c8894',8,1,5,24);R(x,'#333',3,4,2,1);R(x,'#333',10,4,2,1);}),h:1.05,r:.3},
-  fridge:{im:spr(10,22,x=>{R(x,'#e8eef2',0,0,10,22);R(x,'#aab',0,7,10,1);R(x,'#889',8,2,1,4);R(x,'#889',8,9,1,6);}),h:.95,r:.26},
-  desk:{im:spr(20,14,x=>{R(x,'#8a6a48',0,6,20,3);R(x,'#6a4a30',1,9,2,5);R(x,'#6a4a30',17,9,2,5);R(x,'#222',6,0,8,6);R(x,'#7cf',7,1,6,4);R(x,'#444',9,6,2,1);}),h:.55,r:.34,dp:0.5},
-  counter:{im:spr(24,12,x=>{R(x,'#555b62',0,2,24,10);R(x,'#8a9098',0,0,24,3);R(x,'#333',4,5,16,5);R(x,'#fd3',6,6,3,2);R(x,'#aaa',12,6,6,2);}),h:.5,r:.4,dp:0.35},
-  safe:{im:spr(16,18,x=>{R(x,'#5a6068',0,0,16,18);R(x,'#7a8088',1,1,14,16);R(x,'#333',7,7,3,3);R(x,'#c9a227',11,8,2,2);R(x,'#444',2,2,1,14);}),h:.8,r:.34},
+  bed:{im:art(52,24,x=>{
+    R(x,'#6a4428',1,2,4,21);R(x,'#8a5c38',1,2,1,21);R(x,'#6a4428',47,10,4,13);R(x,'#4a2e1c',5,18,42,3);R(x,'#3a2214',6,21,2,2);R(x,'#3a2214',44,21,2,2);
+    R(x,'#f0f0f4',5,11,42,7);R(x,'#c8c8d4',5,16,42,2);
+    R(x,'#c84040',19,9,28,9);R(x,'#e06a60',19,9,28,2);R(x,'#9a2c2c',19,16,28,2);R(x,'#f4d8d4',19,11,28,1);
+    R(x,'#fff',6,6,11,6);R(x,'#d8d8e4',6,10,11,2);R(x,'#fff',7,5,9,1);
+  },x=>ground(x,26,23,25)),h:.42,r:.4,dp:0.5},
+  hbed:{im:art(52,24,x=>{
+    R(x,'#a8a8b8',1,2,3,21);R(x,'#d0d0dc',1,2,1,21);R(x,'#a8a8b8',1,2,5,2);R(x,'#a8a8b8',48,9,3,14);R(x,'#888898',4,18,44,2);
+    for(const px of [3,47]){R(x,'#3a3a44',px,21,3,2);}
+    R(x,'#fff',5,11,42,7);R(x,'#d4d8e4',5,16,42,2);
+    R(x,'#8ccde0',19,9,28,9);R(x,'#b4e2f0',19,9,28,2);R(x,'#5fa0b8',19,16,28,2);
+    R(x,'#eef',6,6,11,6);R(x,'#ccd',6,10,11,2);R(x,'#d22',40,12,4,1);R(x,'#d22',41,11,2,3);
+  },x=>ground(x,26,23,25)),h:.42,r:.4,dp:0.5},
+  sofa:{im:art(48,24,x=>{
+    R(x,'#2c4a60',1,5,46,15);R(x,'#3d6078',4,2,40,9);R(x,'#5682a0',4,2,40,2);R(x,'#22394c',4,10,40,1);
+    R(x,'#22394c',17,3,1,7);R(x,'#22394c',30,3,1,7);
+    R(x,'#4a7290',6,11,36,5);R(x,'#5c88a8',6,11,36,1);R(x,'#22394c',17,12,1,4);R(x,'#22394c',30,12,1,4);R(x,'#22394c',5,16,38,4);
+    for(const px of [1,41]){R(x,'#345670',px,6,6,14);R(x,'#4a7290',px,5,6,2);R(x,'#22394c',px+5,8,1,12);}
+    R(x,'#1a1a1e',3,20,3,3);R(x,'#1a1a1e',42,20,3,3);
+  },x=>ground(x,24,23,23)),h:.42,r:.4,dp:0.45},
+  table:{im:art(36,22,x=>{
+    R(x,'#9a6838',1,5,34,4);R(x,'#b88448',1,5,34,1);R(x,'#6a4424',1,8,34,1);
+    for(const px of [4,29]){R(x,'#7a5230',px,9,3,12);R(x,'#5a3a20',px+2,9,1,12);}
+    R(x,'#5a3a20',7,10,22,1);
+    R(x,'#f0f0f4',9,3,8,2);R(x,'#c8c8d4',10,4,6,1);R(x,'#d04040',21,1,4,4);R(x,'#f08070',21,1,1,3);R(x,'#f0f0f4',25,2,2,1);
+  },x=>ground(x,18,21,16)),h:.38,r:.32,dp:0.7},
+  tv:{im:art(32,32,x=>{
+    R(x,'#5a3a20',3,21,26,10);R(x,'#7a5230',3,21,26,1);R(x,'#3a2414',4,25,24,1);R(x,'#d8b060',9,23,3,1);R(x,'#d8b060',20,23,3,1);R(x,'#d8b060',9,27,3,1);R(x,'#d8b060',20,27,3,1);
+    R(x,'#1a1a20',1,1,30,20);R(x,'#3a3a46',1,1,30,1);
+    R(x,'#3aa0e0',3,3,22,16);R(x,'#7cc8f4',3,3,22,6);R(x,'#3c9a4c',3,14,22,5);R(x,'#52c468',3,14,22,1);R(x,'#ffe060',18,5,4,4);R(x,'#fff',6,5,6,2);R(x,'#fff',8,4,3,1);
+    R(x,'#c8e8fc',4,4,1,6);R(x,'#55555f',27,4,2,2);R(x,'#55555f',27,8,2,2);R(x,'#e03030',27,16,2,1);
+  },x=>ground(x,16,31,15)),h:.6,r:.28},
+  wardrobe:{im:art(28,52,x=>{
+    R(x,'#6a4428',1,2,26,48);R(x,'#8a5c38',0,1,28,3);R(x,'#a47446',0,1,28,1);R(x,'#3a2214',2,49,4,3);R(x,'#3a2214',22,49,4,3);
+    for(const px of [3,15]){R(x,'#7c5232',px,6,10,41);R(x,'#946840',px,6,10,1);R(x,'#946840',px,6,1,41);R(x,'#5a3a20',px+2,9,6,15);R(x,'#5a3a20',px+2,27,6,17);R(x,'#6e4a2a',px+3,10,4,13);R(x,'#6e4a2a',px+3,28,4,15);}
+    R(x,'#4a2e1c',13,5,2,43);R(x,'#fd3',11,25,2,3);R(x,'#fd3',15,25,2,3);R(x,'#4a2e1c',25,4,2,45);
+  },x=>ground(x,14,51,13)),h:1.05,r:.3},
+  locker:{im:art(28,52,x=>{
+    R(x,'#66727e',1,1,26,50);R(x,'#8a98a6',1,1,26,1);R(x,'#48525c',25,2,2,49);R(x,'#3a424a',2,49,24,2);
+    for(const px of [3,15]){R(x,'#7c8894',px,4,10,44);R(x,'#98a6b4',px,4,1,44);R(x,'#98a6b4',px,4,10,1);for(const py of [8,11,14])R(x,'#3a424a',px+2,py,6,1);R(x,'#e8e8f0',px+2,19,5,3);R(x,'#3a424a',px+7,27,2,4);}
+    R(x,'#48525c',13,3,2,46);
+  },x=>ground(x,14,51,13)),h:1.05,r:.3},
+  fridge:{im:art(20,44,x=>{
+    R(x,'#e4eaf0',1,1,18,41);R(x,'#fff',1,1,18,1);R(x,'#fff',1,2,2,39);R(x,'#b4bcc8',16,2,3,40);R(x,'#98a0ac',1,14,18,1);R(x,'#fff',1,15,15,1);
+    R(x,'#70788a',14,5,1,7);R(x,'#70788a',14,18,1,10);R(x,'#3a3a44',2,42,4,1);R(x,'#3a3a44',14,42,4,1);
+    R(x,'#f0c040',5,5,3,3);R(x,'#e05050',9,8,2,2);R(x,'#50a0e0',6,20,3,4);
+  },x=>ground(x,10,43,9)),h:.95,r:.26},
+  desk:{im:art(40,28,x=>{
+    R(x,'#9a7650',1,13,38,3);R(x,'#b8946a',1,13,38,1);R(x,'#6a4c30',1,15,38,1);
+    R(x,'#7a5a3a',3,16,3,11);R(x,'#7a5a3a',25,16,12,11);R(x,'#5a4028',25,21,12,1);R(x,'#d8b060',30,18,3,1);R(x,'#d8b060',30,23,3,1);R(x,'#5a4028',36,16,1,11);
+    R(x,'#22222a',11,1,16,10);R(x,'#3a3a46',11,1,16,1);R(x,'#10301c',13,3,12,6);for(const [py,w] of [[4,8],[6,5],[7,9]])R(x,'#5cf08a',14,py,w,1);
+    R(x,'#3a3a46',17,11,4,1);R(x,'#3a3a46',15,12,8,1);R(x,'#d8d8e0',4,11,6,2);R(x,'#f0f0f4',30,11,5,2);R(x,'#c44',31,10,2,1);
+  },x=>ground(x,20,27,19)),h:.55,r:.34,dp:0.5},
+  counter:{im:art(48,24,x=>{
+    R(x,'#4c525a',1,5,46,18);R(x,'#3a3f46',1,21,46,2);R(x,'#9aa0aa',0,1,48,4);R(x,'#c4cad2',0,1,48,1);R(x,'#70767e',0,4,48,1);
+    R(x,'#1c2026',6,8,34,10);R(x,'#8fc0dc',7,9,32,1);R(x,'#3a424c',7,10,32,7);
+    R(x,'#b8b8c4',10,12,8,2);R(x,'#b8b8c4',10,14,3,3);R(x,'#fd3',23,12,5,4);R(x,'#b82',23,15,5,1);R(x,'#3d5a2e',31,11,6,5);R(x,'#56803f',31,11,6,1);
+    R(x,'#5c626a',43,6,1,16);R(x,'#5c626a',3,6,1,16);
+  },x=>ground(x,24,23,23)),h:.5,r:.4,dp:0.35},
+  safe:{im:art(32,36,x=>{
+    R(x,'#4e545c',1,1,30,33);R(x,'#70767e',1,1,30,1);R(x,'#70767e',1,1,1,33);R(x,'#33383e',29,2,2,32);R(x,'#22262a',3,34,5,2);R(x,'#22262a',24,34,5,2);
+    R(x,'#6a7078',4,4,24,27);R(x,'#8a9098',4,4,24,1);R(x,'#8a9098',4,4,1,27);R(x,'#4e545c',27,5,1,26);R(x,'#33383e',5,8,1,4);R(x,'#33383e',5,22,1,4);
+    oval(x,'#22262a',14,17,5,5);oval(x,'#c8ccd4',14,17,4,4);oval(x,'#8a9098',14,17,2,2);R(x,'#22262a',14,13,1,2);R(x,'#22262a',17,17,2,1);
+    R(x,'#c9a227',22,13,2,9);R(x,'#e8c84a',22,13,1,9);R(x,'#c9a227',21,16,4,2);
+  },x=>ground(x,16,35,15)),h:.8,r:.34},
 };
+for(const k of Object.values(K))lods(k.im);   // small copies for far away
+// a helicopter from the side, the nose on the left. f = 0 or 1: two pictures for the turning blades.
+// The last 4 rows stay empty, drawHeli counts on that.
 function heliImg(f,body,stripe){
-  return spr(44,18,x=>{
-    R(x,'#222',f?4:14,1,f?36:16,1);R(x,'#444',21,2,2,3);R(x,body,10,5,20,8);R(x,'#9cc4dc',12,6,7,5);R(x,body,30,7,12,3);R(x,body,40,3,2,6);
-    R(x,stripe,20,9,9,2);R(x,'#333',9,15,22,1);R(x,'#333',13,13,1,2);R(x,'#333',26,13,1,2);R(x,f?'#f33':'#36f',24,4,2,1);
+  const lit=cLite(body,.28), dk=cDark(body,.35);
+  return art(88,36,x=>{
+    // tail: a long thin part with a fin
+    for(let i=0;i<28;i++)R(x,i%9===8?dk:body,56+i,13+(i>>4),1,7-(i/6|0));
+    R(x,lit,56,13,16,1);slope(x,body,81,84,4,77,84,14);R(x,lit,81,4,1,9);R(x,stripe,79,8,5,2);
+    // cabin
+    oval(x,body,24,18,9,8);R(x,body,24,10,34,17);R(x,lit,24,10,34,1);R(x,dk,22,24,36,3);R(x,dk,57,11,1,13);
+    x.save();x.beginPath();x.rect(13,11,17,13);x.clip();oval(x,GLASS,24,17,8,7);oval(x,GLASS2,24,21,8,4);x.restore();
+    R(x,body,30,11,2,13);seg(x,SHINE,18,20,23,12,1);seg(x,SHINE,21,21,25,14,1);
+    pane(x,34,43,12,34,43,19);R(x,dk,46,12,1,12);R(x,dk,46,12,9,1);R(x,dk,54,12,1,12);R(x,dk,50,18,2,1);
+    R(x,stripe,32,21,25,2);R(x,cDark(stripe,.25),32,23,25,1);
+    // the rotor mast, the skids
+    R(x,'#3a3a44',42,5,4,5);R(x,'#22222a',39,3,10,2);
+    R(x,'#2a2a32',26,27,2,4);R(x,'#2a2a32',50,27,2,4);R(x,'#2a2a32',18,30,42,2);R(x,'#2a2a32',16,29,3,1);R(x,'#55555f',19,30,40,1);
+    R(x,f?'#f33':'#36f',48,8,3,2);
+  },x=>{
+    // the turning blades: a long one and a short one in turn, with a pale blur
+    R(x,'rgba(210,214,224,.22)',f?2:22,1,f?84:44,4);R(x,'rgba(16,16,22,.9)',f?4:28,2,f?80:32,2);
+    oval(x,'rgba(210,214,224,.3)',83,9,4,4);if(f)R(x,'#22222a',83,5,1,9);else R(x,'#22222a',79,9,9,1);
   });
 }
-// a tall light that marks a place
-function beacon(c){return spr(6,48,x=>{for(let y=0;y<48;y++)R(x,`rgba(${c},${(.12+.6*y/48).toFixed(2)})`,0,y,6,1);R(x,`rgba(${c},.95)`,0,45,6,3);});}
-for(const k of Object.values(K))if(k.dp)k.imL=flip(k.im);   // the same picture the other way round
+// a tall light that marks a place: bright at the ground, thin at the top
+function beacon(c){
+  return spr(12,96,x=>{
+    for(let y=0;y<96;y++){
+      const a=.08+.62*(y/96)**1.5;
+      R(x,`rgba(${c},${(a*.2).toFixed(3)})`,0,y,12,1);R(x,`rgba(${c},${(a*.42).toFixed(3)})`,2,y,8,1);R(x,`rgba(${c},${(a*.7).toFixed(3)})`,4,y,4,1);
+      if(y%11===5)R(x,'rgba(255,255,255,.5)',y%2?3:8,y,1,2);   // small bright bits that go up in the light
+    }
+    R(x,`rgba(${c},.95)`,0,91,12,5);R(x,'rgba(255,255,255,.7)',2,92,8,2);
+  });
+}
+for(const k of Object.values(K))if(k.dp)k.imL=lods(flip(k.im));   // the same picture the other way round
+// a soft light around a picture (2 pixels more on every side): a thing on the ground is easy to see
+function halo(im,c){
+  const w=im.width+4, hh=im.height+4;
+  return spr(w,hh,x=>{
+    for(const [d,a] of [[2,.28],[1,.55]]){
+      const t=spr(w,hh,y=>{for(let u=-d;u<=d;u++)for(let v=-d;v<=d;v++)if(Math.abs(u)+Math.abs(v)<=d)y.drawImage(im,2+u,2+v);y.globalCompositeOperation='source-in';y.fillStyle=c;y.fillRect(0,0,w,hh);});
+      x.globalAlpha=a;x.drawImage(t,0,0);
+    }
+    x.globalAlpha=1;x.drawImage(im,2,2);
+  });
+}
+// one picture of an explosion, 48 x 48: balls of smoke and of fire on top of each other.
+// sd = a start number for the shape, r = how big, hot = how much fire (0..1), smoke = with smoke, thin = holes in it (1 = a few, 2 = half of it)
+function boomImg(sd,r,hot,smoke,thin){
+  return spr(48,48,x=>{
+    const ball=(c,rr,sp,n,dy)=>{
+      let s=sd;
+      for(let i=0;i<n;i++){
+        s=(s*16807)%2147483647;const a=s%628/100;s=(s*16807)%2147483647;
+        const d=sp*(s%97)/97, q=Math.max(1,Math.round(rr*(.55+.45*((s>>7)%50)/50)));
+        oval(x,c,Math.round(24+Math.cos(a)*d),Math.round(24+dy+Math.sin(a)*d),q,q);
+      }
+    };
+    if(smoke){ball('#231f1e',r*.6,r*.55,10,0);ball('#3d3735',r*.46,r*.5,10,-2);ball('#5c5450',r*.26,r*.5,8,-4);}
+    if(hot>0){ball('#b8300a',r*.62*hot,r*.5*hot,10,1);ball('#f0700f',r*.5*hot,r*.42*hot,10,1);ball('#ffc22e',r*.36*hot,r*.3*hot,8,1);ball('#fff6c0',r*.2*hot,r*.14*hot,5,1);}
+    if(thin){x.globalCompositeOperation='destination-out';for(let y=0;y<48;y++)for(let px=0;px<48;px++)if(thin>1?(px+y)&1:px&y&1)x.fillRect(px,y,1,1);x.globalCompositeOperation='source-over';}
+  });
+}
 const IM={
-  ammo:spr(12,10,x=>{R(x,'#3d5a2e',0,2,12,8);R(x,'#56803f',0,2,12,2);R(x,'#fd3',4,5,4,3);}),
-  med:spr(12,10,x=>{R(x,'#eee',0,1,12,9);R(x,'#d22',5,2,2,7);R(x,'#d22',2,5,8,2);}),
-  cash:spr(12,10,x=>{R(x,'#333',4,0,4,2);R(x,'#2e7d32',0,2,12,8);R(x,'#43a047',0,2,12,2);R(x,'#fd3',5,4,2,5);R(x,'#fd3',4,5,4,1);R(x,'#fd3',4,7,4,1);}),
-  puff:spr(8,8,x=>{R(x,'#fe8',2,0,4,8);R(x,'#fe8',0,2,8,4);R(x,'#fff',3,3,2,2);}),
-  smoke:spr(8,8,x=>{R(x,'rgba(60,60,60,.7)',2,0,4,8);R(x,'rgba(60,60,60,.7)',0,2,8,4);R(x,'rgba(110,110,110,.7)',3,2,3,3);}),
-  rocket:spr(6,6,x=>{R(x,'#555',1,0,4,6);R(x,'#555',0,1,6,4);R(x,'#f80',1,1,4,4);R(x,'#ff7',2,2,2,2);}),   // seen from behind: the fire of its engine
-  boom:spr(16,16,x=>{R(x,'#e40',3,1,10,14);R(x,'#e40',1,3,14,10);R(x,'#f80',4,3,8,10);R(x,'#f80',3,5,10,6);R(x,'#fd3',6,5,4,6);R(x,'#fd3',5,6,6,4);R(x,'#fff',7,7,2,2);}),
-  phone:spr(10,10,x=>{R(x,'#fff',0,0,10,7);R(x,'#fff',2,7,3,2);R(x,'#d22',4,1,2,3);R(x,'#d22',4,5,2,1);}),   // "!" bubble over somebody who calls the police
-  swim:spr(28,14,x=>{R(x,'#0b0b0e',11,0,6,8);R(x,'#34343e',11,0,6,1);R(x,'#17171c',7,8,14,4);R(x,'#bfe4ff',5,10,4,1);R(x,'#bfe4ff',19,10,4,1);R(x,'#bfe4ff',2,11,24,1);R(x,'#8cc8f0',0,12,28,2);}),   // me in the water
+  ammo:halo(art(24,20,x=>{
+    R(x,'#3d5a2e',2,6,20,12);R(x,'#56803f',2,6,20,2);R(x,'#2a4020',2,15,20,3);R(x,'#2a4020',19,8,3,8);R(x,'#22331a',2,9,20,1);
+    R(x,'#8a8e9a',8,3,8,1);R(x,'#8a8e9a',8,3,1,3);R(x,'#8a8e9a',15,3,1,3);
+    for(const px of [6,10,14]){R(x,'#fd3',px,11,2,4);R(x,'#fff2a0',px,10,2,1);R(x,'#b82',px,14,2,1);}
+  }),'#fff2a0'),
+  med:halo(art(24,20,x=>{
+    R(x,'#f0f0f4',2,5,20,13);R(x,'#fff',2,5,20,1);R(x,'#c0c4d0',2,16,20,2);R(x,'#c0c4d0',20,6,2,11);
+    R(x,'#8a8e9a',9,2,6,1);R(x,'#8a8e9a',9,2,1,3);R(x,'#8a8e9a',14,2,1,3);
+    R(x,'#e02828',10,7,4,9);R(x,'#e02828',7,10,10,3);R(x,'#ff8a80',10,7,1,3);R(x,'#ff8a80',7,10,3,1);
+  }),'#ffd0d0'),
+  cash:halo(art(24,20,x=>{
+    R(x,'#1f6a2a',3,15,19,3);R(x,'#3aa04a',3,15,19,1);R(x,'#2e8a3a',2,4,20,11);R(x,'#5cc46a',2,4,20,1);R(x,'#1f6a2a',2,14,20,1);
+    R(x,'#5cc46a',4,6,16,1);R(x,'#5cc46a',4,12,16,1);R(x,'#5cc46a',4,6,1,7);R(x,'#5cc46a',19,6,1,7);
+    oval(x,'#d8f0c8',12,9,4,4);R(x,'#1f6a2a',12,6,1,7);R(x,'#1f6a2a',11,7,4,1);R(x,'#1f6a2a',10,8,1,1);R(x,'#1f6a2a',11,9,3,1);R(x,'#1f6a2a',14,10,1,1);R(x,'#1f6a2a',10,11,4,1);
+  }),'#c8ffb0'),
+  // a bullet hits something: a star of fire, then a bit of dust
+  puff:spr(16,16,x=>{spark(x,8,8,7);R(x,'#fd4',3,3,1,1);R(x,'#fd4',12,4,1,1);R(x,'#f70',4,12,1,1);R(x,'#fd4',12,12,1,1);}),
+  puff2:spr(16,16,x=>{for(const [px,py] of [[2,4],[13,3],[3,12],[12,13],[7,1],[8,14]])R(x,'#c8b8a0',px,py,2,1);R(x,'#f70',7,7,2,2);R(x,'#fd4',5,6,1,1);R(x,'#fd4',10,9,1,1);}),
+  // smoke, three pictures: it gets pale and thin
+  smokeF:[[0,'#2e2a28','#4a4440','#6a625c'],[1,'#46413e','#625b56','#827a74'],[2,'#5e5854','#7a726c','#958d86']].map(([thin,a,b,c])=>spr(16,16,x=>{
+    oval(x,a,8,9,5,5);oval(x,a,5,7,3,3);oval(x,a,11,7,3,3);oval(x,b,7,7,4,4);oval(x,b,11,6,2,2);oval(x,c,6,5,2,2);
+    if(thin){x.globalCompositeOperation='destination-out';for(let y=0;y<16;y++)for(let px=0;px<16;px++)if(thin>1?(px+y)&1:px&y&1)x.fillRect(px,y,1,1);}
+  })),
+  // a rocket in the air: a dark body with fins and the fire of its engine, two pictures that flicker
+  rocketF:[0,1].map(f=>spr(16,16,x=>{
+    oval(x,'rgba(255,140,30,.28)',8,8,7-f,7-f);oval(x,'rgba(255,200,80,.4)',8,8,5-f,5-f);
+    R(x,'#55555f',3,7,10,2);R(x,'#55555f',7,3,2,10);oval(x,'#2a2a32',8,8,3,3);oval(x,'#f0700f',8,8,2,2);R(x,'#fff6c0',7+f,7,2,2);
+  })),
+  // an explosion in 6 pictures: a white flash, a ball of fire that grows, then dark smoke. ember = a glowing bit that flies away
+  boomF:[spr(48,48,x=>{
+    oval(x,'#ffc22e',24,24,13,13);for(const [a,b,c,d] of [[2,24,46,24],[24,2,24,46],[8,8,40,40],[8,40,40,8]])seg(x,'#ffe680',a,b,c,d,2);
+    oval(x,'#fff6c0',24,24,10,10);oval(x,'#fff',24,24,7,7);
+  }),boomImg(7,15,1,false),boomImg(7,22,1,true),boomImg(11,23,.62,true),boomImg(13,23,.3,true),boomImg(17,22,0,true,1)],
+  ember:spr(6,6,x=>{R(x,'#f0700f',1,1,4,4);R(x,'#ffc22e',2,1,2,3);R(x,'#fff6c0',2,2,1,1);R(x,'#b8300a',4,4,1,1);}),
+  phone:art(20,20,x=>{   // "!" bubble over somebody who calls the police
+    R(x,'#fff',2,1,16,13);R(x,'#fff',1,2,18,11);R(x,'#d8dce8',2,12,16,2);R(x,'#fff',5,14,5,2);R(x,'#fff',5,16,3,2);
+    R(x,'#e02828',8,3,4,6);R(x,'#e02828',9,9,2,1);R(x,'#e02828',8,11,4,2);R(x,'#ff8a80',8,3,1,5);
+  }),
+  swim:art(56,28,x=>{   // me in the water: only the head and the arms show
+    R(x,'#0c0c11',22,2,12,13);R(x,'#0c0c11',23,1,10,15);R(x,'#3a3a48',24,2,6,1);R(x,'#262630',22,4,1,8);
+    R(x,'#1c1c25',15,16,26,8);R(x,'#30303d',15,16,10,1);R(x,'#1c1c25',5,19,12,4);R(x,'#1c1c25',39,19,12,4);R(x,'#30303d',5,19,10,1);
+  },x=>{
+    R(x,'#8cc8f0',0,23,56,5);R(x,'#bfe4ff',2,22,52,2);R(x,'#fff',6,21,8,1);R(x,'#fff',40,21,9,1);R(x,'#bfe4ff',18,21,5,1);R(x,'#bfe4ff',33,21,5,1);
+    R(x,'#6aa8d8',4,26,14,1);R(x,'#6aa8d8',30,25,18,1);R(x,'#fff',20,24,6,1);
+  }),
   glow:spr(12,12,x=>{R(x,'rgba(255,240,170,.18)',0,0,12,12);R(x,'rgba(255,240,170,.3)',2,2,8,8);R(x,'rgba(255,250,210,.75)',4,4,4,4);}),   // a street lamp at night
   glowW:spr(10,3,x=>{R(x,'rgba(255,255,220,.95)',0,0,3,3);R(x,'rgba(255,255,220,.95)',7,0,3,3);}),
   glowR:spr(10,3,x=>{R(x,'rgba(255,40,40,.95)',0,0,3,3);R(x,'rgba(255,40,40,.95)',7,0,3,3);}),
   // helicopters, two pictures each for the turning blades: blue = police, red = just flying by
   heli:[0,1].map(f=>heliImg(f,'#1e3a70','#eee')),
   heli2:[0,1].map(f=>heliImg(f,'#c33','#fd3')),
-  gunsign:spr(28,11,x=>{R(x,'#1a1a1a',0,0,28,11);R(x,'#f93',1,1,26,9);word(x,'GUNS',3,2,'#1a1a1a');}),
-  exit:spr(14,6,x=>{R(x,'#1c8a40',0,0,14,6);R(x,'#fff',2,2,7,2);R(x,'#fff',8,1,2,4);R(x,'#fff',10,2,2,2);}),
-  siren:[spr(8,2,x=>{R(x,'#f33',0,0,4,2);R(x,'#124',4,0,4,2);}),spr(8,2,x=>{R(x,'#411',0,0,4,2);R(x,'#48f',4,0,4,2);})],
+  gunsign:spr(56,22,x=>{
+    R(x,'#1a1a1a',0,0,56,22);R(x,'#f93',2,2,52,18);R(x,'#ffb85c',2,2,52,3);R(x,'#d87a20',2,17,52,3);
+    for(const [px,py] of [[3,3],[51,3],[3,17],[51,17]])R(x,'#1a1a1a',px,py,2,2);
+    x.save();x.translate(6,4);x.scale(2,2);word(x,'GUNS',0,0,'#1a1a1a');x.restore();
+  }),
+  exit:spr(28,12,x=>{
+    R(x,'#0e5a28',0,0,28,12);R(x,'#1c8a40',1,1,26,10);R(x,'#2eb85c',1,1,26,1);
+    R(x,'#fff',5,5,13,2);for(let i=0;i<5;i++)R(x,'#fff',17+i,1+i,2,10-i*2);
+  }),
+  // the flashing lights over a police car that hunts me: red and blue in turn, with a glow
+  siren:[0,1].map(f=>spr(20,8,x=>{
+    R(x,f?'rgba(80,140,255,.35)':'rgba(255,60,60,.35)',f?9:0,0,11,8);
+    R(x,f?'#411':'#f33',3,3,6,3);R(x,f?'#48f':'#124',11,3,6,3);R(x,'#fff',f?12:4,3,2,1);
+  })),
   job:beacon('80,200,255'), job2:beacon('255,120,170'), goal:beacon('255,220,60'), guns:beacon('255,140,40'), paint:beacon('200,90,255'), home:beacon('120,255,140'),
 };
+IM.boom=IM.boomF[2]; IM.smoke=IM.smokeF[0]; IM.rocket=IM.rocketF[0];   // the old names, one picture each
 const MARKCOL={job:'#5cf',job2:'#f7a',goal:'#fd3',guns:'#f93',paint:'#c6f',home:'#7f8'};
 IM.job3=beacon('255,255,255'); MARKCOL.job3='#fff';   // the third mission giver has a white light
 
@@ -834,7 +1392,7 @@ function buildPads(){
 buildPads();
 // HZ, AZ = how high the police helicopter and the other one fly. Below HLOW a blast can reach a helicopter.
 const HZ=3.2, AZ=3.5, HLOW=1.6;
-const heliShade=spr(22,3,x=>{R(x,'rgba(0,0,0,.35)',3,0,16,3);R(x,'rgba(0,0,0,.35)',0,1,22,1);});
+const heliShade=spr(44,6,x=>{R(x,'rgba(0,0,0,.2)',7,0,30,6);R(x,'rgba(0,0,0,.2)',0,2,44,2);R(x,'rgba(0,0,0,.18)',3,1,38,4);});
 
 // ---------- moving around ----------
 // walls and closed doors stop people. The sea stops everybody but me: seaOK is true while my own steps are checked.
@@ -1285,10 +1843,25 @@ function findCarShot(maxD){
   }
   return bc;
 }
-// a burnt car: the same pictures and the same size, but black
+// a burnt car: the same pictures and the same size, but black from the fire, with rust, and the glass is gone
+function burn(im){
+  return lods(spr(im.width,im.height,x=>{
+    x.drawImage(im,0,0);
+    const d=x.getImageData(0,0,im.width,im.height), a=d.data;
+    for(let i=0,n=0;i<a.length;i+=4,n++){
+      if(a[i+3]<200)continue;   // the shadow stays as it is
+      const px=n%im.width, py=n/im.width|0, v=(a[i]*.3+a[i+1]*.5+a[i+2]*.2)*.2, h=(((px>>1)*73856093^(py>>1)*19349663)>>>0)%23;   // spots of 2 x 2, spread without a pattern
+      let r=20+v, gr=18+v*.9, b=18+v*.8;
+      if(a[i+2]>a[i]+25&&a[i+1]>a[i]+10){r=9;gr=8;b=8;}   // blue = a window: I see the dark inside
+      else if(h<3){r+=58;gr+=22;b+=2;}                     // rust
+      else if(h<7){r*=.6;gr*=.6;b*=.6;}                     // soot
+      a[i]=r;a[i+1]=gr;a[i+2]=b;
+    }
+    x.putImageData(d,0,0);
+  }));
+}
 function wreckOf(k){
-  const dark=im=>tint(im,'rgba(15,15,15,.85)');
-  return k.burnt||(k.burnt={side:dark(k.side),sideL:dark(k.sideL),rear:dark(k.rear),front:dark(k.front),max:0,police:false,len:k.len,wid:k.wid,hgt:k.hgt,rad:k.rad});
+  return k.burnt||(k.burnt={side:burn(k.side),sideL:burn(k.sideL),rear:burn(k.rear),front:burn(k.front),max:0,police:false,len:k.len,wid:k.wid,hgt:k.hgt,rad:k.rad});
 }
 // bullets hurt a car. At 2 hits left it smokes, at 0 it blows up. army = the army did it, so the blast is not my crime.
 function shootCar(c,dmg,army){
@@ -2297,6 +2870,42 @@ function drawList(){
   }
   g.globalAlpha=1;
 }
+// Far away a picture is drawn much smaller than it is: then its small copy goes into the list in its place.
+// One pass over the finished list. (Small helper calls on every add() line made the whole of render() slow.)
+function smallCopies(){
+  for(const s of list){
+    let e=SMALL.get(s.im);
+    if(!e)continue;
+    const sz=s.h/s.d*PROJ;
+    if(sz>=e.lim)continue;
+    if(!s.w)s.w=s.h*s.im.width/s.im.height;   // keep the width of the big picture
+    do{s.im=e.lo;e=SMALL.get(s.im);}while(e&&sz<e.lim);
+  }
+}
+// fire, smoke, flying bits and rockets of this moment: they go into the list of flat pictures
+function addFx(){
+  for(const f of fx){
+    if(f.boom){
+      // a white flash, a ball of fire that grows, then dark smoke that goes up. Glowing bits fly away from it.
+      const p=1-f.t/.7, n=Math.min(5,p*7|0), s=1+(.7-f.t)*3.5;
+      add(IM.boomF[n],f.x,f.y,n?s:s*1.4,n>3?(p-.55)*1.6:0);
+      if(p<.8)for(let i=0;i<5;i++){const a=i*1.26+f.x*7, d=.3+p*2.1;add(IM.ember,f.x+Math.cos(a)*d,f.y+Math.sin(a)*d,.14,.3+p*(2.6-3*p)*(1+i%2*.4));}
+    }
+    else if(f.puff===2)add(IM.smokeF[f.t>.36?0:f.t>.16?1:2],f.x,f.y,(f.s||.45)*(1.5-f.t),f.z+(.6-f.t)*1.2);   // smoke goes up and gets thin. s = its size, if not the normal one
+    else if(f.puff)add(f.t>.07?IM.puff:IM.puff2,f.x,f.y,.3,f.z-.15);
+  }
+  for(const r of rockets)add(IM.rocketF[time*20&1],r.x,r.y,.3,.38);
+}
+// my hand and my weapon, when I look through my own eyes
+function drawHand(){
+  const k=WP[P.weapon], F=FPW[P.weapon], hit=P.atk>0;
+  let bx=190, by=VH-84+(P.moving?Math.round(Math.sin(P.walk*3)*2):0);
+  if(!k.melee)by+=hit?3:0;                                      // a gun kicks
+  else if(k.look==='bat'){if(hit){bx-=8;by+=12;}else by-=8;}    // the bat comes down when I hit
+  else if(hit){bx-=10;by-=10;}                                  // a knife or a fist goes forward
+  g.drawImage(F.im,bx,by);
+  if(hit&&!k.melee)g.drawImage(FPF,bx+F.mx-14,by+F.my-14);
+}
 function render(){
   relight();
   FT[SEA]=SEAF[(time*3|0)&3];   // the sea moves a little
@@ -2409,7 +3018,7 @@ function render(){
     const sw=(c.k.len||1.58)*Math.abs(vs), ew=(c.k.wid||.76)*Math.abs(ve), tot=sw+ew, endRight=(ve>0)!==(vs>0)?1:-1;
     if(sw>.1){const off=-endRight*(tot-sw)/2;add(vs>0?c.k.side:c.k.sideL,c.x+rightX*off,c.y+rightY*off,hgt,z,false,sw);}
     if(ew>.08){const off=endRight*(tot-ew)/2;add(ve>0?c.k.rear:c.k.front,c.x+rightX*off,c.y+rightY*off,hgt,z,false,ew);}
-    if(c.ai===2&&!c.k.army)add(IM.siren[time%.4<.2?0:1],c.x,c.y,.06,.6);
+    if(c.ai===2&&!c.k.army)add(IM.siren[time%.4<.2?0:1],c.x,c.y,.1,.57);
   }
   for(const c of cops){
     const S=COPS[c.kind];
@@ -2422,13 +3031,8 @@ function render(){
     else if(p.call>0){add(S.call,p.x,p.y,.75,0);if(time%.5<.3)add(IM.phone,p.x,p.y,.2,.8);}
     else add((p.hx*(p.x-camX)+p.hy*(p.y-camY)>0?S.back:S.walk)[p.walk%2<1?1:2],p.x,p.y,.75,0);   // from behind when they walk away
   }
-  for(const p of picks)add(IM[p.k],p.x,p.y,.26,.12+Math.sin(time*4+p.x)*.05);
-  for(const f of fx){
-    if(f.boom)add(IM.boom,f.x,f.y,1+(.7-f.t)*3.5,0);                                   // the fire ball grows
-    else if(f.puff===2)add(IM.smoke,f.x,f.y,f.s||.45,f.z+(.6-f.t)*1.2);                // smoke goes up. s = its size, if not the normal one
-    else if(f.puff)add(IM.puff,f.x,f.y,.3,f.z-.15);
-  }
-  for(const r of rockets)add(IM.rocket,r.x,r.y,.16,.45);
+  for(const p of picks)add(IM[p.k],p.x,p.y,.31,.095+Math.sin(time*4+p.x)*.05);   // .31: the picture has a light around the thing, the thing itself is .26 high as before
+  addFx();
   if(state!=='title')for(const m of marks())add(IM[m.k],m.x,m.y,3,0,true);
   for(const q of SPOT.guns)add(IM.gunsign,q.sign[0],q.sign[1],.42,1.1);   // the board over the door of a gun shop
   drawHeli(heli,IM.heli,HZ); drawHeli(air,IM.heli2,AZ);
@@ -2442,22 +3046,10 @@ function render(){
     if(P.wet)add(IM.swim,P.x,P.y,.3,0);
     else{const S=PL[P.weapon];add(P.atk>0?S.atk:S.walk[P.moving?(P.walk%2<1?1:2):0],P.x,P.y,.75,0);}
   }
+  smallCopies();
   drawList();
   // in a room I look through my own eyes: show my hand and the weapon
-  if(state==='play'&&!P.car&&pd<=.7&&!P.wet){
-    const bx=206, by=VH-44+(P.atk>0?3:0)+(P.moving?Math.round(Math.sin(P.walk*3)*2):0);
-    R(g,'#17171c',bx,by+22,24,30);R(g,'#000',bx+3,by+12,16,14);
-    const k=WP[P.weapon], L=k.look, long=L==='tube'?20:L==='long'||L==='mg'?14:0, wide=L==='tube'?14:L==='mg'?10:8;
-    if(L==='knife'){R(g,'#d8d8e0',bx+9,by-16,4,30);R(g,'#666',bx+4,by+12,14,3);}
-    else if(L==='bat'){const t=by-(P.atk>0?14:34);R(g,'#c89a5a',bx+8,t,7,20);R(g,'#b88a4a',bx+9,t+20,5,by-t-4);}   // it comes down when I hit
-    else if(L==='fist')R(g,'#000',bx+2,by+6-(P.atk>0?10:0),18,10);
-    else{
-      R(g,k.col,bx+11-wide/2,by-6-long,wide,22+long);R(g,'#77777f',bx+5,by+10,12,6);
-      if(L==='tube')R(g,'#2c3820',bx+4,by-6-long,wide,3);
-      if(L==='mg')R(g,'#3d5a2e',bx+16,by-2,6,10);
-      if(P.atk>0){R(g,'#ff7',bx+3,by-18-long,16,12);R(g,'#fff',bx+8,by-14-long,6,6);}
-    }
-  }
+  if(state==='play'&&!P.car&&pd<=.7&&!P.wet)drawHand();
   // night makes everything dark and blue, the evening and the morning are orange. Lights are drawn on top after that.
   const dark=nf*NIGHTA*(inR?.25:1), warm=duskF()*.14;   // the night is dark blue, but I can still see well
   if(dark>.01){g.fillStyle='rgba(6,10,40,'+dark.toFixed(3)+')';g.fillRect(0,0,W,VH);}

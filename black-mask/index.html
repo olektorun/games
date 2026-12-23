@@ -145,8 +145,29 @@ const SKY=new Uint32Array(spr(SKYW,HOR,x=>{
 const skyU=new Int32Array(W);
 for(let x=0;x<W;x++)skyU[x]=Math.round(Math.atan(PLANE*(2*x/W-1))*SKYW/(Math.PI*2));
 
-// me: seen from behind, black clothes and a balaclava. weapon 0 pistol, 1 knife, 2 SMG, 3 shotgun, 4 rifle, 5 fists
-function playerImg(weapon,step,attack){
+// weapons. melee = for hitting, the others shoot. cap = bullets in the gun, pack = bullets in one box from the shop
+// look = how it is drawn in my hand, col = its colour, snd = the sound of a hit, low = a deep tone under the shot
+// New weapons go at the end: the number of a weapon is its place in this list.
+const WP=[
+  {name:'PISTOL', dmg:1,cool:.28,cap:12,pack:24,ammo$:40, price:200, range:30,loud:.25,look:'pistol',col:'#a8a8b2'},
+  {name:'KNIFE',  dmg:3,cool:.42,melee:1,price:100,look:'knife',snd:[900,300]},
+  {name:'SMG',    dmg:1,cool:.09,cap:30,pack:60,ammo$:70, price:600, range:30,loud:.16,look:'smg',col:'#55555e'},
+  {name:'SHOTGUN',dmg:3,cool:.8, cap:6, pack:12,ammo$:80, price:900, range:9, loud:.35,wide:1,look:'long',col:'#6a4428'},   // strong, but only near
+  {name:'RIFLE',  dmg:4,cool:.9, cap:5, pack:10,ammo$:100,price:1500,range:34,loud:.3,look:'long',col:'#33333a'},           // one shot is enough
+  {name:'FISTS',  dmg:1,cool:.35,melee:1,look:'fist',snd:[260,120]},                                                        // always there, nobody can take them
+  {name:'BAT',    dmg:2,cool:.5, melee:1,price:60,look:'bat',snd:[170,70]},
+  {name:'REVOLVER',   dmg:2,cool:.45,cap:6, pack:18,ammo$:50, price:400, range:30,loud:.3, look:'pistol',col:'#70707a',low:150},
+  {name:'MACHINE GUN',dmg:2,cool:.1, cap:40,pack:80,ammo$:120,price:2500,range:34,loud:.22,look:'mg',col:'#22222a',low:95},
+  {name:'BAZOOKA',    dmg:0,cool:1.5,cap:1, pack:3, ammo$:300,price:4000,range:40,loud:.3, look:'tube',col:'#4a5a34',rocket:1},   // fires a rocket, see newRocket
+];
+const FISTS=5;
+const ORDER=[0,7,2,8,3,4,9,6,1,FISTS];           // the order for the Q key, the number keys, the bag and the shop
+const GUNS=ORDER.filter(w=>!WP[w].melee);        // everything that shoots
+// a bag with no weapons, only the fists: a new game, or after an arrest
+const noGuns=()=>({weapon:FISTS,own:WP.map((k,w)=>w===FISTS?1:0),mags:WP.map(()=>0),res:WP.map(()=>0)});
+
+// me: seen from behind, black clothes and a balaclava. k = the weapon in my hand (one of WP)
+function playerImg(k,step,attack){
   return spr(28,40,x=>{
     const J='#17171c', J2='#2a2a32', PT='#101015', GL='#000', SH='#5a5a62';
     const l1=step===1?2:0, l2=step===2?2:0, a1=step===1?1:0, a2=step===2?1:0;
@@ -155,21 +176,28 @@ function playerImg(weapon,step,attack){
     R(x,J,9,12,10,13);R(x,J2,9,12,1,13);R(x,J2,18,12,1,13);R(x,J2,13,14,2,9);R(x,'#3a3a44',9,23,10,2);
     R(x,'#0b0b0e',11,4,6,8);R(x,'#34343e',11,4,6,1);R(x,'#34343e',11,5,1,5);R(x,'#1c1c22',12,11,4,1);
     R(x,J,6,13+a1,3,10);R(x,GL,6,23+a1,3,2);
-    if(weapon!==1&&weapon!==5){
+    const L=k.look;
+    if(!k.melee){
       const up=attack?1:0;   // the arm is bent forward with the gun next to the shoulder
       R(x,J,19,13,3,6);R(x,J,20,15-up,3,4);R(x,GL,21,12-up,2,3);
-      if(weapon>=3){R(x,weapon===3?'#6a4428':'#33333a',20,2-up,4,11);R(x,'#55555e',21,0,2,4);R(x,'#33333a',21,13-up,2,4);}   // a long gun
-      else if(weapon===2){R(x,'#55555e',20,5-up,4,8);R(x,'#33333a',21,13-up,2,4);}
-      else{R(x,'#a8a8b2',21,8-up,2,5);R(x,'#77777f',21,12-up,3,2);}
-      if(attack){R(x,'#ff7',19,1,6,5);R(x,'#fff',21,2,2,3);}
+      if(L==='tube'){R(x,k.col,18,1-up,6,17);R(x,'#2c3820',18,1-up,6,2);R(x,'#2c3820',18,16-up,6,2);R(x,'#62754a',19,3-up,1,13);R(x,GL,22,10-up,2,3);}   // a thick tube on the shoulder
+      else if(L==='mg'){R(x,k.col,20,1-up,4,12);R(x,'#111',21,0,2,2);R(x,'#3d5a2e',24,7-up,2,4);R(x,'#33333a',21,13-up,2,4);}   // long and dark, with a box of bullets on the side
+      else if(L==='long'){R(x,k.col,20,2-up,4,11);R(x,'#55555e',21,0,2,4);R(x,'#33333a',21,13-up,2,4);}
+      else if(L==='smg'){R(x,k.col,20,5-up,4,8);R(x,'#33333a',21,13-up,2,4);}
+      else{R(x,k.col,21,8-up,2,5);R(x,'#77777f',21,12-up,3,2);}
+      if(attack){R(x,'#ff7',19,1,6,5);R(x,'#fff',21,2,2,3);if(L==='tube')R(x,'#ff7',19,18,4,3);}
     }else if(attack){
-      R(x,J,19,13,5,3);R(x,GL,24,13,2,3);if(weapon===1){R(x,'#e8e8f0',26,8,1,6);R(x,'#666',25,13,3,1);}
+      R(x,J,19,13,5,3);R(x,GL,24,13,2,3);
+      if(L==='knife'){R(x,'#e8e8f0',26,8,1,6);R(x,'#666',25,13,3,1);}
+      if(L==='bat'){R(x,'#b88a4a',25,7,2,6);R(x,'#c89a5a',24,0,3,8);}
     }else{
-      R(x,J,19,13+a2,3,10);R(x,GL,19,23+a2,3,2);if(weapon===1)R(x,'#d8d8e0',22,22+a2,1,6);
+      R(x,J,19,13+a2,3,10);R(x,GL,19,23+a2,3,2);
+      if(L==='knife')R(x,'#d8d8e0',22,22+a2,1,6);
+      if(L==='bat'){R(x,'#b88a4a',22,20+a2,2,6);R(x,'#c89a5a',22,26+a2,3,9);}
     }
   });
 }
-const PL=[0,1,2,3,4,5].map(w=>({walk:[0,1,2].map(s=>playerImg(w,s,false)),atk:playerImg(w,0,true)}));
+const PL=WP.map(k=>({walk:[0,1,2].map(s=>playerImg(k,s,false)),atk:playerImg(k,0,true)}));
 
 // other people: seen from the front. k = colours. Police have a cap or a helmet, the rest have hair.
 // pose 0 = walking, 1 = aiming, 2 = shooting, 3 = on the phone
@@ -287,6 +315,7 @@ const IM={
   cash:spr(12,10,x=>{R(x,'#333',4,0,4,2);R(x,'#2e7d32',0,2,12,8);R(x,'#43a047',0,2,12,2);R(x,'#fd3',5,4,2,5);R(x,'#fd3',4,5,4,1);R(x,'#fd3',4,7,4,1);}),
   puff:spr(8,8,x=>{R(x,'#fe8',2,0,4,8);R(x,'#fe8',0,2,8,4);R(x,'#fff',3,3,2,2);}),
   smoke:spr(8,8,x=>{R(x,'rgba(60,60,60,.7)',2,0,4,8);R(x,'rgba(60,60,60,.7)',0,2,8,4);R(x,'rgba(110,110,110,.7)',3,2,3,3);}),
+  rocket:spr(6,6,x=>{R(x,'#555',1,0,4,6);R(x,'#555',0,1,6,4);R(x,'#f80',1,1,4,4);R(x,'#ff7',2,2,2,2);}),   // seen from behind: the fire of its engine
   boom:spr(16,16,x=>{R(x,'#e40',3,1,10,14);R(x,'#e40',1,3,14,10);R(x,'#f80',4,3,8,10);R(x,'#f80',3,5,10,6);R(x,'#fd3',6,5,4,6);R(x,'#fd3',5,6,6,4);R(x,'#fff',7,7,2,2);}),
   phone:spr(10,10,x=>{R(x,'#fff',0,0,10,7);R(x,'#fff',2,7,3,2);R(x,'#d22',4,1,2,3);R(x,'#d22',4,5,2,1);}),   // "!" bubble over somebody who calls the police
   swim:spr(28,14,x=>{R(x,'#0b0b0e',11,0,6,8);R(x,'#34343e',11,0,6,1);R(x,'#17171c',7,8,14,4);R(x,'#bfe4ff',5,10,4,1);R(x,'#bfe4ff',19,10,4,1);R(x,'#bfe4ff',2,11,24,1);R(x,'#8cc8f0',0,12,28,2);}),   // me in the water
@@ -533,19 +562,9 @@ function doorAhead(){
 }
 
 // ---------- game state ----------
-const P={wet:false,swim:0,x:0,y:0,a:0,hp:100,weapon:5,own:[0,0,0,0,0,1],mags:[0,0,0,0,0,0],res:[0,0,0,0,0,0],med:1,armor:0,cool:0,reload:0,walk:0,atk:0,hurt:0,turn:0,moving:false,car:null};
-// weapons. melee = for hitting, the others shoot. cap = bullets in the gun, pack = bullets in one box from the shop
-const WP=[
-  {name:'PISTOL', dmg:1,cool:.28,cap:12,pack:24,ammo$:40, price:200, range:30,loud:.25},
-  {name:'KNIFE',  dmg:3,cool:.42,melee:1,price:100},
-  {name:'SMG',    dmg:1,cool:.09,cap:30,pack:60,ammo$:70, price:600, range:30,loud:.16},
-  {name:'SHOTGUN',dmg:3,cool:.8, cap:6, pack:12,ammo$:80, price:900, range:9, loud:.35,wide:1},   // strong, but only near
-  {name:'RIFLE',  dmg:4,cool:.9, cap:5, pack:10,ammo$:100,price:1500,range:34,loud:.3},           // one shot is enough
-  {name:'FISTS',  dmg:1,cool:.35,melee:1},                                                       // always there, nobody can take them
-];
-const ORDER=[0,2,3,4,1,5];   // the order for the Q key and the number keys
+const P={wet:false,swim:0,x:0,y:0,a:0,hp:100,...noGuns(),med:1,armor:0,cool:0,reload:0,walk:0,atk:0,hurt:0,turn:0,moving:false,car:null};
 const melee=()=>!!WP[P.weapon].melee;
-let state='title', cops=[], peds=[], cars=[], picks=[], fx=[], time=0;
+let state='title', cops=[], peds=[], cars=[], picks=[], fx=[], rockets=[], time=0;
 let money=0, best=0, heat=0, stars=0, unseen=0, seenNow=false, lastX=0, lastY=0;
 let job=null, brief=null, jobN=0, jobSpot=0, jobWait=0, shopT=0, down=null;
 let air=null, airT=6;   // a helicopter that only flies over the city, and the seconds until the next one
@@ -589,8 +608,8 @@ function newTraffic(minD,police,maxD){
 }
 function resetWorld(){
   clock=10;
-  Object.assign(P,{wet:false,swim:0,x:SPOT.start[0],y:SPOT.start[1],a:Math.PI/2,hp:100,weapon:5,own:[0,0,0,0,0,1],mags:[0,0,0,0,0,0],res:[0,0,0,0,0,0],med:1,armor:0,cool:0,reload:0,walk:0,atk:0,hurt:0,turn:0,car:null});
-  cops=[]; peds=[]; picks=[]; fx=[]; money=0; heat=0; stars=0; unseen=0; job=null; brief=null; jobN=0; jobSpot=0; jobWait=0; down=null;
+  Object.assign(P,{wet:false,swim:0,x:SPOT.start[0],y:SPOT.start[1],a:Math.PI/2,hp:100,...noGuns(),med:1,armor:0,cool:0,reload:0,walk:0,atk:0,hurt:0,turn:0,car:null});
+  cops=[]; peds=[]; picks=[]; fx=[]; rockets=[]; money=0; heat=0; stars=0; unseen=0; job=null; brief=null; jobN=0; jobSpot=0; jobWait=0; down=null;
   taxi=null; heli=null; banner=null; air=null; airT=6; for(const c of CONTACTS){c.n=0;c.wait=0;}
   msgT=0; spawnT=1; flowT=0; pickT=10; camK=1; lastX=P.x; lastY=P.y;
   for(const o of objs){o.broken=false;if(o.k.r)objAt[at(o.x|0,o.y|0)]=o;}   // put back what cars knocked over
@@ -660,7 +679,7 @@ function wakeUp(){
   const pay=Math.min(money,down.fine);
   money-=pay; P.car=null; P.swim=0; P.wet=false; P.x=down.spot[0]; P.y=down.spot[1]; P.a=Math.PI/2; P.hp=100; heat=0; setStars();
   for(const c of cops)c.alert=false;
-  if(down.loseAmmo){P.own=[0,0,0,0,0,1];P.mags=[0,0,0,0,0,0];P.res=[0,0,0,0,0,0];P.weapon=5;}
+  if(down.loseAmmo)Object.assign(P,noGuns());
   state='play'; say(down.loseAmmo?'You are free. The police kept your weapons':pay?'You paid $'+pay:'You are free to go'); down=null;
 }
 function hurtPlayer(d){
@@ -706,7 +725,7 @@ function attack(){
   const w=P.weapon, k=WP[w];
   if(k.melee){
     if(P.car)return;
-    P.cool=k.cool; P.atk=.2; tone(w===1?900:260,.08,'triangle',.06,w===1?300:120);
+    P.cool=k.cool; P.atk=.2; tone(k.snd[0],.08,'triangle',.06,k.snd[1]);
     if(aim)hit(aim,k.dmg);
     return;
   }
@@ -714,15 +733,21 @@ function attack(){
     if(P.res[w]>0)reload(); else{P.cool=.3;say('No ammo for the '+k.name.toLowerCase());swap();}
     return;
   }
-  P.mags[w]--; P.cool=k.cool; P.atk=.08; bang(w===2?.1:.2,k.loud);
+  P.mags[w]--; P.cool=k.cool; P.atk=.08; bang(k.cool<.15?.1:.2,k.loud);   // fast guns make short bangs
+  if(k.low)tone(k.low,.1,'square',.05,k.low/2);
+  if(k.rocket)tone(420,.5,'sawtooth',.05,70);   // the rocket hisses away
   scare(P.x,P.y,12); crime(.4);   // a shot is loud: people run, and a witness may report it
   if(stars>0)alertAround(P.x,P.y,15);
   const gx=P.x+dirX*.4+rightX*.25, gy=P.y+dirY*.4+rightY*.25;
   let ex, ey;
-  if(aim){ex=aim.x;ey=aim.y;hit(aim,k.dmg);}
+  if(k.rocket){   // the rocket flies to the place I aim at and does the damage there
+    const d=castDist(camX,camY,dirX,dirY)-.05, to=aim||aimCar||{x:camX+dirX*d,y:camY+dirY*d};
+    newRocket(P.x+dirX*.15+rightX*.15,P.y+dirY*.15+rightY*.15,to.x,to.y);   // it starts inside my own circle, so never inside a wall
+  }
+  else if(aim){ex=aim.x;ey=aim.y;hit(aim,k.dmg);}
   else if(aimCar){ex=aimCar.x;ey=aimCar.y;fx.push({puff:1,x:ex,y:ey,z:.4,t:.15});shootCar(aimCar,k.dmg);}
   else{const d=castDist(camX,camY,dirX,dirY)-.05;ex=camX+dirX*d;ey=camY+dirY*d;fx.push({puff:1,x:ex,y:ey,z:CAMH,t:.15});}
-  fx.push({ax:gx,ay:gy,az:.6,bx:ex,by:ey,bz:.55,t:.06,col:'#ffe'});
+  if(!k.rocket)fx.push({ax:gx,ay:gy,az:.6,bx:ex,by:ey,bz:.55,t:.06,col:'#ffe'});
   if(P.mags[w]===0&&P.res[w]>0)reload();
 }
 function reload(){const w=P.weapon,k=WP[w];if(P.reload<=0&&!k.melee&&P.mags[w]<k.cap&&P.res[w]>0){P.reload=1;tone(300,.08,'square',.04);}}
@@ -740,16 +765,16 @@ function useMed(){
 
 // ---------- bag and gun shop: one list on the screen, choose a row ----------
 let menu=null, shopLock=false;   // shopLock: I just left the shop list, do not open it again until I walk away
+const ROW0=124, ROWH=25;         // the list on the screen: where the first row starts and how high a row is. 13 rows fit.
 function shopRows(){
   const rows=[];
-  for(const w of [0,2,3,4,1]){
-    const k=WP[w];
-    if(P.own[w])rows.push({text:k.name,right:'you have it'});
-    else rows.push({text:k.name,right:'$'+k.price,on:money>=k.price,fn:()=>{money-=k.price;P.own[w]=1;if(!k.melee)P.mags[w]=k.cap;P.weapon=w;}});
-  }
-  for(const w of [0,2,3,4])if(P.own[w]){
-    const k=WP[w];
-    rows.push({text:k.name+' ammo x'+k.pack,right:P.res[w]>=k.cap*8?'full':'$'+k.ammo$,on:money>=k.ammo$&&P.res[w]<k.cap*8,fn:()=>{money-=k.ammo$;P.res[w]=Math.min(k.cap*8,P.res[w]+k.pack);}});
+  // one row for every weapon: first it sells the weapon, and when I have the gun the same row sells its ammo
+  for(const w of ORDER){
+    const k=WP[w], full=k.cap*8;
+    if(!k.price)continue;   // the fists are not for sale
+    if(!P.own[w])rows.push({text:k.name,right:'$'+k.price,on:money>=k.price,fn:()=>{money-=k.price;P.own[w]=1;if(!k.melee)P.mags[w]=k.cap;P.weapon=w;}});
+    else if(k.melee)rows.push({text:k.name,right:'you have it'});
+    else rows.push({text:k.name+' ammo x'+k.pack,right:P.res[w]>=full?'full':'$'+k.ammo$,on:money>=k.ammo$&&P.res[w]<full,fn:()=>{money-=k.ammo$;P.res[w]=Math.min(full,P.res[w]+k.pack);}});
   }
   rows.push({text:'ARMOR VEST',right:P.armor>=100?'you wear it':'$300',on:money>=300&&P.armor<100,fn:()=>{money-=300;P.armor=100;}});
   rows.push({text:'MEDKIT',right:P.med>=5?'bag is full':'$80',on:money>=80&&P.med<5,fn:()=>{money-=80;P.med++;}});
@@ -784,7 +809,7 @@ function menuKey(code){
 }
 // a click or a tap at x, y on the list: choose that row, or leave when it is beside the list
 function menuTap(x,y){
-  const i=Math.floor((y-144)/28);
+  const i=Math.floor((y-ROW0)/ROWH);
   if(x<150||x>810||y<84||y>484){closeMenu();return;}
   if(i>=0&&i<menuRows().length){menu.sel=i;menuKey('Enter');}
 }
@@ -889,16 +914,47 @@ function shootCar(c,dmg){
   if(c.ai===1){c.ai=0;c.v=0;newPed(c.x+Math.sin(c.a)*.9,c.y-Math.cos(c.a)*.9,6);}   // the driver jumps out and runs
   if(c.hp<=0)explode(c);
 }
+// A car blows up. It is a wreck BEFORE the blast, so cars that set each other on fire blow up only once each.
 function explode(c){
   if(c.wreck)return;
   c.wreck=true; c.k=wreckOf(c.k); c.ai=0; c.v=0; c.gone=30;   // the wreck stays for 30 seconds
-  fx.push({boom:1,x:c.x,y:c.y,t:.7}); bang(.5,.4); tone(90,.5,'sawtooth',.12,40);
-  if(P.car===c){P.car=null;hurtPlayer(60);}
-  else if(near(c.x,c.y,2.4))hurtPlayer(P.car?60:30);
-  for(const p of cops)if(!p.dead&&Math.hypot(p.x-c.x,p.y-c.y)<2.4)hitCop(p,9);
-  for(const p of peds)if(!p.dead&&Math.hypot(p.x-c.x,p.y-c.y)<2.4)hitPed(p);
-  scare(c.x,c.y,16); crime(3,c.x,c.y);
-  for(const o of cars)if(o!==c&&Math.hypot(o.x-c.x,o.y-c.y)<2.2)shootCar(o,3);   // the fire can jump to the next car
+  if(P.car===c)P.car=null;                                    // I am thrown out, right in the middle of the blast
+  blast(c.x,c.y,2.4);
+}
+// The one explosion of the game, at x,y: a car, a rocket, anything that blows up. r = how far it reaches. Walls stop it.
+// Police and people in it go down, cars are badly broken (a car in the middle blows up too), I get hurt, and it is a crime.
+let blastT=-1;   // the time when a blast last hurt me
+function blast(x,y,r){
+  fx.push({boom:1,x,y,t:.7}); bang(.5,.4); tone(90,.5,'sawtooth',.12,40);
+  const far=e=>Math.hypot(e.x-x,e.y-y), inIt=e=>far(e)<r&&los(x,y,e.x,e.y);
+  // at most 60, and explosions that set each other off in the same moment hurt me only once: one blast never takes all my health
+  if(inIt(P)&&time>blastT){blastT=time;const d=20+40*(1-far(P)/r);hurtPlayer(P.car?d*2:d);}
+  for(const p of cops)if(!p.dead&&inIt(p))hitCop(p,9);
+  for(const p of peds)if(!p.dead&&inIt(p))hitPed(p);
+  scare(x,y,16); crime(3,x,y);
+  for(const o of cars)if(inIt(o))shootCar(o,far(o)<.9?9:3);   // the fire can jump to the next car
+}
+// A rocket: flies in a straight line from x,y to tx,ty and blows up there, or sooner at a wall, a car or a person.
+function newRocket(x,y,tx,ty){
+  const dx=tx-x, dy=ty-y, l=Math.hypot(dx,dy)||1;
+  // left = how far it still flies: to the aim, to the first wall, and never more than 40
+  rockets.push({x,y,dx:dx/l,dy:dy/l,left:Math.min(l,castDist(x,y,dx/l,dy/l)-.1,40),far:0,smoke:0,gone:false});
+}
+function updateRockets(dt){
+  for(const r of rockets){
+    const near1=(e,d)=>Math.hypot(e.x-r.x,e.y-r.y)<d;
+    for(let go=22*dt;go>0&&!r.gone;go-=.3){   // small steps, so it can not jump over somebody
+      const s=Math.min(.3,go,r.left);
+      r.x+=r.dx*s; r.y+=r.dy*s; r.left-=s; r.far+=s;
+      // at the start of the flight (far < 1) it hits nothing: that is the one who fired it and the car they sit in
+      const c=r.far>1&&cars.find(c=>!c.wreck&&near1(c,.6));
+      if(c){r.gone=true;explode(c);}
+      else if(r.left<=0||(r.far>1&&(cops.some(p=>!p.dead&&near1(p,.45))||peds.some(p=>!p.dead&&near1(p,.45))))){r.gone=true;blast(r.x,r.y,2.5);}
+    }
+    r.smoke-=dt;
+    if(!r.gone&&r.smoke<=0&&r.far>1.5){r.smoke=.03;fx.push({puff:2,x:r.x,y:r.y,z:.3,t:.4,s:.25});}   // a thin trail of smoke over the rocket, not right in front of my eyes
+  }
+  rockets=rockets.filter(r=>!r.gone);
 }
 // traffic and police cars drive on the lanes like on rails. At a crossing they pick a new way.
 function plan(c,rc){
@@ -1166,7 +1222,7 @@ function act(code){
   if(code==='KeyQ')swap();
   if(code==='KeyI'||code==='Tab')openMenu(false);
   if(code==='KeyH')useMed();
-  if(/^Digit[1-6]$/.test(code))swap(ORDER[code[5]-1]);
+  if(/^Digit\d$/.test(code))swap(ORDER[(+code[5]+9)%10]);   // keys 1 to 9, then 0, in the same order as the bag
   if(code==='KeyR')reload();
   if(code==='Escape'){state='pause';mAtk=false;}
 }
@@ -1481,7 +1537,7 @@ function update(dt){
     if(!P.car&&d<.6&&d>0){const p=(.6-d)/d;move(a,ex*p,ey*p,.22);}
   }
   for(const p of peds)step(updatePed,p,dt);
-  updateCars(dt);
+  updateCars(dt); updateRockets(dt);
   if(state!=='play')return;
   updateHeli(dt); updateAir(dt);
   updateDoors(dt);
@@ -1518,8 +1574,8 @@ function update(dt){
   // --- things to pick up ---
   for(const p of picks){
     if(Math.hypot(p.x-P.x,p.y-P.y)>(P.car?1.1:.7))continue;
-    if(p.k==='ammo'){   // bullets for the gun in my hand, or for the first gun I own
-      const w=melee()?[0,2,3,4].find(i=>P.own[i]):P.weapon;
+    if(p.k==='ammo'){   // bullets for the gun in my hand, or for the first gun I own. Rockets only come from the shop.
+      const w=melee()||WP[P.weapon].rocket?GUNS.find(i=>P.own[i]&&!WP[i].rocket):P.weapon;
       if(w===undefined||P.res[w]>=WP[w].cap*8)continue;
       P.res[w]=Math.min(WP[w].cap*8,P.res[w]+WP[w].cap); say('+'+WP[w].cap+' '+WP[w].name.toLowerCase()+' ammo');
     }
@@ -1689,9 +1745,10 @@ function render(){
   for(const p of picks)add(IM[p.k],p.x,p.y,.26,.12+Math.sin(time*4+p.x)*.05);
   for(const f of fx){
     if(f.boom)add(IM.boom,f.x,f.y,1+(.7-f.t)*3.5,0);                                   // the fire ball grows
-    else if(f.puff===2)add(IM.smoke,f.x,f.y,.45,f.z+(.6-f.t)*1.2);                     // smoke goes up
+    else if(f.puff===2)add(IM.smoke,f.x,f.y,f.s||.45,f.z+(.6-f.t)*1.2);                // smoke goes up. s = its size, if not the normal one
     else if(f.puff)add(IM.puff,f.x,f.y,.3,f.z-.15);
   }
+  for(const r of rockets)add(IM.rocket,r.x,r.y,.16,.45);
   if(state!=='title')for(const m of marks())add(IM[m.k],m.x,m.y,3,0,true);
   for(const q of SPOT.guns)add(IM.gunsign,q.sign[0],q.sign[1],.42,1.1);   // the board over the door of a gun shop
   if(heli)add(IM.heli[(time*14|0)%2],heli.x,heli.y,1.2,3.2,true,undefined,true);
@@ -1710,10 +1767,16 @@ function render(){
   if(state==='play'&&!P.car&&pd<=.7&&!P.wet){
     const bx=206, by=VH-44+(P.atk>0?3:0)+(P.moving?Math.round(Math.sin(P.walk*3)*2):0);
     R(g,'#17171c',bx,by+22,24,30);R(g,'#000',bx+3,by+12,16,14);
-    const w=P.weapon, long=w>=3&&w<5?14:0;
-    if(w===1){R(g,'#d8d8e0',bx+9,by-16,4,30);R(g,'#666',bx+4,by+12,14,3);}
-    else if(w===5)R(g,'#000',bx+2,by+6-(P.atk>0?10:0),18,10);   // a fist
-    else{R(g,w===0?'#a8a8b2':w===3?'#6a4428':'#55555e',bx+7,by-6-long,8,22+long);R(g,'#77777f',bx+5,by+10,12,6);if(P.atk>0){R(g,'#ff7',bx+3,by-18-long,16,12);R(g,'#fff',bx+8,by-14-long,6,6);}}
+    const k=WP[P.weapon], L=k.look, long=L==='tube'?20:L==='long'||L==='mg'?14:0, wide=L==='tube'?14:L==='mg'?10:8;
+    if(L==='knife'){R(g,'#d8d8e0',bx+9,by-16,4,30);R(g,'#666',bx+4,by+12,14,3);}
+    else if(L==='bat'){const t=by-(P.atk>0?14:34);R(g,'#c89a5a',bx+8,t,7,20);R(g,'#b88a4a',bx+9,t+20,5,by-t-4);}   // it comes down when I hit
+    else if(L==='fist')R(g,'#000',bx+2,by+6-(P.atk>0?10:0),18,10);
+    else{
+      R(g,k.col,bx+11-wide/2,by-6-long,wide,22+long);R(g,'#77777f',bx+5,by+10,12,6);
+      if(L==='tube')R(g,'#2c3820',bx+4,by-6-long,wide,3);
+      if(L==='mg')R(g,'#3d5a2e',bx+16,by-2,6,10);
+      if(P.atk>0){R(g,'#ff7',bx+3,by-18-long,16,12);R(g,'#fff',bx+8,by-14-long,6,6);}
+    }
   }
   // night makes everything dark and blue, the evening and the morning are orange. Lights are drawn on top after that.
   const dark=nf*.34*(inR?.25:1), warm=duskF()*.14;   // the night is dark blue, but I can still see well
@@ -1773,7 +1836,7 @@ function hud(){
   R(h,'#345',20,571,126,6); R(h,'#5af',20,571,126*clamp(P.armor,0,100)/100,6);   // the thin blue bar is the armor vest
   T('medkit x'+P.med,241,564,18,P.med?'#fd4':'#678'); T(touchUsed?'tap: open':'I: open',241,582,13,'#8ac');
   const w=P.weapon;
-  T(WP[w].name,399,576,24,'#fd4');
+  T(WP[w].name,399,576,Math.min(24,136/(WP[w].name.length*.6)|0),'#fd4');   // a long name gets smaller letters, so it stays in its box
   T(melee()?'-':P.reload>0?'RELOAD':P.mags[w]+' / '+P.res[w],557,576,24,'#fd4');
   // the stars blink while the police cannot see me (the level is going down)
   for(let i=0;i<5;i++)star(715+(i-2)*26,566,11,i<stars&&!(unseen>1&&time%.6<.3)?'#fd4':'#345');
@@ -1868,13 +1931,13 @@ function hud(){
     }else if(state==='menu'){   // the bag or the shop: a list of rows, the chosen one is yellow
       const rows=menuRows();
       R(h,'rgba(0,0,0,.7)',0,0,960,504); box(150,84,660,400);
-      T(menu.title,480,124,32,'#fd4'); T('$'+money,780,124,22,'#6d6','right');
+      T(menu.title,480,114,30,'#fd4'); T('$'+money,780,114,22,'#6d6','right');
       rows.forEach((r,i)=>{
-        const y=144+i*28, c=i===menu.sel?'#fd4':r.on?'#fff':'#789';
-        if(i===menu.sel)R(h,'#24384c',166,y,628,26);
-        T(r.text,184,y+20,19,c,'left'); T(r.right||'',776,y+20,19,r.on?'#6d6':c,'right');
+        const y=ROW0+i*ROWH, c=i===menu.sel?'#fd4':r.on?'#fff':'#789';
+        if(i===menu.sel)R(h,'#24384c',166,y,628,ROWH-2);
+        T(r.text,184,y+18,18,c,'left'); T(r.right||'',776,y+18,18,r.on?'#6d6':c,'right');
       });
-      T(touchUsed?'tap a row to choose it. Tap beside the list to leave':'up / down: choose     ENTER: '+(menu.shop?'buy':'use')+'     ESC: leave',480,470,16,'#8ac');
+      T(touchUsed?'tap a row to choose it. Tap beside the list to leave':'up / down: choose     ENTER: '+(menu.shop?'buy':'use')+'     ESC: leave',480,472,16,'#8ac');
     }else if(state==='pause'){
       R(h,'rgba(0,0,0,.6)',0,0,960,504);
       T('PAUSED',380,230,72,'#fd4');

@@ -207,12 +207,12 @@ function personImg(k,pose,step,back){
     R(x,'rgba(0,0,0,.35)',7,38,14,2);
     R(x,k.legs,10,25,4,12-l1);R(x,'#111',10,37-l1,4,2);R(x,k.legs,15,25,4,12-l2);R(x,'#111',15,37-l2,4,2);
     R(x,k.body,9,12,10,13);R(x,k.dark,13,12,2,11);
-    if(!k.hair){R(x,'#fd3',16,14,2,2);R(x,'#111',9,23,10,2);R(x,'#cc3',13,23,2,2);}
+    if(!k.hair){if(!k.army)R(x,'#fd3',16,14,2,2);R(x,'#111',9,23,10,2);R(x,'#cc3',13,23,2,2);}   // a soldier has no police badge
     R(x,k.skin,11,6,6,6);
     if(back){R(x,k.hair||k.hat,11,6,6,4);R(x,k.body,16,14,2,2);R(x,k.dark,13,12,2,11);}   // from behind: no face, no badge
     else{R(x,'#111',12,8,1,1);R(x,'#111',15,8,1,1);}
     if(k.hair){R(x,k.hair,10,3,8,4);R(x,k.hair,10,6,1,3);R(x,k.hair,17,6,1,3);}
-    else if(k.helmet){R(x,k.hat,10,2,8,6);R(x,'#7ac',11,7,6,2);}
+    else if(k.helmet){R(x,k.hat,10,2,8,6);if(k.army)R(x,k.dark,10,7,8,1);else R(x,'#7ac',11,7,6,2);}   // SWAT: a visor. Soldier: an open helmet
     else{R(x,k.hat,10,3,8,3);R(x,'#111',9,6,10,1);R(x,'#fd3',13,4,2,1);}
     if(pose===3){
       R(x,k.body,6,13,3,9);R(x,k.skin,6,22,3,2);R(x,k.body,19,9,3,7);R(x,k.skin,18,7,2,3);R(x,'#222',17,5,2,5);
@@ -227,8 +227,12 @@ function personImg(k,pose,step,back){
 }
 function personDown(k){return spr(36,10,x=>{R(x,'rgba(0,0,0,.3)',1,8,34,2);R(x,k.legs,0,4,10,5);R(x,k.body,9,3,18,6);R(x,k.skin,27,3,5,5);R(x,k.hair||k.hat,31,2,3,7);});}
 const people=k=>{const walk=[0,1,2].map(s=>personImg(k,0,s));return{walk,back:[0,1,2].map(s=>personImg(k,0,s,true)),aim:personImg(k,1,0),fire:personImg(k,2,0),call:personImg(k,3,0),hurt:tint(walk[0],'rgba(255,255,255,.7)'),down:personDown(k)};};
+// the three units that hunt me: 0 officer, 1 SWAT, 2 soldier (the army, at 6 stars). The pictures, then what they can do:
+// hp, dmg = what one hit takes from me, aim = seconds to aim, sp = speed, acc = how well they hit
 const COPS=[{body:'#2a5cc0',dark:'#1e428a',legs:'#1a2a50',skin:'#e8b890',hat:'#1a2a50'},
-            {body:'#3a3f48',dark:'#22262c',legs:'#22262c',skin:'#e8b890',hat:'#22262c',helmet:1}].map(people);
+            {body:'#3a3f48',dark:'#22262c',legs:'#22262c',skin:'#e8b890',hat:'#22262c',helmet:1},
+            {body:'#5a7038',dark:'#3c4c26',legs:'#46582c',skin:'#e8b890',hat:'#3c4c26',helmet:1,army:1}].map(people);
+const UNIT=[{hp:2,dmg:5,aim:.6,sp:2.5,acc:1},{hp:4,dmg:8,aim:.4,sp:2.9,acc:1.2},{hp:6,dmg:11,aim:.3,sp:3,acc:1.3}];
 const PEDS=[{body:'#c44',dark:'#922',legs:'#345',skin:'#e8b890',hair:'#421'},{body:'#4a4',dark:'#272',legs:'#543',skin:'#b07848',hair:'#111'},
             {body:'#fc3',dark:'#b82',legs:'#234',skin:'#e8b890',hair:'#c93'},{body:'#a5c',dark:'#638',legs:'#222',skin:'#8a5a38',hair:'#111'},
             {body:'#eee',dark:'#aaa',legs:'#456',skin:'#e8b890',hair:'#888'},{body:'#f7a',dark:'#b47',legs:'#e8d49a',skin:'#e8b890',hair:'#fd8'},
@@ -245,7 +249,8 @@ function carSide(body,dark,police,shape){
     else{R(x,body,10,1,24,7);R(x,'#9cc4dc',12,2,9,5);R(x,'#9cc4dc',23,2,9,5);}
     R(x,dark,1,12,44,2);
     R(x,'#111',6,11,8,7);R(x,'#111',32,11,8,7);R(x,'#888',8,13,4,3);R(x,'#888',34,13,4,3);R(x,'#fe8',43,8,2,2);R(x,'#e33',1,8,1,2);
-    if(police){R(x,'#2456a8',1,9,44,2);R(x,'#445',19,0,7,1);}
+    if(police===true){R(x,'#2456a8',1,9,44,2);R(x,'#445',19,0,7,1);}
+    if(police==='army')R(x,'#dfe6c8',26,9,3,2);   // the army has no blue stripe, only a pale mark on the door
     if(shape==='taxi'){R(x,'#222',19,0,8,1);R(x,'#fff',20,-0,6,1);for(let i=2;i<44;i+=4)R(x,'#111',i,9,2,2);}   // roof sign and a checked stripe
   });
 }
@@ -260,15 +265,40 @@ function carEnd(body,dark,front,police,shape){
     else{R(x,body,3,1,16,7);R(x,gl,4,2,14,5);}
     if(front){R(x,'#ffc',2,8,4,2);R(x,'#ffc',16,8,4,2);R(x,'#333',8,9,6,2);}
     else{R(x,'#e33',2,8,4,2);R(x,'#e33',16,8,4,2);R(x,'#eee',8,9,6,2);}
-    if(police){R(x,'#2456a8',1,10,20,1);R(x,'#445',7,0,8,1);}
+    if(police===true){R(x,'#2456a8',1,10,20,1);R(x,'#445',7,0,8,1);}
     if(shape==='taxi'){R(x,'#fff',8,0,6,1);for(let i=1;i<20;i+=4)R(x,'#111',i,10,2,1);}
   });
 }
-function mkCar(body,dark,max,police,shape){const side=carSide(body,dark,police,shape);return{side,sideL:flip(side),rear:carEnd(body,dark,false,police,shape),front:carEnd(body,dark,true,police,shape),max,police,taxi:shape==='taxi'};}
+// police: true = a police car, 'army' = an army car. Both count as police cars (k.police), the army ones also have k.army.
+function mkCar(body,dark,max,police,shape){const side=carSide(body,dark,police,shape);return{side,sideL:flip(side),rear:carEnd(body,dark,false,police,shape),front:carEnd(body,dark,true,police,shape),max,police:!!police,army:police==='army',taxi:shape==='taxi'};}
 const CK=[['#c33','#822',11],['#3a7','#175',11],['#dd4','#a92',11],['#888','#555',10],['#38c','#157',11],['#f7a','#b47',11],
           ['#a3c','#515',14,'sports'],['#f80','#a50',14.5,'sports'],['#eee','#aaa',9,'van'],['#964','#642',10,'pickup'],['#2bb','#177',10,'pickup'],['#fc0','#a80',11,'taxi'],['#fc0','#a80',11,'taxi']]
   .map(c=>mkCar(c[0],c[1],c[2],false,c[3]));
 const PCK=mkCar('#eee','#aaa',12.5,true);
+const JEEP=mkCar('#5a6b3a','#3c4a26',12,'army','pickup');   // the chase car at 6 stars
+// The tank has its own, bigger pictures. len, wid, hgt = its size in the world (a normal car is 1.58 long, .76 wide, .62 high).
+// rad = how far from its middle it pushes things away (a normal car: .5).
+const TANK=(()=>{
+  const G='#56683a', D='#3a4826', K='#1c1f18';
+  const side=spr(60,22,x=>{
+    R(x,'rgba(0,0,0,.35)',2,20,56,2);
+    R(x,K,3,12,54,8);R(x,K,1,14,58,4);
+    for(let i=5;i<54;i+=8)R(x,'#5b6150',i,14,5,5);
+    R(x,G,2,8,56,6);R(x,D,2,12,56,2);
+    R(x,G,18,2,22,7);R(x,D,18,7,22,1);R(x,D,24,0,6,2);
+    R(x,D,40,4,18,2);R(x,K,56,3,4,4);
+    R(x,'#dfe6c8',27,4,3,3);
+  });
+  const end=front=>spr(32,22,x=>{
+    R(x,'rgba(0,0,0,.35)',1,20,30,2);
+    R(x,K,1,10,7,10);R(x,K,24,10,7,10);
+    R(x,G,3,8,26,8);R(x,D,3,14,26,2);
+    R(x,G,9,2,14,7);R(x,D,9,7,14,1);R(x,D,12,0,6,2);
+    if(front){R(x,K,13,3,6,5);R(x,'#000',15,4,2,3);R(x,'#ffc',5,10,3,2);R(x,'#ffc',24,10,3,2);}
+    else{R(x,D,11,3,10,3);R(x,'#e33',5,10,3,2);R(x,'#e33',24,10,3,2);}
+  });
+  return{side,sideL:flip(side),rear:end(false),front:end(true),max:5.5,police:true,army:true,tank:true,len:2.3,wid:1.25,hgt:.85,rad:.85};
+})();
 
 function pine(c1,c2){return spr(24,40,x=>{R(x,'#531',10,28,4,12);for(let t=0;t<3;t++)for(let r=0;r<12;r++){const w=2+r*(1.2+t*.3)|0;R(x,r%4<2?c1:c2,12-(w>>1),t*8+r,w,1);}});}
 // things: im = picture, h = height in the world, r = how wide it blocks the way (0 = walk through), soft = a car knocks it over
@@ -331,6 +361,7 @@ const IM={
   job:beacon('80,200,255'), job2:beacon('255,120,170'), goal:beacon('255,220,60'), guns:beacon('255,140,40'), paint:beacon('200,90,255'), home:beacon('120,255,140'),
 };
 const MARKCOL={job:'#5cf',job2:'#f7a',goal:'#fd3',guns:'#f93',paint:'#c6f',home:'#7f8'};
+IM.job3=beacon('255,255,255'); MARKCOL.job3='#fff';   // the third mission giver has a white light
 
 // ---------- the map ----------
 const map=new Uint8Array(N*N), flr=new Uint8Array(N*N), door=new Float32Array(N*N), dDir=new Uint8Array(N*N), dWall=new Uint8Array(N*N);
@@ -488,10 +519,47 @@ function buildMap(){
   objs=objs.filter(o=>!o.gone);
 }
 buildMap();
+// Two more special places, found after the furniture is in. jail = a free cell at the back of the police station
+// (for the JAILBREAK mission), bed = my bed at home.
+{
+  const r=rooms.find(q=>q.special==='station'), c=r&&roomCells(r).pop();
+  if(c){SPOT.jail=[c%N+.5,(c/N|0)+.5];reserved.add(c);}
+  const b=objs.find(o=>o.k===K.bed&&Math.abs(o.x-SPOT.home[0])<1.5&&Math.abs(o.y-SPOT.home[1])<1.5);
+  SPOT.bed=b?[b.x,b.y]:SPOT.home;
+}
 // small picture of the map for the corner of the screen
 const WCOL=[0,'#7a4a3a','#8a9098','#66706c','#2456a8','#1f4a26','#bbb','#f4f4f4','#c9a227','#fff','#3f8fbf','#e08a9c','#6dbdb0','#e0c468','#9a9b96','#6e4a3a','#f93'];   // the gun shop is orange on the map
 const FCOL=['#3f7f3c','#555860','#9c988f','#8f9096','#5d6068','#555860','#555860','#2f86c8','#8a7a6a','#aab4c0','#e8d49a'];
 const mini=spr(N,N,x=>{for(let y=0;y<N;y++)for(let i=0;i<N;i++)R(x,map[at(i,y)]?WCOL[map[at(i,y)]]:FCOL[flr[at(i,y)]],i,y,1,1);});
+
+// ---------- helipads: the places where a helicopter can land ----------
+// A pad is 3 x 3 cells. Every cell has its own floor type (PAD to PAD+8), together they show one picture: a yellow ring with an H.
+const PAD=FT.length;
+const padPic=spr(48,48,x=>{
+  R(x,'#5c5e66',0,0,48,48);R(x,'#fd3',0,0,48,1);R(x,'#fd3',0,47,48,1);R(x,'#fd3',0,0,1,48);R(x,'#fd3',47,0,1,48);
+  x.strokeStyle='#fd3';x.lineWidth=3;x.beginPath();x.arc(24,24,19,0,7);x.stroke();
+  R(x,'#fff',15,13,5,22);R(x,'#fff',28,13,5,22);R(x,'#fff',15,21,18,5);
+});
+for(let k=0;k<9;k++){FT.push(tex(16,x=>x.drawImage(padPic,-(k%3)*16,-(k/3|0)*16)));FCOL[PAD+k]=k===4?'#fff':'#fd3';}
+// The middle of every pad. One is in the yard of the police station (the hospital is just across the street),
+// the other one is far away in the car park in the north-east, so a ride between them is worth the money.
+const padRoom=rooms.find(r=>r.special==='station');
+const PADS=[[padRoom.x+7.5,padRoom.y+7.5],[BL[5]+10.5,BL[0]+5.5]];
+const padAt=(x,y)=>PADS.findIndex(p=>Math.abs(x-p[0])<1.5&&Math.abs(y-p[1])<1.5);   // the number of the pad at this point, -1 = none
+function buildPads(){
+  const m=mini.getContext('2d');
+  for(const p of PADS)for(let k=0;k<9;k++){
+    const x=(p[0]|0)-1+k%3, y=(p[1]|0)-1+(k/3|0), i=at(x,y);
+    flr[i]=PAD+k; reserved.add(i); objAt[i]=null; R(m,FCOL[PAD+k],x,y,1,1);
+  }
+  // nothing may stand on a pad: no tree, no lamp, no parked car
+  objs=objs.filter(o=>padAt(o.x,o.y)<0);
+  for(let i=carSpots.length-1;i>=0;i--)if(padAt(carSpots[i].x,carSpots[i].y)>=0)carSpots.splice(i,1);
+}
+buildPads();
+// HZ, AZ = how high the police helicopter and the other one fly. Below HLOW a blast can reach a helicopter.
+const HZ=3.2, AZ=3.5, HLOW=1.6;
+const heliShade=spr(22,3,x=>{R(x,'rgba(0,0,0,.35)',3,0,16,3);R(x,'rgba(0,0,0,.35)',0,1,22,1);});
 
 // ---------- moving around ----------
 // walls and closed doors stop people. The sea stops everybody but me: seaOK is true while my own steps are checked.
@@ -516,7 +584,7 @@ function move(e,dx,dy,r){
   };
   const cx=e.x|0, cy=e.y|0;
   for(let j=cy-1;j<=cy+1;j++)for(let i=cx-1;i<=cx+1;i++){const o=objAt[j*N+i];if(o)out(e.x-o.x,e.y-o.y,o.k.r+r);}
-  for(const c of cars)if(Math.abs(c.x-e.x)<1.2&&Math.abs(c.y-e.y)<1.2)out(e.x-c.x,e.y-c.y,.5+r);
+  for(const c of cars)if(Math.abs(c.x-e.x)<1.2&&Math.abs(c.y-e.y)<1.2)out(e.x-c.x,e.y-c.y,(c.k.rad||.5)+r);
 }
 // distance from a point to the first wall or closed door in a direction (the direction has length 1)
 function castDist(ox,oy,rdx,rdy){
@@ -569,7 +637,11 @@ let money=0, best=0, heat=0, stars=0, unseen=0, seenNow=false, lastX=0, lastY=0;
 let job=null, brief=null, jobN=0, jobSpot=0, jobWait=0, shopT=0, down=null;
 let air=null, airT=6;   // a helicopter that only flies over the city, and the seconds until the next one
 let taxi=null, heli=null, banner=null, radio=1, radioStep=0, radioAt=0, heliSnd=0;
+// heliT = seconds until the police helicopter lands again, heliAway = seconds it stays away after it was destroyed,
+// airN = how many helicopters have crossed the sky, rideT = the screen is dark while I fly from pad to pad
+let heliT=15, heliAway=0, airN=0, rideT=0;
 let msg='', msgT=0, spawnT=0, flowT=0, pickT=0, aim=null, aimCar=null, bumpT=0, pcarT=0;
+let tankT=0;   // seconds until the army sends a tank (only counts at 6 stars)
 let clock=10;   // the time of day in hours, 0 to 24
 let dirX=0, dirY=-1, rightX=1, rightY=0, camX=40, camY=47, camK=1, camD=2.2, camS=.5;
 try{best=+localStorage.getItem('black-mask-best')||0;}catch(e){}
@@ -583,16 +655,22 @@ function freeCell(minD,pave,maxD){
   }
   return[P.x,P.y];
 }
-function newCop(swat,alert,minD,x,y){
+// which unit comes at the wanted level of this moment: 0 officer, 1 SWAT, 2 soldier.
+// A car or a helicopter unloads unitKind(). On the street (mix) SWAT come from 3 stars on, but only now and then.
+const unitKind=mix=>stars>=6?2:(mix?stars>=3&&Math.random()<.4:stars>=4)?1:0;
+// kind: 0, 1 or 2 as above (false and true still mean officer and SWAT)
+function newCop(kind,alert,minD,x,y){
+  kind=+kind||0;
   if(x===undefined)[x,y]=freeCell(minD,false,50);
-  cops.push({x,y,swat,alert,hp:swat?4:2,state:'walk',t:1+Math.random(),walk:0,hurt:0,dead:0,gone:false,see:false,pose:'walk',tx:x,ty:y,wt:0,stuck:0,side:0,sa:0,hx:0,hy:1});
+  cops.push({x,y,kind,alert,hp:UNIT[kind].hp,state:'walk',t:1+Math.random(),walk:0,hurt:0,dead:0,gone:false,see:false,pose:'walk',tx:x,ty:y,wt:0,stuck:0,side:0,sa:0,hx:0,hy:1});
 }
 function newPed(x,y,flee){
   if(x===undefined)[x,y]=freeCell(12,true,45);
   peds.push({ped:true,x,y,k:Math.random()*PEDS.length|0,tx:x,ty:y,wt:0,walk:0,flee:flee||0,call:0,report:0,dead:0,gone:false,hx:0,hy:1});
 }
 function newPick(k,x,y){if(x===undefined)[x,y]=freeCell(4,true,60);picks.push({k,x,y});}
-function newCar(x,y,a,k){return{x,y,a,v:0,k,ai:0,d:0,band:0,nd:-1,turnAt:0,wait:0,ramT:0,hp:5,smokeT:0,wreck:false,gone:0,sink:0};}   // ai: 0 parked, 1 traffic, 2 police
+// ai: 0 parked, 1 traffic, 2 police or army (it hunts me). shotT, aim, aimT: only the tank uses them, see tankHunt
+function newCar(x,y,a,k){return{x,y,a,v:0,k,ai:0,d:0,band:0,nd:-1,turnAt:0,wait:0,ramT:0,hp:5,smokeT:0,wreck:false,gone:0,sink:0,shotT:1.5,aim:null,aimT:0};}
 // a random spot on a driving lane, with the direction of that lane (0 east, 1 south, 2 west, 3 north)
 function roadPoint(){
   const d=Math.random()*4|0, band=ROADS[Math.random()*ROADS.length|0], along=ROADS[0]+Math.random()*(ROADS[RL]+3-ROADS[0]);
@@ -602,16 +680,21 @@ function roadSpot(minD,fx,fy,maxD){
   for(let i=0;i<300;i++){const p=roadPoint(), d=Math.hypot(p.x-fx,p.y-fy);if(d>=minD&&(!maxD||d<=maxD))return p;}
   return roadPoint();
 }
+// A car that drives on the lanes. police: false = normal traffic, true = the chase car for the wanted level of this moment
+// (a police car, at 6 stars an army jeep), or a car kind that hunts me: PCK, JEEP, TANK.
 function newTraffic(minD,police,maxD){
-  const p=roadSpot(minD,P.x,P.y,maxD), c=newCar(p.x,p.y,p.d*Math.PI/2,police?PCK:CK[Math.random()*CK.length|0]);
-  c.ai=police?2:1; c.d=p.d; c.band=p.band; c.v=police?9:5; cars.push(c);
+  const k=police===true?(stars>=6?JEEP:PCK):police||CK[Math.random()*CK.length|0];
+  const p=roadSpot(minD,P.x,P.y,maxD), c=newCar(p.x,p.y,p.d*Math.PI/2,k);
+  c.ai=police?2:1; c.d=p.d; c.band=p.band; c.v=police?Math.min(9,k.max-1):5; cars.push(c);
+  return c;
 }
 function resetWorld(){
   clock=10;
   Object.assign(P,{wet:false,swim:0,x:SPOT.start[0],y:SPOT.start[1],a:Math.PI/2,hp:100,...noGuns(),med:1,armor:0,cool:0,reload:0,walk:0,atk:0,hurt:0,turn:0,car:null});
   cops=[]; peds=[]; picks=[]; fx=[]; rockets=[]; money=0; heat=0; stars=0; unseen=0; job=null; brief=null; jobN=0; jobSpot=0; jobWait=0; down=null;
   taxi=null; heli=null; banner=null; air=null; airT=6; for(const c of CONTACTS){c.n=0;c.wait=0;}
-  msgT=0; spawnT=1; flowT=0; pickT=10; camK=1; lastX=P.x; lastY=P.y;
+  heliT=15; heliAway=0; airN=0; rideT=0;
+  msgT=0; spawnT=1; flowT=0; pickT=10; camK=1; lastX=P.x; lastY=P.y; pcarT=0; tankT=0;
   for(const o of objs){o.broken=false;if(o.k.r)objAt[at(o.x|0,o.y|0)]=o;}   // put back what cars knocked over
   for(const d of doors){d.want=0;door[d.i]=0;}
   cars=carSpots.map(s=>newCar(s.x,s.y,s.a,s.police?PCK:CK[Math.random()*CK.length|0]));
@@ -625,7 +708,7 @@ function resetWorld(){
   for(const r of rooms)if(!r.special)for(let k=Math.max(1,r.w*r.h/12|0);k>0;k--)
     if(Math.random()<.6)newPick(['cash','cash','ammo','med'][Math.random()*4|0],r.x+(Math.random()*r.w|0)+.5,r.y+(Math.random()*r.h|0)+.5);
 }
-function newGame(){resetWorld();state='play';say('Follow the arrow to the blue light for a mission');}
+function newGame(){resetWorld();state='play';say('Go to a blue, pink or white light for a mission');}
 function say(t){msg=t;msgT=2.5;}
 const near=(x,y,r)=>Math.hypot(P.x-x,P.y-y)<r;
 
@@ -644,16 +727,20 @@ const STARS=[]; for(let i=0;i<90;i++)STARS.push({a:rnd()*Math.PI*2,y:rnd()*56|0,
 // "heat" goes up when the police learn about a crime. More heat = more stars = more police.
 // It goes down while no officer can see me. They only know the last place where I was seen.
 function setStars(){
-  const s=heat<=0?0:heat<3?1:heat<6?2:heat<10?3:heat<14?4:5;
-  if(s>stars){say('WANTED LEVEL '+s);tone(660,.5,'square',.05,990);}
+  const s=heat<=0?0:heat<3?1:heat<6?2:heat<10?3:heat<14?4:heat<18?5:6;   // 6 stars = the army
+  if(s>stars){
+    say(s===6?'WANTED LEVEL 6 - THE ARMY IS COMING!':'WANTED LEVEL '+s);tone(660,.5,'square',.05,990);
+    if(s===6)tankT=10;   // the first tank needs a moment to get here
+  }
   if(s===0&&stars>0){
     say('You lost the police');
-    for(const c of cops)c.alert=false;
+    for(const c of cops){c.alert=false;if(c.kind===2&&!c.see)c.gone=true;}   // the soldiers go home
+    cars=cars.filter(c=>!(c.ai===2&&c.k.army));                              // and so do their jeeps and the tank
     for(const c of cars)if(c.ai===2)c.ai=1;   // police cars go back to normal driving
   }
   stars=s;
 }
-function addHeat(n){heat=Math.min(18,heat+n);unseen=0;lastX=P.x;lastY=P.y;setStars();}
+function addHeat(n){heat=Math.min(22,heat+n);unseen=0;lastX=P.x;lastY=P.y;setStars();}
 // a crime at x,y only counts when somebody saw it: an officer (at once) or a person who then calls the police
 function crime(n,x,y){
   if(x===undefined){x=P.x;y=P.y;}
@@ -682,26 +769,29 @@ function wakeUp(){
   if(down.loseAmmo)Object.assign(P,noGuns());
   state='play'; say(down.loseAmmo?'You are free. The police kept your weapons':pay?'You paid $'+pay:'You are free to go'); down=null;
 }
+const inTank=()=>!!(P.car&&P.car.k.tank);
+const gunRange=()=>inTank()?40:WP[P.weapon].range;   // in a tank I fire its gun, not the weapon in my hand
 function hurtPlayer(d){
-  d=P.car?d/2:d;
+  d=P.car?d*(P.car.k.tank?.2:.5):d;   // a car takes half of a hit, the armour of a tank most of it
   if(P.armor>0){const a=Math.min(P.armor,d*.7);P.armor-=a;d-=a;}   // the vest takes most of a hit
   P.hp-=d; P.hurt=.25; tone(120,.15,'sawtooth',.1,60);
   if(P.hp<=0){P.hp=0;knock('KNOCKED OUT',SPOT.hospital,100,false);}
 }
-function hitCop(c,dmg){
+// army = the hit comes from the army's own fire (a tank shell): then it is not my crime
+function hitCop(c,dmg,army){
   c.hp-=dmg; c.hurt=.12; fx.push({puff:1,x:c.x,y:c.y,z:.5,t:.2});
-  if(c.hp>0){addHeat(1);c.alert=true;alertAround(c.x,c.y,7);return;}   // a hurt officer knows who did it
-  c.dead=5; crime(2.5,c.x,c.y); tone(200,.25,'square',.06,80);     // a quiet knife attack with nobody watching stays a secret
+  if(c.hp>0){if(!army){addHeat(1);c.alert=true;alertAround(c.x,c.y,7);}return;}   // a hurt officer knows who did it
+  c.dead=5; if(!army)crime(2.5,c.x,c.y); tone(200,.25,'square',.06,80);     // a quiet knife attack with nobody watching stays a secret
   if(Math.random()<.5)newPick('ammo',c.x,c.y);
 }
-function hitPed(p){
-  p.dead=5; fx.push({puff:1,x:p.x,y:p.y,z:.5,t:.2}); scare(p.x,p.y,10); crime(1.5,p.x,p.y); tone(200,.25,'square',.06,80);
+function hitPed(p,army){
+  p.dead=5; fx.push({puff:1,x:p.x,y:p.y,z:.5,t:.2}); scare(p.x,p.y,10); if(!army)crime(1.5,p.x,p.y); tone(200,.25,'square',.06,80);
 }
 const hit=(e,dmg)=>e.ped?hitPed(e):hitCop(e,dmg);
 // who is under the crosshair: nearest person close to the middle of the view with nothing in the way
 function findShot(){
   const k=WP[P.weapon], wide=k.wide?2:1;
-  let bestE=null, bd=k.range;
+  let bestE=null, bd=gunRange();
   for(const list of [cops,peds])for(const c of list){
     if(c.dead)continue;
     const rx=c.x-camX, ry=c.y-camY, d=rx*dirX+ry*dirY;
@@ -723,6 +813,14 @@ function findStab(){
 }
 function attack(){
   const w=P.weapon, k=WP[w];
+  if(inTank()){   // the gun of the tank: a shell, no ammo needed, whatever I hold in my hand
+    P.cool=1.5; bang(.4,.35); tone(70,.4,'sawtooth',.1,35);
+    scare(P.x,P.y,14); crime(.4);
+    if(stars>0)alertAround(P.x,P.y,15);
+    const d=castDist(camX,camY,dirX,dirY)-.05, to=aimCar||aim||{x:camX+dirX*d,y:camY+dirY*d};
+    newRocket(P.x,P.y,to.x,to.y);   // it never hits my own tank, see newRocket
+    return;
+  }
   if(k.melee){
     if(P.car)return;
     P.cool=k.cool; P.atk=.2; tone(k.snd[0],.08,'triangle',.06,k.snd[1]);
@@ -820,12 +918,13 @@ function crash(v){if(bumpT<=0){bumpT=.3;bang(.2,v||.2);}}
 function nearestCar(){let bc=null,bd=1.6;for(const c of cars){if(c.wreck)continue;const d=Math.hypot(c.x-P.x,c.y-P.y);if(d<bd){bd=d;bc=c;}}return bc;}
 // the E key: a door in front of me, or a car
 function useKey(){
+  if(heliRide())return;   // a helicopter on a pad comes before doors and cars
   if(P.car){
     const c=P.car;
     if(Math.abs(c.v)>4&&!P.wet){say('Slow down first');return;}
     seaOK=true;
     for(const s of [1,-1]){   // step out on the left, or on the right if a wall is there
-      const x=c.x+Math.sin(c.a)*s*.95, y=c.y-Math.cos(c.a)*s*.95;
+      const out=(c.k.rad||.5)+.45, x=c.x+Math.sin(c.a)*s*out, y=c.y-Math.cos(c.a)*s*out;
       if(!inWall(x,y,.25)){P.x=x;P.y=y;P.car=null;c.v=0;break;}
     }
     seaOK=false;
@@ -840,8 +939,9 @@ function useKey(){
     crime(1.5); say('Car stolen!');
   }else if(c.k.police){crime(1.5);say('You took a police car!');}
   else crime(.8);
-  c.ai=0; c.nd=-1; P.car=c; P.reload=0; tone(180,.1,'square',.05);
+  c.ai=0; c.nd=-1; c.aim=null; P.car=c; P.reload=0; tone(180,.1,'square',.05);
   say((c.k.taxi?'A taxi!  T: taxi job    ':'')+'Radio: '+(radio?RADIO[radio].name:'off')+'   (Z: next station)');
+  if(c.k.tank)say('You took a tank!  '+(touchUsed?'ATTACK':'SPACE')+': fire the gun');
 }
 // my car: gas, brake, steering, and bumping into things
 function drive(c,dt,gas,steer){
@@ -874,14 +974,14 @@ function drive(c,dt,gas,steer){
   }
   for(const o of cars){
     if(o===c)continue;
-    const ox=c.x-o.x, oy=c.y-o.y, d=Math.hypot(ox,oy);
-    if(d>=1||d===0)continue;
-    const p=(1-d)/2, nx=c.x+ox/d*p, ny=c.y+oy/d*p;
+    const ox=c.x-o.x, oy=c.y-o.y, d=Math.hypot(ox,oy), rr=(c.k.rad||.5)+(o.k.rad||.5);   // a tank is bigger than a car
+    if(d>=rr||d===0)continue;
+    const p=(rr-d)/2, nx=c.x+ox/d*p, ny=c.y+oy/d*p;
     if(!carWall(nx,ny)){c.x=nx;c.y=ny;}
     if(o.ai===0){const mx=o.x-ox/d*p, my=o.y-oy/d*p;if(!carWall(mx,my)){o.x=mx;o.y=my;}}   // parked cars get shoved
     if(ahead(ox,oy)){
       if(Math.abs(c.v)>3){crash();if(o.k.police)crime(.5);}
-      if(Math.abs(c.v)>5){shootCar(o,1);c.hp-=.5;if(c.hp<=0)explode(c);}   // ramming breaks both cars
+      if(Math.abs(c.v)>5){shootCar(o,1);shootCar(c,.5);}   // ramming breaks both cars (a tank does not care)
       c.v*=-.25;
     }
   }
@@ -896,49 +996,54 @@ function findCarShot(maxD){
   for(const c of cars){
     if(c===P.car||c.wreck)continue;
     const rx=c.x-camX, ry=c.y-camY, d=rx*dirX+ry*dirY;
-    if(d<.8||d>=bd||Math.abs(rx*rightX+ry*rightY)>.5)continue;
-    if(HOR<hor+(CAMH-.62)/d*PROJ-4||HOR>hor+CAMH/d*PROJ+4)continue;   // I look over or under the car
+    if(d<.8||d>=bd||Math.abs(rx*rightX+ry*rightY)>(c.k.rad||.5))continue;
+    if(HOR<hor+(CAMH-(c.k.hgt||.62))/d*PROJ-4||HOR>hor+CAMH/d*PROJ+4)continue;   // I look over or under the car
     bc=c; bd=d;
   }
   return bc;
 }
-// a burnt car: the same pictures, but black
+// a burnt car: the same pictures and the same size, but black
 function wreckOf(k){
   const dark=im=>tint(im,'rgba(15,15,15,.85)');
-  return k.burnt||(k.burnt={side:dark(k.side),sideL:dark(k.sideL),rear:dark(k.rear),front:dark(k.front),max:0,police:false});
+  return k.burnt||(k.burnt={side:dark(k.side),sideL:dark(k.sideL),rear:dark(k.rear),front:dark(k.front),max:0,police:false,len:k.len,wid:k.wid,hgt:k.hgt,rad:k.rad});
 }
-// bullets hurt a car. At 2 hits left it smokes, at 0 it blows up.
-function shootCar(c,dmg){
+// bullets hurt a car. At 2 hits left it smokes, at 0 it blows up. army = the army did it, so the blast is not my crime.
+function shootCar(c,dmg,army){
   if(c.wreck)return;
+  if(c.k.tank)dmg=dmg<5?dmg*.01:1.5;   // armour: bullets do next to nothing, the middle of a blast takes 1.5 of its 5. So 4 rockets.
   c.hp-=dmg;
   if(c.ai===1){c.ai=0;c.v=0;newPed(c.x+Math.sin(c.a)*.9,c.y-Math.cos(c.a)*.9,6);}   // the driver jumps out and runs
-  if(c.hp<=0)explode(c);
+  if(c.hp<=0)explode(c,army);
 }
 // A car blows up. It is a wreck BEFORE the blast, so cars that set each other on fire blow up only once each.
-function explode(c){
+function explode(c,army){
   if(c.wreck)return;
+  if(c.k.tank&&c.ai===2&&!army)say('Tank destroyed!');
   c.wreck=true; c.k=wreckOf(c.k); c.ai=0; c.v=0; c.gone=30;   // the wreck stays for 30 seconds
   if(P.car===c)P.car=null;                                    // I am thrown out, right in the middle of the blast
-  blast(c.x,c.y,2.4);
+  blast(c.x,c.y,2.4,army);
 }
 // The one explosion of the game, at x,y: a car, a rocket, anything that blows up. r = how far it reaches. Walls stop it.
 // Police and people in it go down, cars are badly broken (a car in the middle blows up too), I get hurt, and it is a crime.
+// army = somebody else fired, not me (a tank shell): it hurts just the same, but it is no crime and gives me no stars.
 let blastT=-1;   // the time when a blast last hurt me
-function blast(x,y,r){
-  fx.push({boom:1,x,y,t:.7}); bang(.5,.4); tone(90,.5,'sawtooth',.12,40);
+function blast(x,y,r,army){
+  fx.push({boom:1,x,y,t:.7,army:!!army}); bang(.5,.4); tone(90,.5,'sawtooth',.12,40);
   const far=e=>Math.hypot(e.x-x,e.y-y), inIt=e=>far(e)<r&&los(x,y,e.x,e.y);
   // at most 60, and explosions that set each other off in the same moment hurt me only once: one blast never takes all my health
-  if(inIt(P)&&time>blastT){blastT=time;const d=20+40*(1-far(P)/r);hurtPlayer(P.car?d*2:d);}
-  for(const p of cops)if(!p.dead&&inIt(p))hitCop(p,9);
-  for(const p of peds)if(!p.dead&&inIt(p))hitPed(p);
-  scare(x,y,16); crime(3,x,y);
-  for(const o of cars)if(inIt(o))shootCar(o,far(o)<.9?9:3);   // the fire can jump to the next car
+  if(inIt(P)&&time>blastT){blastT=time;const d=20+40*(1-far(P)/r);hurtPlayer(P.car&&!inTank()?d*2:d);}
+  for(const p of cops)if(!p.dead&&inIt(p))hitCop(p,9,army);
+  for(const p of peds)if(!p.dead&&inIt(p))hitPed(p,army);
+  scare(x,y,16); if(!army)crime(3,x,y);
+  for(const o of cars)if(inIt(o))shootCar(o,far(o)<.9?9:3,army);   // the fire can jump to the next car
 }
 // A rocket: flies in a straight line from x,y to tx,ty and blows up there, or sooner at a wall, a car or a person.
-function newRocket(x,y,tx,ty){
+// by = who fired it, if it was not me: the tank (or just true). Then its blast is not my crime.
+// A rocket never hits the car it came from: the tank, or the car I sit in.
+function newRocket(x,y,tx,ty,by){
   const dx=tx-x, dy=ty-y, l=Math.hypot(dx,dy)||1;
   // left = how far it still flies: to the aim, to the first wall, and never more than 40
-  rockets.push({x,y,dx:dx/l,dy:dy/l,left:Math.min(l,castDist(x,y,dx/l,dy/l)-.1,40),far:0,smoke:0,gone:false});
+  rockets.push({x,y,dx:dx/l,dy:dy/l,left:Math.min(l,castDist(x,y,dx/l,dy/l)-.1,40),far:0,smoke:0,gone:false,army:!!by,own:by||P.car});
 }
 function updateRockets(dt){
   for(const r of rockets){
@@ -947,9 +1052,10 @@ function updateRockets(dt){
       const s=Math.min(.3,go,r.left);
       r.x+=r.dx*s; r.y+=r.dy*s; r.left-=s; r.far+=s;
       // at the start of the flight (far < 1) it hits nothing: that is the one who fired it and the car they sit in
-      const c=r.far>1&&cars.find(c=>!c.wreck&&near1(c,.6));
-      if(c){r.gone=true;explode(c);}
-      else if(r.left<=0||(r.far>1&&(cops.some(p=>!p.dead&&near1(p,.45))||peds.some(p=>!p.dead&&near1(p,.45))))){r.gone=true;blast(r.x,r.y,2.5);}
+      const c=r.far>1&&cars.find(c=>!c.wreck&&c!==r.own&&near1(c,(c.k.rad||.5)+.1));
+      // a car blows up at once. A tank only gets a blast right in its middle, that is one hit of the four it can take.
+      if(c){r.gone=true;if(c.k.tank)blast(c.x,c.y,2.5,r.army);else explode(c,r.army);}
+      else if(r.left<=0||(r.far>1&&(cops.some(p=>!p.dead&&near1(p,.45))||peds.some(p=>!p.dead&&near1(p,.45))||(r.army&&!P.car&&near1(P,.45))))){r.gone=true;blast(r.x,r.y,2.5,r.army);}
     }
     r.smoke-=dt;
     if(!r.gone&&r.smoke<=0&&r.far>1.5){r.smoke=.03;fx.push({puff:2,x:r.x,y:r.y,z:.3,t:.4,s:.25});}   // a thin trail of smoke over the rocket, not right in front of my eyes
@@ -986,6 +1092,26 @@ function blockedAhead(c){
   for(const p of cops)if(!p.dead&&chk(p.x,p.y,.6))return true;
   return false;
 }
+// The army's tank. It drives on the lanes to where I was last seen and unloads nobody. When it sees me (14 away, no wall
+// between us) it stops, turns to me and fires about every 4 seconds: first a falling whistle and a red line, and .7 s later
+// the shell flies to the place where I stood at the whistle. So I can run out of the blast. Very near it can not hit me.
+// It gives back true while it stands still.
+function tankHunt(c,dt){
+  const on=stars>=6&&state==='play', d=Math.hypot(c.x-P.x,c.y-P.y), sees=on&&d<14&&los(c.x,c.y,P.x,P.y);
+  if(!on)c.aim=null;   // below 6 stars the army goes home: it only drives on until it is out of my sight
+  if(sees){lastX=P.x;lastY=P.y;seenNow=true;}
+  if(!sees&&!c.aim){c.shotT=Math.max(c.shotT,1.5);return false;}   // when it finds me again, I get a moment before the first shot
+  c.v=0; c.shotT-=dt;
+  if(sees){let t=Math.atan2(P.y-c.y,P.x-c.x)-c.a;t-=Math.round(t/(Math.PI*2))*Math.PI*2;c.a+=clamp(t,-1.5*dt,1.5*dt);}
+  if(c.aim){
+    c.aimT-=dt;
+    if(c.aimT<=0){newRocket(c.x,c.y,c.aim.x,c.aim.y,c);bang(.4,.35);tone(70,.4,'sawtooth',.1,35);c.aim=null;c.shotT=3.3;}
+  }else if(c.shotT<=0&&d>2.5){
+    c.aim={x:P.x,y:P.y}; c.aimT=.7; tone(1500,.6,'square',.06,400);
+    fx.push({ax:c.x,ay:c.y,az:.7,bx:P.x,by:P.y,bz:.1,t:.7,col:'#f33'});
+  }
+  return true;
+}
 function updateCars(dt){
   for(const c of cars){
     if(c.wreck)c.gone-=dt;
@@ -996,6 +1122,9 @@ function updateCars(dt){
       // wait behind whatever is in the way; after 5 s of waiting squeeze past so the street never stays jammed
       if(c.wait<0)c.wait+=dt; else if(blockedAhead(c)){c.wait+=dt;if(c.wait>5)c.wait=-2;} else c.wait=0;
       c.v+=clamp((c.wait>0?0:5)-c.v,-14*dt,6*dt);
+    }else if(c.k.tank){
+      if(tankHunt(c,dt))continue;   // it stands still and fires
+      c.v+=clamp(4.5-c.v,-14*dt,8*dt);
     }else{
       const d=Math.hypot(c.x-P.x,c.y-P.y), sees=d<8&&los(c.x,c.y,P.x,P.y);
       c.ramT-=dt;
@@ -1004,7 +1133,7 @@ function updateCars(dt){
       const here=(sees&&d<6&&(!P.car||Math.abs(P.car.v)<3))||Math.hypot(c.x-lastX,c.y-lastY)<4;
       if(here&&cops.filter(p=>!p.dead).length<5+stars*2){
         c.ai=0; c.v=0;
-        for(const s of [1,-1])newCop(stars>=4,true,0,c.x+Math.sin(c.a)*s*.9,c.y-Math.cos(c.a)*s*.9);
+        for(const s of [1,-1])newCop(c.k.army?2:unitKind(),true,0,c.x+Math.sin(c.a)*s*.9,c.y-Math.cos(c.a)*s*.9);   // soldiers come out of a jeep
         continue;
       }
       if(P.car&&d<1.5&&c.ramT<=0){c.ramT=1;hurtPlayer(6);P.car.v*=.5;crash();}
@@ -1016,7 +1145,8 @@ function updateCars(dt){
 }
 
 // ---------- missions ----------
-// Two people give me work. Each has a light of their own (blue, pink) and a list of missions that comes round again, with more pay.
+// Three people give me work. Each has a light of their own (blue, pink, white) and a list of missions that comes round again, with more pay.
+// To add a mission type: put it in MIS and in one of the lists, then give it a part in startJob, updateJob, jobText and marks.
 const MIS={
   delivery:{name:'PACKAGE RUN',pay:300,how:['Go to the yellow light and pick up a package.','Then bring it to the next yellow light.','There is a time limit. A car helps a lot!']},
   steal:{name:'CAR THIEF',pay:500,how:['A car is waiting under the yellow light.','Get in with E.','Drive it to the garage: the next yellow light.']},
@@ -1024,14 +1154,50 @@ const MIS={
   bank:{name:'BANK JOB',pay:1500,how:['Walk into the bank. Open the door with E.','Stand at the yellow light in the back room until the bar is full.','Then run and hide until all the stars are gone.']},
   wreck:{name:'BURN IT',pay:600,how:['A car stands under the yellow light.','Shoot it until it blows up (5 hits), or ram it hard with a car.','Stand back: the blast hurts!']},
   getaway:{name:'GETAWAY DRIVER',pay:800,how:['Drive a car to the yellow light and stop: a friend jumps in.','The police come at once.','Bring him to the next yellow light before the time ends.']},
+  burglar:{name:'HOUSE JOB',pay:700,how:['Go into the house with the yellow light (E: door).','Stand on the light: you take a bag. Do 3 houses.','After the last bag the alarm rings: get away!']},
+  copcar:{name:'COP CAR',pay:900,how:['A police car is parked under the yellow light.','Get in with E. The police will not like it!','Drive it to the garage: the next yellow light.']},
+  vip:{name:'VIP DRIVER',pay:700,how:['Drive a car to the yellow light and stop there.','A guest gets in. Bring them to the next yellow light.','Be on time, do not crash and stay in the car!']},
+  smash:{name:'DEMOLITION',pay:900,how:['Destroy 3 cars in 90 seconds. Any cars will do.','Shoot them (5 hits), or ram them hard with a car.','Stand back: the blast hurts!']},
+  jail:{name:'JAILBREAK',pay:1200,how:['Walk into the police station. Open the door with E.','Stand at the yellow light until the bar is full.','Then run with your friend to the next yellow light.']},
 };
 const CONTACTS=[
-  {name:'MAMA ROSA',says:'I have work for somebody who keeps quiet.',k:'job',spot:0,list:['delivery','bank','wreck','getaway'],n:0,wait:0},
-  {name:'VIC THE MECHANIC',says:'I need wheels. You bring them, I pay.',k:'job2',spot:3,list:['steal','rush','wreck','steal'],n:0,wait:0},
+  {name:'MAMA ROSA',says:'I have work for somebody who keeps quiet.',k:'job',spot:0,list:['delivery','bank','burglar','getaway','jail'],n:0,wait:0},
+  {name:'VIC THE MECHANIC',says:'I need wheels. You bring them, I pay.',k:'job2',spot:3,list:['steal','rush','copcar','wreck','vip'],n:0,wait:0},
+  {name:'LUCKY LENA',says:'Loud jobs, quiet jobs. I pay well for both.',k:'job3',spot:1,list:['smash','burglar','vip','jail'],n:0,wait:0},
 ];
+// the free cells of a room that I can walk to from the door. The first one is the cell just inside the door.
+function roomCells(r){
+  const seen=[at(r.ix,r.iy)];
+  for(let k=0;k<seen.length;k++)for(const n of [seen[k]-1,seen[k]+1,seen[k]-N,seen[k]+N]){
+    const x=n%N, y=n/N|0;
+    if(x>=r.x&&y>=r.y&&x<r.x+r.w&&y<r.y+r.h&&!map[n]&&!objAt[n]&&!seen.includes(n))seen.push(n);
+  }
+  return seen;
+}
+// HOUSE JOB: the next house = a normal house where I have not been yet, 15 to 60 away. job.h = the cell with the bag.
+function nextHouse(){
+  const far=r=>Math.hypot(r.ox-P.x,r.oy-P.y);
+  let list=rooms.filter(r=>!r.special&&!job.seen.includes(r));
+  const fit=list.filter(r=>far(r)>15&&far(r)<60);
+  if(fit.length)list=fit;   // no house at a good distance: any house will do
+  if(!list.length)return false;
+  const r=list[Math.random()*list.length|0], cells=roomCells(r);
+  const c=cells[1+(Math.random()*(cells.length-1)|0)]||cells[0];   // not the cell at the door, if the room has more
+  job.seen.push(r); job.h=[c%N+.5,(c/N|0)+.5];
+  return true;
+}
 function startJob(c){
   let type=c.list[c.n%c.list.length];
   job={type,step:0,t:0,by:c,pay:Math.round(MIS[type].pay*(1+.15*c.n)/10)*10};
+  // the newer missions. If what they need is not there, an older mission takes their place.
+  if(type==='copcar'){
+    const list=cars.filter(q=>q.ai===0&&!q.wreck&&q.k.police&&!q.k.army&&q!==P.car&&Math.hypot(q.x-P.x,q.y-P.y)>12);
+    if(list.length)job.car=list[Math.random()*list.length|0]; else type=job.type='steal';
+  }
+  if(type==='burglar'){job.n=0;job.seen=[];if(!nextHouse())type=job.type='delivery';}
+  if(type==='jail'&&!SPOT.jail)type=job.type='bank';
+  if(type==='vip'){job.a=roadSpot(14,P.x,P.y,40);job.b=roadSpot(35,job.a.x,job.a.y,70);}
+  if(type==='smash'){job.n=0;job.t=90;job.old=new Set(cars.filter(q=>q.wreck));}   // old = the wrecks that do not count
   if(type==='steal'||type==='wreck'){
     const list=cars.filter(q=>q.ai===0&&!q.wreck&&!q.k.police&&q!==P.car&&Math.hypot(q.x-P.x,q.y-P.y)>12&&Math.hypot(q.x-P.x,q.y-P.y)<60);
     if(list.length)job.car=list[Math.random()*list.length|0]; else type=job.type='delivery';
@@ -1043,6 +1209,7 @@ function startJob(c){
     for(let i=0;i<5;i++){const p=roadSpot(14,fx0,fy0,30);job.cps.push(p);fx0=p.x;fy0=p.y;}
     job.t=35;
   }
+  job.pay=Math.round(MIS[type].pay*(1+.15*c.n)/10)*10;   // when another mission took its place, pay for that one
   brief={name:MIS[type].name,how:MIS[type].how,pay:job.pay,from:c}; state='brief'; mAtk=false;   // the game waits while I read what to do
   tone(520,.15,'square',.05,780);
 }
@@ -1066,7 +1233,7 @@ function updateJob(dt){
     if(j.step===0){if(near(j.a.x,j.a.y,1.6)){j.step=1;j.t=Math.hypot(j.b.x-j.a.x,j.b.y-j.a.y)/3.2+20;say('Got the package! Now deliver it');tone(700,.1,'square',.05,1000);}}
     else{j.t-=dt;if(near(j.b.x,j.b.y,1.6))jobDone();else if(j.t<=0)jobFail();}
   }
-  if(j.type==='steal'){
+  if(j.type==='steal'||j.type==='copcar'){
     if(!cars.includes(j.car)||j.car.wreck){jobFail();return;}
     if(j.step===0){if(P.car===j.car){j.step=1;say('Now drive it to the garage');}}
     else if(P.car===j.car&&near(SPOT.garage[0],SPOT.garage[1],1.8)){
@@ -1098,6 +1265,46 @@ function updateJob(dt){
     if(near(p.x,p.y,1.8)){j.step++;j.t+=16;tone(700,.1,'square',.05,1000);if(j.step>=j.cps.length)jobDone();}
     else if(j.t<=0)jobFail();
   }
+  if(j.type==='burglar'&&!P.car&&near(j.h[0],j.h[1],.8)){
+    j.n++; tone(700,.1,'square',.05,1000);
+    if(j.n<3&&nextHouse())say('Bag '+j.n+' of 3! Now the next house');
+    else{addHeat(2);say('ALARM! You have all the bags');jobDone();}
+  }
+  if(j.type==='vip'){
+    if(j.step===0){
+      if(P.car&&near(j.a.x,j.a.y,1.9)&&Math.abs(P.car.v)<2.5){
+        // car = the car with the guest in it, hp0 = how good it was then, out = seconds I am not in it
+        j.step=1; j.car=P.car; j.hp0=P.car.hp; j.out=0; j.t=Math.hypot(j.b.x-j.a.x,j.b.y-j.a.y)/4+25;
+        say('The guest is in. Drive with care!'); tone(700,.1,'square',.05,1000);
+      }
+    }else{
+      j.t-=dt; j.out=P.car===j.car?0:j.out+dt;
+      if(j.car.wreck||!cars.includes(j.car)){say('You lost the car with the guest');jobFail();}
+      else if(j.hp0-j.car.hp>1.5){say('Too many crashes: the guest is angry');jobFail();}
+      else if(j.out>4){say('You left the guest alone');jobFail();}
+      else if(P.car===j.car&&near(j.b.x,j.b.y,2)&&Math.abs(j.car.v)<3)jobDone();
+      else if(j.t<=0)jobFail();
+    }
+  }
+  if(j.type==='smash'){
+    j.t-=dt;
+    for(const c of cars)if(c.wreck&&!j.old.has(c)){j.old.add(c);j.n++;if(j.n<3)say('Car '+j.n+' of 3 destroyed');}
+    if(j.n>=3)jobDone(); else if(j.t<=0)jobFail();
+  }
+  if(j.type==='jail'){
+    const [x,y]=SPOT.jail;
+    if(j.step===0){if(!P.car&&near(x,y,1.1)){j.step=1;j.t=4;say('Stay here until the bar is full');}}
+    else if(j.step===1){
+      if(!near(x,y,1.8)){j.step=0;say('Go back to the yellow light');}
+      else{
+        j.t-=dt;
+        if(j.t<=0){   // the friend is out: b = the hideout, far away on a road
+          j.step=2; j.b=roadSpot(45,P.x,P.y,80); j.t=Math.hypot(j.b.x-P.x,j.b.y-P.y)/4+45;
+          addHeat(9); alertAround(P.x,P.y,30); banner={text:'ALARM!',sub:'Run to the hideout!',t:2.5,bad:1};
+        }
+      }
+    }else{j.t-=dt;if(near(j.b.x,j.b.y,2))jobDone();else if(j.t<=0)jobFail();}
+  }
 }
 // ---------- taxi: a side job when I drive a taxi ----------
 // taxi.step 0 = drive to the passenger, 1 = drive him to where he wants to go
@@ -1123,40 +1330,161 @@ function updateTaxi(){
 // where the passenger stands: on the pavement next to the road lane
 function curb(p){const o=p.d===0||p.d===3?.9:-.9;return p.d%2===0?[p.x,p.y+o]:[p.x+o,p.y];}
 // ---------- police helicopter: comes at 3 stars. It sees me everywhere outdoors, so I have to get into a house. ----------
-function updateHeli(dt){
-  if(stars<3){   // it flies away
-    if(heli){heli.x+=Math.cos(heli.a)*9*dt;heli.y+=Math.sin(heli.a)*9*dt;heli.t-=dt;if(heli.t<=0)heli=null;}
-    return;
+// Both helicopters have a height z (0 = on the ground) and m = what they do right now.
+// Police: m 0 circles over me, 1 flies to a landing place, 2 comes down, 3 stands on the ground, 4 goes up again.
+// A free place near me where the police helicopter can land: no wall around it, no car on it. Better not on a road.
+function heliSpot(){
+  let road=null;
+  for(let n=0;n<60;n++){
+    const [x,y]=freeCell(5,false,9), i=at(x|0,y|0), d=Math.hypot(x-P.x,y-P.y);
+    if(d<5||d>9.5||cars.some(c=>Math.hypot(c.x-x,c.y-y)<1.6))continue;   // d<5: freeCell found nothing and gave back my own place
+    let open=true;
+    for(const j of [i-N-1,i-N,i-N+1,i-1,i+1,i+N-1,i+N,i+N+1])if(map[j]||flr[j]===SEA||flr[j]===8||flr[j]===9)open=false;
+    if(!open)continue;
+    if(flr[i]===1||flr[i]===5||flr[i]===6){road=road||[x,y];continue;}
+    return[x,y];
   }
-  if(!heli){const a=Math.random()*6.28;heli={x:P.x+Math.cos(a)*40,y:P.y+Math.sin(a)*40,a:0,o:0,t:6};say('A police helicopter is coming!');}
-  heli.t=6; heli.o+=dt*.7;
-  const tx=P.x+Math.cos(heli.o)*10, ty=P.y+Math.sin(heli.o)*10, dx=tx-heli.x, dy=ty-heli.y, d=Math.hypot(dx,dy)||1, sp=Math.min(9,d*3);
-  heli.a=Math.atan2(dy,dx); heli.x+=dx/d*sp*dt; heli.y+=dy/d*sp*dt;
-  if(Math.hypot(heli.x-P.x,heli.y-P.y)<16&&!indoors()){seenNow=true;lastX=P.x;lastY=P.y;}
+  return road;
 }
-// other helicopters cross the sky from time to time. They do nothing, the city just feels more alive.
-function updateAir(dt){
-  if(!air){
-    airT-=dt;
-    if(airT<=0){const a=Math.random()*6.28;air={x:P.x+Math.cos(a)*45,y:P.y+Math.sin(a)*45,a:a+Math.PI+(Math.random()-.5)*.7};}
+// two units jump out, one on each side if there is room
+function heliDrop(){
+  let n=0;
+  for(const [dx,dy] of [[-1.2,0],[1.2,0],[0,1.2],[0,-1.2]]){
+    const x=heli.x+dx, y=heli.y+dy, i=at(x|0,y|0);
+    if(n<2&&!map[i]&&!objAt[i]){newCop(stars>=6?2:1,true,0,x,y);n++;}
+  }
+  if(n)say((stars>=6?'Soldiers':'Police')+' jump out of the helicopter!');
+}
+// A blast next to a helicopter that is low or on the ground destroys it. blast() itself knows nothing about helicopters:
+// every fire ball in fx is looked at once here (f.h marks the ones that are done).
+function heliBlasts(){
+  const low=e=>e&&e.z<HLOW;
+  for(const r of rockets)for(const e of [heli,air])if(low(e)&&r.far>1&&Math.hypot(r.x-e.x,r.y-e.y)<1.2)r.left=0;   // a rocket that flies into it blows up right there
+  for(const f of fx){
+    if(!f.boom||f.h)continue;
+    f.h=1;
+    for(const e of [heli,air]){
+      if(!low(e)||Math.hypot(f.x-e.x,f.y-e.y)>3||!los(f.x,f.y,e.x,e.y))continue;
+      fx.push({boom:1,x:e.x,y:e.y,t:.7,h:1}); bang(.5,.4);
+      if(e===heli){heli=null;heliAway=40;if(!f.army)addHeat(3);say('The police helicopter is down!');}
+      else{air=null;airT=30+Math.random()*30;say('The helicopter is destroyed!');}
+    }
+  }
+}
+function updateHeli(dt){
+  heliBlasts();
+  if(heliAway>0)heliAway-=dt;
+  if(stars<3){   // it flies away
+    if(heli){heli.m=0;heli.z=Math.min(HZ,heli.z+HZ/2*dt);heli.x+=Math.cos(heli.a)*9*dt;heli.y+=Math.sin(heli.a)*9*dt;heli.t-=dt;if(heli.t<=0)heli=null;}
     return;
   }
+  if(!heli){
+    if(heliAway>0)return;   // the last one was shot down: the next one needs time
+    const a=Math.random()*6.28;heli={x:P.x+Math.cos(a)*40,y:P.y+Math.sin(a)*40,a:0,o:0,t:6,z:HZ,m:0};heliT=15;say('A police helicopter is coming!');
+  }
+  heli.t=6;
+  if(!heli.m){
+    heli.o+=dt*.7;
+    const tx=P.x+Math.cos(heli.o)*10, ty=P.y+Math.sin(heli.o)*10, dx=tx-heli.x, dy=ty-heli.y, d=Math.hypot(dx,dy)||1, sp=Math.min(9,d*3);
+    heli.a=Math.atan2(dy,dx); heli.x+=dx/d*sp*dt; heli.y+=dy/d*sp*dt;
+  }else if(heli.m===1){
+    const dx=heli.lx-heli.x, dy=heli.ly-heli.y, d=Math.hypot(dx,dy), sp=Math.min(9,d*3+.5);
+    if(d<.15){heli.x=heli.lx;heli.y=heli.ly;heli.m=2;}
+    else{heli.a=Math.atan2(dy,dx);heli.x+=dx/d*sp*dt;heli.y+=dy/d*sp*dt;}
+  }else if(heli.m===2){   // down in 2 seconds
+    heli.z-=HZ/2*dt;
+    if(heli.z<=0){heli.z=0;heli.m=3;heli.w=1;heliDrop();}
+  }else if(heli.m===3){heli.w-=dt;if(heli.w<=0)heli.m=4;}
+  else{
+    heli.z+=HZ/2*dt;
+    if(heli.z>=HZ){heli.z=HZ;heli.m=0;heliT=25;heli.o=Math.atan2(heli.y-P.y,heli.x-P.x);}   // go on circling from where it is now
+  }
+  const see=Math.hypot(heli.x-P.x,heli.y-P.y)<16&&!indoors();
+  if(see){seenNow=true;lastX=P.x;lastY=P.y;}
+  if(!heli.m){
+    heliT-=dt;
+    if(heliT<=0&&see){   // time to bring more police, but only when it knows where I am and there are not too many already
+      const s=cops.filter(c=>!c.dead).length<5+stars*2?heliSpot():null;
+      if(s){heli.m=1;heli.lx=s[0];heli.ly=s[1];}else heliT=5;
+    }
+  }
+}
+// E next to the helicopter that stands on a pad: it flies me to the other pad. True = the key did its job here.
+function heliRide(){
+  if(!atHeli())return false;
+  if(rideT>0)return true;
+  if(stars>0)say('No ride: the police are after you');
+  else if(money<100)say('The ride costs $100');
+  else{money-=100;rideT=1.6;air.go=1;air.t=Math.max(air.t,2);tone(500,.2,'square',.05,900);}
+  return true;
+}
+// draw one helicopter: high up it shows over the houses, on the ground it stands on its shadow. top = its normal height
+function drawHeli(e,im,top){
+  if(!e)return;
+  if(e.z<top-.2)add(heliShade,e.x,e.y,.14,0,true,2.7-e.z*.4);
+  add(im[(time*(e.m===3?4:14)|0)%2],e.x,e.y,1.2,e.z-.13*(1-e.z/top),true,undefined,true);   // -.13: the picture has two empty rows under the skids
+}
+// Other helicopters cross the sky from time to time. About every second one lands on a helipad, waits there and flies on.
+// When I wait at a pad on foot, the next one comes soon and lands for sure. m: 0 flies straight, 1 flies to the pad, 2 comes down, 3 stands on the pad, 4 goes up.
+const padFree=p=>!cars.some(c=>Math.hypot(c.x-PADS[p][0],c.y-PADS[p][1])<1.7);
+const atHeli=()=>!P.car&&air&&air.m===3&&near(air.x,air.y,2.2);   // I stand next to the helicopter on the pad
+function updateAir(dt){
+  if(rideT>0){
+    rideT-=dt;
+    if(air&&air.go&&rideT<.9){   // the screen is black now: put the helicopter and me on the other pad
+      air.go=0;
+      if(!atHeli())money+=100;   // I walked away in the last moment: no ride, money back
+      else{
+        const p=PADS[air.pad=(air.pad+1)%PADS.length];
+        air.x=p[0]; air.y=p[1]; air.t=6; P.x=p[0]; P.y=p[1]+1.4; P.a=-Math.PI/2;
+        say('You are at the other helipad');
+      }
+    }
+  }
+  if(!air){
+    const dist=p=>Math.hypot(p[0]-P.x,p[1]-P.y), wait=state==='play'&&!P.car?PADS.findIndex(p=>dist(p)<6):-1;
+    if(wait>=0)airT=Math.min(airT,8);   // I wait at a pad: the next one comes soon
+    airT-=dt;
+    if(airT<=0){
+      const a=Math.random()*6.28; airN++;
+      air={x:P.x+Math.cos(a)*45,y:P.y+Math.sin(a)*45,a:a+Math.PI+(Math.random()-.5)*.7,z:AZ,m:0,pad:-1,t:0};
+      let p=wait;
+      if(p<0&&airN%2===0){p=dist(PADS[0])<dist(PADS[1])?0:1;if(dist(PADS[p])>50)p=-1;}   // the pad nearer to me, if I am not too far from it
+      if(p>=0&&padFree(p)){air.m=1;air.pad=p;air.a=Math.atan2(PADS[p][1]-air.y,PADS[p][0]-air.x);}
+    }
+    return;
+  }
+  if(air.m===1){
+    const p=PADS[air.pad], dx=p[0]-air.x, dy=p[1]-air.y, d=Math.hypot(dx,dy), sp=Math.min(7,d*2+.6);
+    if(d>=.2){air.x+=dx/d*sp*dt;air.y+=dy/d*sp*dt;}
+    else if(padFree(air.pad)){air.x=p[0];air.y=p[1];air.m=2;}
+    else air.m=0;   // a car stands on the pad: fly on
+    return;
+  }
+  if(air.m===2){air.z-=AZ/3*dt;if(air.z<=0){air.z=0;air.m=3;air.t=12;}return;}   // down in 3 seconds, then it waits
+  if(air.m===3){air.t-=dt;if(air.t<=0&&rideT<=0)air.m=4;return;}
+  if(air.m===4){air.z+=AZ/3*dt;if(air.z>=AZ){air.z=AZ;air.m=0;}return;}
   air.x+=Math.cos(air.a)*7*dt; air.y+=Math.sin(air.a)*7*dt;
   if(Math.hypot(air.x-P.x,air.y-P.y)>60){air=null;airT=20+Math.random()*30;}
 }
 // the one line at the top of the screen: what to do right now
 function jobText(){
   if(taxi)return taxi.step?'TAXI: drive to the yellow light and stop  (fare $'+taxi.fare+')':'TAXI: stop next to the passenger (yellow light)';
-  if(!job)return CONTACTS.some(c=>c.wait<=0)?'Follow the arrow to a mission light (blue or pink)':'';
+  if(!job)return CONTACTS.some(c=>c.wait<=0)?'Follow the arrow to a blue, pink or white light':'';
   const j=job, t='  ('+Math.ceil(j.t)+' s left)';
   if(j.type==='delivery')return j.step?'Bring the package to the yellow light'+t:'Go to the yellow light: pick up the package';
   if(j.type==='steal')return j.step?'Drive this car to the garage (yellow light)':'Go to the yellow light: get in the car (E)';
+  if(j.type==='copcar')return j.step?'Drive the police car to the garage (yellow light)':'Go to the yellow light: get in the police car (E)';
+  if(j.type==='burglar')return 'Go into the house with the yellow light: bag '+(j.n+1)+' of 3';
+  if(j.type==='vip')return j.step?'Bring the guest to the yellow light'+t:'Drive a car to the yellow light and stop there';
+  if(j.type==='smash')return 'Destroy any 3 cars: '+j.n+' of 3'+t+(melee()?'  Ram them!':'');
+  if(j.type==='jail')return j.step===0?'Go into the police station: yellow light inside':j.step===1?'Stay here...':'Run to the hideout: the yellow light'+t;
   if(j.type==='wreck')return 'Blow up the car under the yellow light'+(melee()?'  (you need a gun, or ram it)':'');
   if(j.type==='getaway')return j.step?'Bring your friend to the yellow light'+t:'Drive a car to the yellow light and stop there';
   if(j.type==='bank')return j.step===0?'Go into the bank: yellow light in the back room':j.step===1?'Stay here...':'Hide from the police until the stars are gone';
   return 'Yellow light '+(j.step+1)+' of '+j.cps.length+t;
 }
-const isTarget=k=>k==='job'||k==='job2'||k==='goal';
+const isTarget=k=>k==='job'||k==='job2'||k==='job3'||k==='goal';
 // places to show with a light and on the radar. The first one is where the arrow points.
 function marks(){
   const m=[], j=job;
@@ -1166,13 +1494,17 @@ function marks(){
     cs.sort((p,q)=>Math.hypot(p.x-P.x,p.y-P.y)-Math.hypot(q.x-P.x,q.y-P.y));
     m.push(...cs);
   }
-  else if(j.type==='delivery'||j.type==='getaway')m.push({k:'goal',x:j.step?j.b.x:j.a.x,y:j.step?j.b.y:j.a.y});
-  else if(j.type==='steal')m.push(j.step?{k:'goal',x:SPOT.garage[0],y:SPOT.garage[1]}:{k:'goal',x:j.car.x,y:j.car.y});
+  else if(j.type==='delivery'||j.type==='getaway'||j.type==='vip')m.push({k:'goal',x:j.step?j.b.x:j.a.x,y:j.step?j.b.y:j.a.y});
+  else if(j.type==='steal'||j.type==='copcar')m.push(j.step?{k:'goal',x:SPOT.garage[0],y:SPOT.garage[1]}:{k:'goal',x:j.car.x,y:j.car.y});
   else if(j.type==='wreck')m.push({k:'goal',x:j.car.x,y:j.car.y});
   else if(j.type==='bank'){if(j.step<2)m.push({k:'goal',x:SPOT.bank[0],y:SPOT.bank[1]});}
+  else if(j.type==='burglar')m.push({k:'goal',x:j.h[0],y:j.h[1]});
+  else if(j.type==='jail')m.push(j.step<2?{k:'goal',x:SPOT.jail[0],y:SPOT.jail[1]}:{k:'goal',x:j.b.x,y:j.b.y});
+  else if(j.type==='smash'){}   // any car will do: no light
   else m.push({k:'goal',x:j.cps[j.step].x,y:j.cps[j.step].y});
   for(const q of SPOT.guns)m.push({k:'guns',x:q.out[0],y:q.out[1]},{k:'guns',x:q.in[0],y:q.in[1],hide:1});
   m.push({k:'paint',x:SPOT.paint[0],y:SPOT.paint[1]},{k:'home',x:SPOT.start[0]+1,y:SPOT.start[1]});
+  m.push({k:'home',x:SPOT.bed[0],y:SPOT.bed[1],hide:1});   // a green light on my bed too, so I find it inside
   return m;
 }
 function updateShops(dt){
@@ -1183,7 +1515,7 @@ function updateShops(dt){
   if(near(SPOT.paint[0],SPOT.paint[1],1.6)){
     shopT=1.5;
     if(!P.car)say('Paint shop: drive in with a car when wanted');
-    else if(P.car.k.police)say('We do not paint police cars');
+    else if(P.car.k.police)say(P.car.k.army?'We do not paint army cars':'We do not paint police cars');
     else if(stars===0)say('Paint shop: come when you are wanted ($150)');
     else if(money<150)say('Paint shop: you need $150');
     else{   // a new colour: the police do not know the car any more
@@ -1369,7 +1701,7 @@ function setCam(dt){
   hor=Math.round(HOR+pitch);
   // on foot the camera sits behind my right shoulder, in a car it is further back and in the middle
   const ins=!P.car&&indoors();   // in a room I look through my own eyes, so the walls do not push the camera around
-  camD+=((P.car?3.6:ins?.3:2.2)-camD)*Math.min(1,dt*5); camS+=((P.car||ins?0:.5)-camS)*Math.min(1,dt*5);
+  camD+=((inTank()?4.8:P.car?3.6:ins?.3:2.2)-camD)*Math.min(1,dt*5); camS+=((P.car||ins?0:.5)-camS)*Math.min(1,dt*5);
   const ox=-dirX*camD+rightX*camS, oy=-dirY*camD+rightY*camS, L=Math.hypot(ox,oy);
   const k=clamp((castDist(P.x,P.y,ox/L,oy/L)-.3)/L,.1,1);   // a wall behind me pushes the camera closer
   camK=k<camK?k:camK+(k-camK)*Math.min(1,dt*8);
@@ -1402,16 +1734,16 @@ function updateCop(c,dt){
       c.state='fire'; c.t=.12; bang(.15,.12);
       fx.push({ax:c.x,ay:c.y,az:.55,bx:P.x,by:P.y,bz:.45,t:.07,col:'#fc6'});
       // far away or moving targets are harder to hit
-      const chance=clamp(.75-d*.055,.15,.65)*(P.moving?.6:1)*(c.swat?1.2:1);
-      if(los(c.x,c.y,P.x,P.y)&&Math.random()<chance)hurtPlayer(c.swat?8:5);
+      const chance=clamp(.75-d*.055,.15,.65)*(P.moving?.6:1)*UNIT[c.kind].acc;
+      if(los(c.x,c.y,P.x,P.y)&&Math.random()<chance)hurtPlayer(UNIT[c.kind].dmg);
     }
     return;
   }
   if(c.state==='fire'){c.pose='fire';if(c.t<=0){c.state='walk';c.t=.8+Math.random()*.8;}return;}
-  if(c.see&&d<9&&c.t<=0){c.state='aim';c.t=c.swat?.4:.6;return;}
+  if(c.see&&d<9&&c.t<=0){c.state='aim';c.t=UNIT[c.kind].aim;return;}
   if(c.see&&d<3)return;
   let tx=P.x, ty=P.y;
-  const sp=c.swat?2.9:2.5;
+  const sp=UNIT[c.kind].sp;
   if(!c.see){   // I am out of sight: go to the last place I was seen, then look around there
     const ci=at(c.x|0,c.y|0); let bd=flow[ci]<0?1e9:flow[ci], bi=ci;
     if(bd<=1){stroll(c,dt,1.8);c.walk+=Math.hypot(c.x-ox,c.y-oy)*3;return;}
@@ -1513,10 +1845,11 @@ function update(dt){
   setCam(dt);
   P.cool-=dt; P.atk-=dt; P.hurt-=dt;
   if(P.reload>0){P.reload-=dt;if(P.reload<=0){const w=P.weapon,n=Math.min(WP[w].cap-P.mags[w],P.res[w]);P.mags[w]+=n;P.res[w]-=n;}}
-  aim=melee()?(P.car?null:findStab()):findShot();
+  const gun=!melee()||inTank();
+  aim=gun?findShot():P.car?null:findStab();
   aimCar=null;
-  if(!melee()){   // a car in the line of fire takes the bullet before the wall or the person behind it
-    aimCar=findCarShot(Math.min(castDist(camX,camY,dirX,dirY),aim?(aim.x-camX)*dirX+(aim.y-camY)*dirY:WP[P.weapon].range));
+  if(gun){   // a car in the line of fire takes the bullet before the wall or the person behind it
+    aimCar=findCarShot(Math.min(castDist(camX,camY,dirX,dirY),aim?(aim.x-camX)*dirX+(aim.y-camY)*dirY:gunRange()));
     if(aimCar)aim=null;
   }
   if((keys.Space||tAtk||mAtk)&&P.cool<=0&&P.reload<=0&&!(P.wet&&!P.car))attack();   // no shooting while swimming
@@ -1553,7 +1886,7 @@ function update(dt){
     const far=e=>Math.hypot(e.x-P.x,e.y-P.y)>60;
     // the city is big: people, police and traffic that are far away move to somewhere nearer to me
     const alive=cops.filter(c=>!c.dead).length;
-    if(alive<4+stars*2)newCop(stars>=3&&Math.random()<.4,stars>0,stars>0?18:26);
+    if(alive<4+stars*2)newCop(unitKind(true),stars>0,stars>0?18:26);
     else{const c=cops.find(c=>!c.dead&&!c.alert&&far(c));if(c)c.gone=true;}
     const fp=peds.find(p=>!p.dead&&p.call<=0&&far(p)); if(fp)fp.gone=true;
     const pn=Math.round(26-17*nightF());   // at night most people are at home
@@ -1562,7 +1895,13 @@ function update(dt){
     const ft=cars.find(c=>c.ai===1&&Math.hypot(c.x-P.x,c.y-P.y)>75); if(ft)cars=cars.filter(c=>c!==ft);
     if(cars.filter(c=>c.ai===1).length<Math.round(16-8*nightF()))newTraffic(22,false,60);
     pcarT-=1.2;   // a new police car at most every 9 seconds
-    if(stars>=2&&pcarT<=0&&cars.filter(c=>c.ai===2).length<stars-1){pcarT=9;newTraffic(24,true,55);}
+    if(stars>=2&&pcarT<=0&&cars.filter(c=>c.ai===2&&!c.k.tank).length<stars-1){pcarT=9;newTraffic(24,true,55);}
+    // the army's tank, only at 6 stars and one at a time: the first after 10 s, a new one 40 s after the last one was lost
+    const tank=cars.find(c=>c.k.tank&&c.ai===2);
+    if(stars>=6){
+      if(tank)tankT=40;
+      else{tankT-=1.2;if(tankT<=0){tankT=40;newTraffic(26,TANK,50);say('A TANK IS COMING!');tone(110,.8,'sawtooth',.08,70);}}
+    }else if(tank&&!los(tank.x,tank.y,P.x,P.y))cars=cars.filter(c=>c!==tank);   // it went home
     if(cars.length>120){   // too many cars: take away an empty one that is far from me
       const fc=cars.find(c=>c.ai===0&&c!==P.car&&(!job||c!==job.car)&&far(c));
       if(fc)cars=cars.filter(c=>c!==fc);
@@ -1726,13 +2065,14 @@ function render(){
     // a car is a box: I see a part of its side and a part of its front or back, next to each other
     const vx=c.x-camX, vy=c.y-camY, vl=Math.hypot(vx,vy)||1, hx=Math.cos(c.a), hy=Math.sin(c.a);
     const vs=(hy*vx-hx*vy)/vl, ve=(hx*vx+hy*vy)/vl, z=-Math.min(.5,c.sink*.13);   // a car in the sea goes down
-    const sw=1.58*Math.abs(vs), ew=.76*Math.abs(ve), tot=sw+ew, endRight=(ve>0)!==(vs>0)?1:-1;
-    if(sw>.1){const off=-endRight*(tot-sw)/2;add(vs>0?c.k.side:c.k.sideL,c.x+rightX*off,c.y+rightY*off,.62,z,false,sw);}
-    if(ew>.08){const off=endRight*(tot-ew)/2;add(ve>0?c.k.rear:c.k.front,c.x+rightX*off,c.y+rightY*off,.62,z,false,ew);}
-    if(c.ai===2)add(IM.siren[time%.4<.2?0:1],c.x,c.y,.06,.6);
+    const hgt=c.k.hgt||.62;   // most cars have one size, the tank brings its own
+    const sw=(c.k.len||1.58)*Math.abs(vs), ew=(c.k.wid||.76)*Math.abs(ve), tot=sw+ew, endRight=(ve>0)!==(vs>0)?1:-1;
+    if(sw>.1){const off=-endRight*(tot-sw)/2;add(vs>0?c.k.side:c.k.sideL,c.x+rightX*off,c.y+rightY*off,hgt,z,false,sw);}
+    if(ew>.08){const off=endRight*(tot-ew)/2;add(ve>0?c.k.rear:c.k.front,c.x+rightX*off,c.y+rightY*off,hgt,z,false,ew);}
+    if(c.ai===2&&!c.k.army)add(IM.siren[time%.4<.2?0:1],c.x,c.y,.06,.6);
   }
   for(const c of cops){
-    const S=COPS[c.swat?1:0];
+    const S=COPS[c.kind];
     if(c.dead)add(S.down,c.x,c.y,.22,0);
     else add(c.hurt>0?S.hurt:c.pose==='aim'?S.aim:c.pose==='fire'?S.fire:(c.hx*(c.x-camX)+c.hy*(c.y-camY)>0&&!c.see?S.back:S.walk)[c.walk%2<1?1:2],c.x,c.y,.75,0);
   }
@@ -1751,10 +2091,10 @@ function render(){
   for(const r of rockets)add(IM.rocket,r.x,r.y,.16,.45);
   if(state!=='title')for(const m of marks())add(IM[m.k],m.x,m.y,3,0,true);
   for(const q of SPOT.guns)add(IM.gunsign,q.sign[0],q.sign[1],.42,1.1);   // the board over the door of a gun shop
-  if(heli)add(IM.heli[(time*14|0)%2],heli.x,heli.y,1.2,3.2,true,undefined,true);
-  if(air)add(IM.heli2[(time*14|0)%2],air.x,air.y,1.2,3.5,true,undefined,true);
+  drawHeli(heli,IM.heli,HZ); drawHeli(air,IM.heli2,AZ);
   if(taxi&&!taxi.step){const q=curb(taxi.a);add(PEDS[2].call,q[0],q[1],.75,0);}   // the passenger waits at the road
   if(job&&job.type==='getaway'&&!job.step){const q=curb(job.a);add(PEDS[0].call,q[0],q[1],.75,0);}
+  if(job&&job.type==='vip'&&!job.step){const q=curb(job.a);add(PEDS[1].call,q[0],q[1],.75,0);}
   const here=flr[at(P.x|0,P.y|0)];
   if(here===8||here===9)for(const d of doors)if(Math.abs(d.x-P.x)<14&&Math.abs(d.y-P.y)<14)add(IM.exit,d.sx,d.sy,.17,1.03);   // I am indoors: show the way out
   const pd=(P.x-camX)*dirX+(P.y-camY)*dirY;
@@ -1798,9 +2138,9 @@ function render(){
     for(let i=0;i<=n;i++){const t=n?i/n:0;g.fillRect(a[0]+(b[0]-a[0])*t|0,a[1]+(b[1]-a[1])*t|0,1,1);}
   }
   // crosshair in the middle: red on police that hunt me, yellow on anybody else, orange on a car
-  if(state==='play'&&!(P.car&&melee())){
+  if(state==='play'&&!(P.car&&melee()&&!inTank())){
     const cx=W/2, cy=HOR, col=aimCar?'#f80':!aim?'#fff':aim.alert?'#f33':'#fd3';
-    if(!melee())for(const [a,b,w,hh] of [[-7,0,4,1],[4,0,4,1],[0,-7,1,4],[0,4,1,4]]){R(g,'#000',cx+a+1,cy+b+1,w,hh);R(g,col,cx+a,cy+b,w,hh);}
+    if(!melee()||inTank())for(const [a,b,w,hh] of [[-7,0,4,1],[4,0,4,1],[0,-7,1,4],[0,4,1,4]]){R(g,'#000',cx+a+1,cy+b+1,w,hh);R(g,col,cx+a,cy+b,w,hh);}
     else for(const [a,b] of [[-4,-4],[4,-4],[-4,4],[4,4]]){R(g,'#000',cx+a+1,cy+b+1,2,2);R(g,col,cx+a,cy+b,2,2);}
     R(g,col,cx,cy,1,1);
   }
@@ -1827,19 +2167,39 @@ function arrow(cx,cy,ang,col){   // ang 0 = straight ahead
   for(const [c,s] of [['#000',1.3],[col,1]]){h.fillStyle=c;h.beginPath();h.moveTo(0,-16*s);h.lineTo(11*s,11*s);h.lineTo(0,4*s);h.lineTo(-11*s,11*s);h.closePath();h.fill();}
   h.restore();
 }
+// a short line that tells me what the light next to me is for (the paint shop says more when I am right on it)
+function lightHint(){
+  if(indoors())return null;
+  if(near(SPOT.paint[0],SPOT.paint[1],5))return['PAINT SHOP: drive in when wanted. New colour = no stars ($150)','paint'];
+  if(P.car)return null;
+  if(near(SPOT.start[0]+1,SPOT.start[1],3))return['YOUR HOME: go in and sleep in the bed ('+(touchUsed?'USE':'E')+') = full health for free','home'];
+  if(SPOT.guns.some(q=>near(q.out[0],q.out[1],3)))return['GUN SHOP: go in to buy weapons, a vest and medkits','guns'];
+  return null;
+}
+// what the light colours mean: a small list under the radar, on the title screen and when the game is paused
+const LIGHTS=[[['job','job2','job3'],'missions'],[['goal'],'go here now'],[['guns'],'gun shop'],[['home'],'your home: sleep'],[['paint'],'paint shop']];
+function lightLegend(){
+  box(760,214,200,168); T('LIGHTS',860,242,18,'#fd4');
+  LIGHTS.forEach(([ks,text],i)=>{
+    const y=256+i*24;
+    ks.forEach((k,n)=>{R(h,'#000',771+n*18,y-1,16,16);R(h,MARKCOL[k],772+n*18,y,14,14);});
+    T(text,776+ks.length*18,y+13,15,'#fff','left');
+  });
+}
 function hud(){
   h.clearRect(0,0,960,600);
   if(P.hurt>0&&state==='play')R(h,'rgba(255,0,0,'+Math.min(.4,P.hurt*1.6)+')',0,0,960,504);
+  if(rideT>0)R(h,'rgba(0,0,0,'+clamp(1-Math.abs(rideT-.9)/.7,0,1).toFixed(2)+')',0,0,960,504);   // the helicopter ride: dark, then light again
   R(h,'#1c2b3a',0,504,960,96); R(h,'#4a6a8a',0,504,960,4); R(h,'#0d1620',0,596,960,4);
   ['HEALTH','BAG','WEAPON','AMMO','WANTED','CASH'].forEach((l,i)=>{const x=8+i*158;box(x,516,150,72);T(l,x+75,540,16,'#8ac');});
   R(h,'#345',20,552,126,16); R(h,P.hp>30?'#3c6':'#e33',20,552,126*clamp(P.hp,0,100)/100,16);
   R(h,'#345',20,571,126,6); R(h,'#5af',20,571,126*clamp(P.armor,0,100)/100,6);   // the thin blue bar is the armor vest
   T('medkit x'+P.med,241,564,18,P.med?'#fd4':'#678'); T(touchUsed?'tap: open':'I: open',241,582,13,'#8ac');
-  const w=P.weapon;
-  T(WP[w].name,399,576,Math.min(24,136/(WP[w].name.length*.6)|0),'#fd4');   // a long name gets smaller letters, so it stays in its box
-  T(melee()?'-':P.reload>0?'RELOAD':P.mags[w]+' / '+P.res[w],557,576,24,'#fd4');
+  const w=P.weapon, wn=inTank()?'TANK GUN':WP[w].name;
+  T(wn,399,576,Math.min(24,136/(wn.length*.6)|0),'#fd4');   // a long name gets smaller letters, so it stays in its box
+  T(melee()||inTank()?'-':P.reload>0?'RELOAD':P.mags[w]+' / '+P.res[w],557,576,24,'#fd4');
   // the stars blink while the police cannot see me (the level is going down)
-  for(let i=0;i<5;i++)star(715+(i-2)*26,566,11,i<stars&&!(unseen>1&&time%.6<.3)?'#fd4':'#345');
+  for(let i=0;i<6;i++)star(715+(i-2.5)*23,566,10,i<stars&&!(unseen>1&&time%.6<.3)?'#fd4':'#345');
   T('$'+money,873,576,24,'#6d6');
 
   // radar: the part of the city around me, north is up
@@ -1854,10 +2214,12 @@ function hud(){
   for(const p of picks)blip(p.x,p.y,p.k==='ammo'?'#fd3':p.k==='cash'?'#6d6':'#fff',1);
   for(const p of peds)if(p.call>0&&time%.4<.2)blip(p.x,p.y,'#f80',3);
   for(const c of cops)if(!c.dead)blip(c.x,c.y,c.alert&&time%.5<.25?'#f33':'#6af',2);
-  for(const c of cars)if(c.ai===2)blip(c.x,c.y,time%.5<.25?'#f33':'#36f',3);
+  for(const c of cars)if(c.ai===2)blip(c.x,c.y,time%.5<.25?'#f33':'#36f',c.k.tank?5:3);   // the tank is the big one
   const ms=state==='title'?[]:marks();
   for(const m of ms)if(!m.hide)blip(m.x,m.y,MARKCOL[m.k],isTarget(m.k)&&time%.6<.3?5:4,isTarget(m.k));
-  if(heli&&time%.4<.2)blip(heli.x,heli.y,'#fff',4,true);
+  if(heli&&heli.z>=HLOW&&time%.4<.2)blip(heli.x,heli.y,'#fff',4,true);
+  // a helicopter that is low or on the ground: bigger, always on, with a blue (police) or red middle
+  for(const e of [heli,air])if(e&&e.z<HLOW){blip(e.x,e.y,'#fff',5,true);blip(e.x,e.y,e===heli?'#36f':'#d22',2,true);}
   const mx=RX+(P.x-sx0)*RS, my=RY+(P.y-sy0)*RS;
   h.strokeStyle='#fff'; h.lineWidth=2; h.beginPath(); h.moveTo(mx,my); h.lineTo(mx+dirX*12,my+dirY*12); h.stroke();
   R(h,'#000',mx-4,my-4,8,8); R(h,'#fff',mx-3,my-3,6,6);
@@ -1878,11 +2240,13 @@ function hud(){
     }
     if(stars>0&&state==='play'){
       // how to lose the police: nobody sees me = the stars go away
-      if(unseen<.3)T('THE POLICE SEE YOU - get out of sight',16,62,18,'#f55','left');
+      if(unseen<.3)T((stars>=6?'THE ARMY SEES YOU':'THE POLICE SEE YOU')+' - get out of sight',16,62,18,'#f55','left');
       else{T(unseen>4?'HIDDEN - the stars are going away':'OUT OF SIGHT - stay hidden',16,62,18,'#6d6','left');R(h,'#234',16,70,200,8);R(h,'#6d6',16,70,200*clamp(unseen/4,0,1),8);}
     }
-    if(job&&job.type==='bank'&&job.step===1){R(h,'#234',380,150,200,14);R(h,'#fd3',380,150,200*(1-job.t/5),14);}
+    if(job&&(job.type==='bank'||job.type==='jail')&&job.step===1){R(h,'#234',280,150,200,14);R(h,'#fd3',280,150,200*(1-job.t/(job.type==='bank'?5:4)),14);}
     if(msgT>0&&state==='play')T(msg,380,180,26,'#fff');
+    else if(state==='play'&&!banner){const q=lightHint();if(q){R(h,'rgba(0,0,0,.6)',10,161,740,28);T(q[0],380,181,18,MARKCOL[q[1]]);}}   // what the light next to me is for
+    if(state==='play'&&time%.3<.2&&cars.some(c=>c.aim))T('TANK FIRE - MOVE!',380,214,26,'#f55');   // the whistle before a shell
     if(state==='play'){
       const c=P.car?null:nearestCar(), di=P.car?-1:doorAhead();
       if(P.car){
@@ -1893,9 +2257,11 @@ function hud(){
       }
       if(banner){T(banner.text,380,240,52,banner.bad?'#f55':'#fd4');if(banner.sub)T(banner.sub,380,292,38,'#6d6');}
       if(P.car&&!touchUsed&&time%8<4)T('E: get out',380,494,16,'#8ac');
+      if(atHeli()&&rideT<=0)T((touchUsed?'USE':'E')+': fly to the other helipad ($100)',380,468,18,'#fd3');
+      else if(!P.car&&!air&&padAt(P.x,P.y)>=0)T('Helipad: wait here, a helicopter will come',380,468,16,'#8ac');
       if(di>=0)T(touchUsed?'USE: door':'E: '+(doorAt.get(di).want?'close':'open')+' the door',380,494,18,'#fd3');
       else if(indoors()&&near(SPOT.home[0],SPOT.home[1],1.3))T((touchUsed?'USE':'E')+': sleep until the morning',380,494,18,'#fd3');
-      else if(c)T(touchUsed?'USE: get in':'E: get in the car',380,494,18,'#fd3');
+      else if(c)T(touchUsed?'USE: get in':'E: get in the '+(c.k.tank?'tank':'car'),380,494,18,'#fd3');
       if(touchUsed){
         if(stickId!==null){ring(stickOX,stickOY,70);ring(stickOX+stickX*70,stickOY+stickY*70,26);}
         else ring(150,400,70,P.car?'DRIVE':'MOVE');
@@ -1917,6 +2283,7 @@ function hud(){
       put(SPOT.bank[0],SPOT.bank[1],'#c9a227','$','Bank');
       put(SPOT.paint[0],SPOT.paint[1],'#c6f','S','Paint shop: hides your car');
       put(SPOT.garage[0],SPOT.garage[1],'#bbb','G','Garage');
+      PADS.forEach((q,i)=>{dot(q[0],q[1],'#fd3',7,'^');if(!i)legend.push(['#fd3','^','Helipad: fly to the other one']);});
       SPOT.guns.forEach((q,i)=>{dot(q.out[0],q.out[1],'#f93',7,'W');if(!i)legend.push(['#f93','W','Gun shop: weapons, vest, medkits']);});
       put(SPOT.start[0],SPOT.start[1],'#7f8','H','Your home: sleep here');
       for(const c of CONTACTS)put(JOBSPOTS[c.spot][0],JOBSPOTS[c.spot][1],MARKCOL[c.k],c.name[0],c.name+': missions');
@@ -1926,7 +2293,7 @@ function hud(){
       dot(P.x,P.y,'#fff',5); h.strokeStyle='#fff'; h.lineWidth=3; h.beginPath(); h.moveTo(MX+P.x*MS,MY+P.y*MS); h.lineTo(MX+P.x*MS+dirX*16,MY+P.y*MS+dirY*16); h.stroke();
       legend.push(['#fff','','White: you']);
       T('CITY MAP',730,60,34,'#fd4');
-      legend.forEach((l,i)=>{const y=96+i*32;R(h,'#000',528,y-2,24,24);R(h,l[0],530,y,20,20);if(l[1]){h.font='bold 15px monospace';h.textAlign='center';h.fillStyle='#000';h.fillText(l[1],540,y+16);}T(l[2],562,y+17,15,'#fff','left');});
+      legend.forEach((l,i)=>{const y=96+(i*Math.min(32,374/legend.length)|0);R(h,'#000',528,y-2,24,24);R(h,l[0],530,y,20,20);if(l[1]){h.font='bold 15px monospace';h.textAlign='center';h.fillStyle='#000';h.fillText(l[1],540,y+16);}T(l[2],562,y+17,15,'#fff','left');});
       T(touchUsed?'tap to go back':'M or ESC: back to the game',730,484,16,'#8ac');
     }else if(state==='menu'){   // the bag or the shop: a list of rows, the chosen one is yellow
       const rows=menuRows();
@@ -1943,6 +2310,7 @@ function hud(){
       T('PAUSED',380,230,72,'#fd4');
       T('Click the game or press ENTER to go on',380,290,22,'#fff');
       T('ESC: back to the title screen',380,324,18,'#8ac');
+      lightLegend();
     }else{   // the mission card: what to do, in short steps
       R(h,'rgba(0,0,0,.7)',0,0,960,504); box(130,96,700,330);
       T('MISSION: '+brief.name,480,148,38,'#fd4');
@@ -1955,16 +2323,17 @@ function hud(){
     R(h,'rgba(0,0,0,.6)',0,0,960,504);
     T('BLACK MASK',380,96,84,'#fd4');
     T('A big sunny city by the sea. Take cars, do missions, earn cash.',380,138,19,'#8ac');
-    T('W A S D or arrows : walk or drive',380,186,19,'#fff');
-    T('E : open a door, get in or out of a car',380,212,19,'#fff');
-    T('SPACE : attack     Q : next weapon     R : reload     I : bag     H : medkit',380,238,19,'#fff');
-    T('MOUSE : click the game, then move it to look around. Left button shoots.',380,262,18,'#6d6');
-    T('M : city map     Z : car radio     G : horn     T : taxi job (in a taxi)     N : sound',380,284,17,'#fff');
-    T('Blue and pink lights = missions.  Yellow light = the place to go. Follow the arrow.',380,308,17,'#5cf');
-    T('If people see a crime, they call the police.',380,340,18,'#f93');
-    T('To lose the police: get out of their sight. Hide in a house or drive away.',380,364,18,'#f93');
-    T('You start with only your fists. Earn cash and buy weapons in the gun shop (orange light).',380,390,17,'#6d6');
-    T(touchUsed?'TAP to start':'ENTER to start',380,434,36,'#fd4');
+    T('W A S D or arrows : walk or drive',380,180,19,'#fff');
+    T('E : open a door, get in or out of a car',380,206,19,'#fff');
+    T('SPACE : attack    Q : next weapon    R : reload    I : bag    H : medkit',380,232,17,'#fff');
+    T('MOUSE : click the game, then move it to look around. Left button shoots.',380,256,17,'#6d6');
+    T('M : city map    Z : car radio    G : horn    T : taxi job    N : sound',380,280,17,'#fff');
+    T('Follow the arrow to a mission light. Then go to the yellow lights.',380,312,17,'#5cf');
+    T('If people see a crime, they call the police.',380,344,18,'#f93');
+    T('Lose the police: get out of their sight. Hide in a house or drive away.',380,368,17,'#f93');
+    T('You start with only your fists. Buy weapons in the gun shop.',380,394,17,'#6d6');
+    T(touchUsed?'TAP to start':'ENTER to start',380,438,36,'#fd4');
+    lightLegend();
     if(best)T('Most cash so far: $'+best,380,470,20,'#8ac');
   }
 }
@@ -1978,12 +2347,12 @@ function loop(now){
   if(ac){
     eng.frequency.value=55+(P.car?Math.abs(P.car.v)*13:0); engGain.gain.value=P.car&&state==='play'&&!mute?(radio?.01:.03):0;   // the engine is quieter when the radio is on
     // police sirens: louder when the car is near
-    let sd=30; for(const c of cars)if(c.ai===2)sd=Math.min(sd,Math.hypot(c.x-P.x,c.y-P.y));
+    let sd=30; for(const c of cars)if(c.ai===2&&!c.k.army)sd=Math.min(sd,Math.hypot(c.x-P.x,c.y-P.y));   // the army has no sirens
     sir.frequency.value=time%.7<.35?650:870; sirGain.gain.value=state==='play'&&!mute?.018*(1-sd/30):0;
     radioTick();
     if((heli||air)&&state==='play'){   // the chop of the blades, louder when it is near
       heliSnd-=dt;
-      if(heliSnd<=0){heliSnd=.11;const hd=Math.min(heli?Math.hypot(heli.x-P.x,heli.y-P.y):99,air?Math.hypot(air.x-P.x,air.y-P.y)+8:99);if(hd<30)bang(.05,.06*(1-hd/30));}
+      if(heliSnd<=0){heliSnd=!heli&&air.m===3?.24:.11;const hd=Math.min(heli?Math.hypot(heli.x-P.x,heli.y-P.y):99,air?Math.hypot(air.x-P.x,air.y-P.y)+(air.z<HLOW?0:8):99);if(hd<30)bang(.05,.06*(1-hd/30));}   // blades turn slowly on a pad
     }
   }
   requestAnimationFrame(loop);

@@ -496,6 +496,11 @@ function sure(was,name,price){
   if(was===q||save.money<price)return true;
   note=q; return false;
 }
+// the arrows show my cars first, then the others from cheap to expensive
+function carStep(d){
+  const price=i=>carOpen(i)?0:CARPRICE[CARS[i].name], list=CARS.map((c,i)=>i).sort((a,b)=>price(a)-price(b));
+  sel=list[(list.indexOf(sel)+d+list.length)%list.length];
+}
 function buyCar(was){
   const n=CARS[sel].name;
   if(sure(was,n,CARPRICE[n])&&pay(CARPRICE[n])){save.cars[n]=1;store();note=n+' is yours!';}
@@ -529,7 +534,7 @@ function careerStart(){
   // a good day or a bad day: the speeds are dealt again, so it is not always the same rival who wins
   if(mode===RACE){
     const tops=cars.map(c=>c.top);
-    cars.map((c,i)=>[i+Math.random()*LUCK,c]).sort((a,b)=>a[0]-b[0]).forEach(([,c],j)=>{c.top=tops[j];c.rank=j/(RIVALS-1);});
+    cars.map((c,i)=>[i+Math.random()*LUCK,c]).sort((a,b)=>a[0]-b[0]).forEach(([,c],j)=>{c.top=tops[j];c.rank=j/(RIVALS-1);c.nit=RUSH*(.4+.6*c.rank);});
   }
   if(inCup)for(const c of cars)c.top*=CUPS[csel].hard*cupEase(CUPS[csel])*seasonHard()*(.97+Math.random()*.06);
   if(levelOn())for(const c of cars)c.top*=level().k*(1+level().car*(myMax()/CARS[0].max-1));
@@ -543,8 +548,8 @@ function raceDone(old){   // old = the record before this race
   }
   if(place<=3&&next<TRACKS.length&&!trackOpen(next)){save.tracks[TRACKS[next].name]=1;news.push(['NEW TRACK: '+TRACKS[next].name,'#6f6']);}
   if(levelOn()&&!news.length){
-    if(place>=8&&save.level>0)news.push(['Too hard? Press L in the menu','#8ac']);
-    if(place===1&&save.level<2)news.push(['Too easy? Press L in the menu','#8ac']);
+    if(place>=8&&save.level>0)news.push(['Too hard? Change RIVALS in the menu','#8ac']);
+    if(place===1&&save.level<2)news.push(['Too easy? Change RIVALS in the menu','#8ac']);
   }
   medalPay=bonus; payRace(place,bonus);
   if(inCup)cupPoints();
@@ -630,7 +635,7 @@ function careerTap(x,y){
   if(x<192&&y<60)act('Escape');
   else if(page==='table'||(page==='day'&&y>420))act('Enter');
   else if(page==='day')return true;
-  else if(page==='cups'&&y>475&&y<504)act('KeyN');
+  else if(page==='cups'&&y>504)act('KeyN');
   else if(row>=0&&row<(page==='cups'?CUPS:PARTS).length){
     // first tap selects, the next one buys or starts
     const same=row===tapRow; tapRow=row;
@@ -644,10 +649,6 @@ function careerTap(x,y){
 function cheapPart(){   // the cheapest upgrade of this car, or null
   const c=CARS[sel], l=PARTS.map((p,i)=>lvl(c,i)), m=Math.min(...l);
   return m>2||!carOpen(sel)?null:{name:PARTS[l.indexOf(m)][0],price:stepPrice(c,m)};
-}
-function nextMedal(){
-  const m=best[tsel]?medal(tsel,best[tsel].time):3;
-  return m?'Next medal: '+MEDALS[m-1][0]+' '+fmt(medalTime(tsel,m-1)):'';
 }
 let medalPay=0;   // the part of the last prize that a medal gave
 let goalN=0;   // finished games: every time the next one of the useful hints
@@ -760,12 +761,7 @@ function dayCount(){   // at the countdown: the rules once more
 }
 
 // ---- career screens ----
-function menuHint(){
-  if(note)return note;
-  if(!carOpen(sel))return 'ENTER: buy '+CARS[sel].name+' for $'+CARPRICE[CARS[sel].name];
-  if(!trackOpen(tsel))return 'ENTER: open this track for $'+trackPrice(tsel);
-  return '◄ ► car     ▲ ▼ track     ENTER start';
-}
+const startText=()=>!carOpen(sel)?'BUY $'+CARPRICE[CARS[sel].name]:!trackOpen(tsel)?'OPEN $'+trackPrice(tsel):'START';
 function trophy(x,y,rank){
   const c=MEDALS[rank-1][1];
   R(h,c,x+6,y,20,16);R(h,c,x,y+2,32,3);R(h,c,x,y+2,3,9);R(h,c,x+29,y+2,3,9);R(h,c,x+3,y+9,26,3);
@@ -787,19 +783,22 @@ function careerHud(){
     if(mode===RACE){R(h,'rgba(0,0,0,.6)',235,78,530,32); medalRow(100);}   // only the race gives medals
   }
   if(state==='finish'||(state==='over'&&earned)){   // 'over' = the end screen of the other game modes
-    T((state==='finish'&&medalPay?'Place $'+(earned-medalPay)+'  +  time $'+medalPay:'+$'+earned)+'   You have $'+(save.money-(table?table.prize:0)),480,444,20,'#6f6');
-    news.forEach((n,i)=>T(n[0],news.length<2?480:i?690:250,469,18,n[1]));
-    T('[U] GARAGE   '+nextGoal(),480,494,16,'#3cf');
-    if(state==='finish')T(nextMedal(),480,356,18,'#cde');
+    const end=state==='finish';
+    T('+$'+earned,480,end?290:360,end?40:26,'#6f6');
+    if(overT<=0){
+      if(end&&medalPay)T('$'+(earned-medalPay)+' for the place, $'+medalPay+' for the time',480,320,18,'#6f6');
+      news.forEach((n,i)=>T(n[0],news.length<2?480:i?690:270,352,20,n[1]));
+      T('[U] GARAGE   '+nextGoal(),480,492,18,'#3cf');
+    }
   }
   if(state!=='menu')return;
   if(!page){
-    money(770,138); button('[U] GARAGE',181); button('[C] CUPS',224); button(dayMedal(dayNum())?'[T] TODAY ✓':'[T] TODAY !',267);
+    money(770,138); button('[U] GARAGE',181); button('[C] CUPS',224); button(dayMedal(dayNum())?'[T] DAILY RACE ✓':'[T] DAILY RACE !',267);
     if(!carOpen(sel)){
       R(h,'rgba(0,0,0,.55)',340,72,280,168);
       T('LOCKED',480,150,34,'#f66'); T('$'+CARPRICE[CARS[sel].name],480,186,26,'#6f6');
     }
-    medalRow(446);
+    if(mode===RACE)medalRow(456);
     return;
   }
   R(h,'#0b1520',0,0,960,504);
@@ -838,7 +837,7 @@ function drawCups(){
     if(run.race)T('RACE '+(run.race+1)+'/'+c.tracks.length+' NEXT',560,y+33,16,'#3cf');
     T('$'+cupPrize(c),805,y+33,22,open?'#6f6':'#678','right');
   });
-  T(note||(allWon()?(save.cups[CUPS[CUPS.length-1].name]===1?'ALL CUPS WON!':'WELL DONE! One more: '+CUPS[CUPS.length-1].name+', or')+' [N] NEW SEASON':'◄ ► car     ▲ ▼ cup     ENTER start'),480,488,18,allWon()?'#fd4':'#fff');
+  T(note||(allWon()?(save.cups[CUPS[CUPS.length-1].name]===1?'ALL CUPS WON!':'WELL DONE! One more: '+CUPS[CUPS.length-1].name+', or')+' [N] NEW SEASON':'◄ ► car     ▲ ▼ cup     ENTER start'),480,556,22,allWon()?'#fd4':'#fff');
 }
 function drawTable(){
   const t=table;
@@ -910,8 +909,8 @@ function act(code){
   if(go&&overT>0&&(state==='finish'||state==='over'))return;   // a late SPACE for nitro must not skip the result
   if(careerKey(code,go))return;
   if(state==='menu'){
-    if(code==='ArrowLeft'||code==='KeyA')sel=(sel+CARS.length-1)%CARS.length;
-    if(code==='ArrowRight'||code==='KeyD')sel=(sel+1)%CARS.length;
+    if(code==='ArrowLeft'||code==='KeyA')carStep(-1);
+    if(code==='ArrowRight'||code==='KeyD')carStep(1);
     if(code==='ArrowUp'||code==='KeyW')setTrack((tsel+1)%N);       // up = next level
     if(code==='ArrowDown'||code==='KeyS')setTrack(tsel?tsel-1:trackOpen(N-1)?N-1:0);   // a new player does not land on the last, locked track
     if(code==='KeyG')mode=(mode+1)%MODES.length;
@@ -939,13 +938,13 @@ function tap(fx,fy){
   const x=fx*960, y=fy*600;
   if(careerTap(x,y))return;
   if(state==='menu'&&x<310&&y<122)return act('KeyG');
-  if(state==='menu'&&mode===RACE&&x<262&&y<172)return act('KeyL');
+  if(state==='menu'&&mode===RACE&&x<262&&y<192)return act('KeyL');
   if(state==='menu'){
-    if(y>450&&y<480&&x>575)act('Enter');   // the word "start"
+    if(y>504){if(x>270&&x<690)act('Enter');}   // the big button
     else if(y>366&&y<430)act(x<480?'ArrowDown':'ArrowUp');
     else act(x<320?'ArrowLeft':x>640?'ArrowRight':'Enter');
   }else if(onExit(fx,fy))act('Escape');
-  else if(state==='finish'||state==='over')act(y>398&&y<430?'Escape':'Enter');   // the line "ESC - menu"
+  else if(state==='finish'||state==='over')act(y>414&&y<452?'Escape':'Enter');   // the line "ESC - menu"
 }
 function touch(e,down){
   e.preventDefault(); tL=tR=tGas=0; touchUsed=true;
@@ -1055,6 +1054,7 @@ const WAIT_FAST=.05; // the same for the fastest rival
 const WAIT_MIN=.25; // nobody waits for a player who drives slower than this
 const WAIT_DIST=35000; // how far ahead it waits that much
 const RIVAL_ACC=3700; // acceleration of rivals
+const RUSH=4, RUSHACC=2.2; // the rivals use nitro at the start too: for so many seconds they speed up so much faster
 const RIVAL_NITRO=1.22; // speed of a rival with nitro
 let drifts=0;   // good drifts since the page was opened
 const FS={};   // all values of this part, cleared at every start
@@ -1071,9 +1071,10 @@ function say(t,col){FS.msg=t;FS.msgCol=col;FS.msgT=1;}
 function earn(n,what){
   if(noFree(what))return say(what,'#3cf');
   nitro=Math.min(100,nitro+n);say(what+' +'+Math.round(n),'#3cf');snd(500,1100,.15,'square',.05);}
+const nth=n=>n+(['st','nd','rd'][n-1]||'th');
 // I am one place better: say it, together with a near miss from the same moment
 function passedOne(){
-  const n=place+(['st','nd','rd'][place-1]||'th')+' PLACE!';
+  const n=nth(place)+' PLACE!';
   if(FS.msg!=='CRASH!'||FS.msgT<.6)say(FS.msgT>.9&&FS.msg.startsWith('CLOSE')&&!FS.msg.includes('PLACE')?FS.msg+'   '+n:n,place===1?'#fd4':'#6f6');
   snd(place===1?880:660,place===1?1760:990,.18,'triangle',.08);
 }
@@ -1342,7 +1343,7 @@ function update(dt){
     // the same for me, but the crash code below does the stopping
     const d=gap(c.z,myZ);
     if(d>0&&d<CARLEN*4&&Math.abs(px-c.o)<.4&&speed<c.speed){pickLane(c,px);if(d<CARLEN*1.4)target=Math.min(target,speed);}
-    c.speed+=clamp(target-c.speed,-5000*dt,RIVAL_ACC*dt);
+    c.speed+=clamp(target-c.speed,-5000*dt,RIVAL_ACC*(mode===RACE&&time<RUSH?RUSHACC:1)*dt);
     c.o+=(c.base+Math.sin(time*.4+c.ph)*.12*Math.min(1,c.speed/7000)-c.o)*Math.min(1,dt*5);
     c.z+=c.speed*dt; if(c.z>=TL){c.z-=TL;c.lap++;}
   }
@@ -1403,7 +1404,7 @@ const RACE=0, GHOST=1, OUT=2, POLICE=3, DAY=4;   // DAY = challenge of the day, 
 const MODES=[
   {name:'RACE',desc:'3 laps, 9 rivals'},
   {name:'TIME TRIAL',desc:'Race your own best run'},
-  {name:'ELIMINATION',desc:'Every 20 s the last car is out'},
+  {name:'ELIMINATION',desc:'Last car out every 20 s'},
   {name:'POLICE ESCAPE',desc:'Drive as far as you can'},
 ];
 let mode=RACE, overT=0, over=null, msg='', msgT=0;
@@ -1786,6 +1787,7 @@ function modeBest(){
   if(mode===OUT)return (b?'Best place '+b:'Not played yet')+(outLevel()?'  LEVEL '+(outLevel()+1):'');
   return b?'Best '+km(b):'Not played yet';
 }
+function endKeys(what){T('ENTER - '+what,480,402,30,'#fff');T(touchUsed?'TAP HERE - menu':'ESC - menu',480,438,22,'#8ac');}
 // a value box in the status bar, over the one that the normal race shows
 function modeBox(i,name,val,col){
   const x=8+i*158;
@@ -1796,7 +1798,7 @@ function hudMode(){
     box(10,10,300,112);
     T(touchUsed?'TAP: GAME MODE':'G: GAME MODE',160,36,16,'#8ac');
     T(MODES[mode].name,160,66,26,'#fd4'); T(MODES[mode].desc,160,90,14,'#fff'); T(modeBest(),160,111,14,'#3cf');
-    if(mode===RACE){box(10,128,250,40);T((touchUsed?'':'[L] ')+'RIVALS: '+level().name+'  $x'+level().pay,135,154,16,'#fd4');}
+    if(mode===RACE){box(10,128,250,60);T('[L] RIVALS: '+level().name,135,153,18,'#fd4');T('Prize x'+level().pay,135,177,18,'#6f6');}
     return;
   }
   if(mode===GHOST){
@@ -1845,8 +1847,8 @@ function hudMode(){
       b=!over.medal?'Top 6 gives bronze. Try again!':over.medal<3?'Try again for '+dayName(over.medal+1)+'!':dayText(dayStreak(day.n))+' in a row! Come back tomorrow';
     }
     T(title,480,170,title.length>12?64:80,'#fd4'); T(a,480,245,40,'#fff'); T(b,480,290,26,'#fff');
-    if(newRec)T('NEW RECORD!',480,330,24,'#fd4');
-    T('ENTER - again',480,385,24,'#8ac'); T('ESC - menu',480,418,24,'#8ac');
+    if(newRec)T(mode===GHOST?'NEW RECORD!':'YOUR BEST SO FAR!',480,328,24,'#fd4');
+    if(overT<=0)endKeys('again');
   }
 }
 
@@ -1932,7 +1934,8 @@ function render(){
 
 // ---------- text, status bar, minimap ----------
 function T(t,x,y,size,col,align){
-  if(touchUsed)t=String(t).replace('ENTER','TAP');   // a phone has no keys
+  size=Math.max(size,18);   // smaller is hard to read on a phone
+  if(touchUsed)t=String(t).replace('ENTER','TAP').replace(/^\[\w\] | \[ESC\]/,'').replace(/ +ESC .*/,'').replace('ESC AGAIN','EXIT AGAIN');   // a phone has no keys
   h.font='bold '+size+'px monospace'; h.textAlign=align||'center';
   h.fillStyle='#000'; h.fillText(t,x+3,y+3); h.fillStyle=col; h.fillText(t,x,y);
 }
@@ -1957,7 +1960,7 @@ function hud(){
   const inGame=state!=='menu';
   const vals=[['KM/H',Math.round(speed/50)],['LAP',inGame?Math.min(lap+1,LAPS)+'/'+LAPS:'-'],
               ['PLACE',inGame?place+'/'+(RIVALS+1):'-'],['TIME',inGame?fmt(time):'-'],['CAR',page==='day'?CARS[dayMake(dayNum()).car].name:car.name],['NITRO',null]];
-  vals.forEach((v,i)=>{
+  if(state!=='menu')vals.forEach((v,i)=>{
     const x=8+i*158;
     box(x,516,150,72);
     T(v[0],x+75,540,16,'#8ac');
@@ -1970,7 +1973,7 @@ function hud(){
   });
 
   if(state==='menu'){
-    R(h,'rgba(0,0,0,.6)',0,0,960,504);
+    R(h,'rgba(0,0,0,.7)',0,0,960,504);
     T('RACING',480,58,48,'#fd4');
     const c=CARS[sel];
     h.drawImage(c.imgs[1],340,72,280,168);
@@ -1986,22 +1989,24 @@ function hud(){
     T('TRACK '+(tsel+1)+'/'+TRACKS.length+': '+tr.name,480,394,24,'#fd4');
     const b=best[tsel];
     if(!trackOpen(tsel))T('LOCKED! Top 3 on '+TRACKS[tsel-1].name+' opens it',480,418,14,'#f66');
-    else T(tr.desc+'  |  '+(b?'Best '+fmt(b.time)+' ('+b.car+')':'No record yet'),480,418,14,'#8ac');
-    T(menuHint(),480,471,20,'#fff');
-    if(Object.keys(best).length)T(nextGoal(),480,494,16,'#3cf');   // new players see the nitro help
-    else T(touchUsed?'Nitro: touch both sides of the screen. Pick up the blue bottles!':'Nitro: SPACE. Pick up the blue bottles!',480,492,14,'#3cf');
+    else T(b?'Best '+fmt(b.time)+' ('+b.car+')':tr.desc,480,418,14,'#8ac');
+    // one line of text: the answer to the last key, or the nitro help for new players, or the next goal
+    T(note||(Object.keys(best).length?nextGoal():touchUsed?'Nitro: touch both sides of the screen. Pick up the blue bottles!':'Nitro: SPACE. Pick up the blue bottles!'),480,490,note?20:18,note?'#fff':'#3cf');
+    if(!page){
+      R(h,'#fd4',280,512,400,80); R(h,'#2a6a2a',284,516,392,72);
+      T(startText(),480,568,44,'#fff');
+      if(!touchUsed){T('◄ ► car',140,545,18,'#8ac');T('▲ ▼ track',140,575,18,'#8ac');T('ENTER: go',820,560,18,'#8ac');}
+    }
   }
   if(state==='count')T(count>.5?Math.ceil(count-.5):'GO!',480,220,120,'#fd4');
   if(state==='race'&&(time<5||speed<car.max*.2&&time<40&&mode!==POLICE))T(touchUsed?'Steer: left/right side   Nitro: both sides':'Arrows: drive   SPACE: nitro   M: sound',485,40,18,'#fff');
   if(state==='race'&&pickFx>0)T('+ NITRO',480,100,30,'#3cf');
   if(state==='finish'){
     R(h,'rgba(0,0,0,.6)',0,0,960,504);
-    T(place===1?'YOU WIN!':'FINISH!',480,170,90,'#fd4');
-    T('Place '+place+' of '+(RIVALS+1),480,240,40,'#fff');
-    T('Time '+fmt(time),480,290,40,'#fff');
-    if(newRec)T('NEW TRACK RECORD!',480,330,24,'#fd4');
-    T(inCup?'ENTER - cup table':goNext()?'ENTER - next: '+TRACKS[tsel+1].name:'ENTER - again',480,385,24,'#8ac');
-    T('ESC - menu',480,418,24,'#8ac');
+    // first only the place, the time and the money. The rest comes when ENTER works
+    T(place===1?'YOU WIN!':nth(place)+' PLACE',480,170,90,'#fd4');
+    T('Time '+fmt(time)+(newRec?'  NEW RECORD!':''),480,235,36,newRec?'#fd4':'#fff');
+    if(overT<=0)endKeys(inCup?'cup table':goNext()?'next: '+TRACKS[tsel+1].name:'again');
   }
   hudMode();
   feelHud();

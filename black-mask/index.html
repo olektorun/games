@@ -1648,7 +1648,7 @@ function knock(text,spot,fine,loseAmmo){
   if(state!=='play')return;
   if(job)jobFail({ARRESTED:'THE POLICE GOT YOU',DROWNED:'YOU DROWNED'}[text]||'YOU WERE '+text);
   taxi=null;
-  if(fine)fine=Math.max(fine,Math.min(KOMAX,Math.round(money*KOPART/10)*10));   // the hospital wants more from a rich man
+  if(fine)fine=Math.max(fine,stars?paintFee():0,Math.min(KOMAX,Math.round(money*KOPART/10)*10));   // the hospital wants more from a rich man, and it is no cheap way out of a chase
   state='down'; down={t:3,text,spot,fine,loseAmmo,why:text==='KNOCKED OUT'?hurtBy:''};
   save();
 }
@@ -1672,7 +1672,7 @@ const inFight=()=>time-hurtAt<8;
 let hurtBy='';   // what hit me last: the screen says it when I am down
 function hurtPlayer(d,by){
   hurtAt=time; hurtBy=by;
-  d=P.car?d*(P.car.k.tank?.2:.5*(P.car.k.arm||1)):d;   // a car takes half of a hit, the armour of a tank most of it
+  d=P.car?d*(P.car.k.tank?.06:.5*(P.car.k.arm||1)):d;   // a car takes half of a hit, the armour of a tank most of it
   if(P.armor>0){const a=Math.min(P.armor,d*.7);P.armor-=a;d-=a;}   // the vest takes most of a hit
   P.hp-=d; P.hurt=.25; tone(120,.15,'sawtooth',.1,60);
   if(P.hp<=0){P.hp=0;knock('KNOCKED OUT',SPOT.hospital,100,false);}
@@ -1966,8 +1966,8 @@ function useKey(){
   }else if(c.k.police){crime(1.5);say('You took a police car!');}
   else crime(.8);
   c.ai=0; c.nd=-1; c.aim=null; P.car=c; P.reload=0; tone(180,.1,'square',.05);
-  say((c.k.taxi?'A taxi!  T: taxi job    ':'')+'Radio: '+(radio?RADIO[radio].name:'off')+'   (Z: next station)');
-  if(c.k.tank)say('You took a tank!  '+(touchUsed?'ATTACK':'SPACE')+': fire the gun');
+  if(c.k.taxi||msg!=='Car stolen!'||msgT<2.5)say((c.k.taxi?'A taxi!  T: taxi job    ':'')+'Radio: '+(radio?RADIO[radio].name:'off')+'   (Z: next station)');
+  if(c.k.tank)say((c.myTank?'Your tank!  ':'You took a tank!  ')+(touchUsed?'ATTACK':'SPACE')+': fire the gun');
 }
 // ---------- the numbers to tune driving, chases and races ----------
 const SLIDE={grip:1.3,turn:1.55,brake:5};   // the handbrake: how little the tyres hold, how much more the car turns, how it slows down
@@ -2552,7 +2552,7 @@ const MIS={
   vip:{name:'VIP DRIVER',pay:700,how:['Drive a car to the yellow light and stop there.','A guest gets in. Bring them to the next yellow light.','Be on time, do not crash and stay in the car!']},
   smash:{name:'DEMOLITION',pay:900,how:['Destroy 3 cars in 2 minutes, each in another street.','Shoot them (5 hits), or ram them hard with a car.','Stand back: the blast hurts!']},
   jail:{name:'JAILBREAK',pay:1200,how:['Walk into the police station. Open the door with E.','Stand at the yellow light until the bar is full.','Then run with your friend to the next yellow light.']},
-  gang:{name:'GANG FIGHT',pay:1000,how:['A gang in dark red jackets waits at the yellow light.','They shoot when they see you. Take a gun, use cover!','Beat them all. The police do not care about them.']},
+  gang:{name:'GANG FIGHT',pay:1000,how:['A gang in dark red jackets waits at the yellow light.','They shoot when they see you. Take a gun, use cover!','Beat them all. But people who hear shots call the police.']},
   airmail:{name:'SKY MAIL',pay:700,how:['A package lies at the yellow light on the helipad.','Take it and wait there: a red helicopter lands (E).','The flight is free. Then run to the next yellow light!']},
 };
 const CONTACTS=[
@@ -2611,7 +2611,7 @@ function startJob(c){
       cells=d<20||d>50||los(P.x,P.y,x,y)?[]:[0,1,-1,N,-N,N+1,-N-1,N-1,1-N].map(o=>k0+o).filter(ok);
     }
     if(cells.length<n)type=job.type='delivery';
-    else{for(const k of cells.slice(0,n))newCop(3,false,0,k%N+.5,(k/N|0)+.5);job.n=n;job.g=cops[cops.length-1];if(st&&st.boss){job.g.hp=st.boss;job.g.boss=1;}}
+    else{for(const k of cells.slice(0,n)){newCop(3,false,0,k%N+.5,(k/N|0)+.5);if(st)Object.assign(cops[cops.length-1],{hp:st.hp,dmg:st.dmg});}job.n=n;job.g=cops[cops.length-1];if(st&&st.boss){job.g.hp=st.boss;job.g.boss=1;}}
   }
   if(type==='vip'){job.a=roadSpot(14,P.x,P.y,40);job.b=roadSpot(35,job.a.x,job.a.y,70);}
   if(type==='smash'){job.n=0;job.t=120;job.old=new Set(cars.filter(q=>q.wreck));}   // old = the wrecks that do not count
@@ -2660,7 +2660,9 @@ function updateJob(dt){
       if(!works(c))continue;
       const q=JOBSPOTS[c.spot];
       if(c.no){if(!near(q[0],q[1],4))c.no=false;continue;}   // I said no: first I have to go away from the light
-      if(!taxi&&!race&&near(q[0],q[1],1.4)){startJob(c);return;}
+      if(taxi||race||!near(q[0],q[1],1.4)||(P.car&&Math.hypot(P.car.v,P.car.s)>5))continue;   // I only drive past
+      if(stars>0){if(msgT<=0)say('Lose the police first, then come back');continue;}   // no card in the middle of a chase
+      startJob(c);return;
     }
     return;
   }
@@ -2702,10 +2704,11 @@ function updateJob(dt){
     if(near(p.x,p.y,1.8)){j.step++;j.t+=16;tone(700,.1,'square',.05,1000);if(j.step>=j.cps.length)jobDone();}
     else if(j.t<=0)jobFail(LATE);
   }
-  if(j.type==='burglar'&&!P.car&&near(j.h[0],j.h[1],.8)){
+  if(j.type==='burglar'&&j.step){if(near(j.h[0],j.h[1],7))unseen=Math.min(unseen,1);if(stars===0)jobDone();}   // the police know this house: hiding helps only outside of it
+  else if(j.type==='burglar'&&!P.car&&near(j.h[0],j.h[1],.8)){
     j.n++; tone(700,.1,'square',.05,1000);
     if(j.n<3&&nextHouse())say('Bag '+j.n+' of 3! Now the next house');
-    else{addHeat(2);say('ALARM! You have all the bags');jobDone();}
+    else{j.step=1;addHeat(level()>2?4:2);say('ALARM! You have all the bags. Get away!');}
   }
   if(j.type==='vip'){
     if(j.step===0){
@@ -2942,7 +2945,7 @@ function jobText(){
   if(j.type==='delivery')return j.step?'Bring the package to the yellow light'+t:'Go to the yellow light: pick up the package';
   if(j.type==='steal')return j.step?'Drive this car to the garage (yellow light)':'Go to the yellow light: get in the car (E)';
   if(j.type==='copcar')return j.step?'Drive the police car to the garage (yellow light)':'Go to the yellow light: get in the police car (E)';
-  if(j.type==='burglar')return 'Go into the house with the yellow light: bag '+(j.n+1)+' of 3';
+  if(j.type==='burglar')return j.step?'Get away from this house and lose the police!':'Go into the house with the yellow light: bag '+(j.n+1)+' of 3';
   if(j.type==='vip')return j.step?'Bring the guest to the yellow light'+t:'Drive a car to the yellow light and stop there';
   if(j.type==='smash')return 'Destroy cars in 3 streets: '+j.n+' of 3'+t+(melee()?'  Ram them!':'');
   if(j.type==='jail')return j.step===0?'Go into the police station: yellow light inside':j.step===1?'Stay here...':'Run to the hideout: the yellow light'+t;
@@ -2972,7 +2975,7 @@ function marks(){
   else if(j.type==='steal'||j.type==='copcar')m.push(j.step?{k:'goal',x:SPOT.garage[0],y:SPOT.garage[1]}:{k:'goal',x:j.car.x,y:j.car.y});
   else if(j.type==='wreck')m.push({k:'goal',x:j.car.x,y:j.car.y});
   else if(j.type==='bank')m.push(j.step<2?{k:'goal',x:SPOT.bank[0],y:SPOT.bank[1]}:{k:'goal',x:SPOT.paint[0],y:SPOT.paint[1]});   // on foot nobody gets away from this one
-  else if(j.type==='burglar')m.push({k:'goal',x:j.h[0],y:j.h[1]});
+  else if(j.type==='burglar'){if(!j.step)m.push({k:'goal',x:j.h[0],y:j.h[1]});}
   else if(j.type==='jail')m.push(j.step<2?{k:'goal',x:SPOT.jail[0],y:SPOT.jail[1]}:{k:'goal',x:j.b.x,y:j.b.y});
   else if(j.type==='airmail')m.push(j.step<2?{k:'goal',x:PADS[j.p][0],y:PADS[j.p][1]}:{k:'goal',x:j.b.x,y:j.b.y});
   else if(j.type==='gang'){if(j.g)m.push({k:'goal',x:j.g.x,y:j.g.y});}
@@ -3124,9 +3127,9 @@ let later=[];   // banners that wait until the one on the screen is gone
 function addRep(n){
   const l=level(); prog.rep=Math.min(9999,prog.rep+n);
   for(let i=l+1;i<=level();i++){
-    sideNews(i);
     const u=unlocks(i);
     later.push({text:'LEVEL '+i+': '+LVLNAME[i-1],sub:'NEW: '+u.slice(0,2).join(', ')+(u.length>2?' + '+(u.length-2)+' MORE':''),t:4,lvl:1});
+    sideNews(i);
   }
 }
 // Things to do besides the story, with a prize. now = how far I am. The pause screen (G) shows them, so it also shows my records.
@@ -3152,7 +3155,7 @@ function checkGoals(){
 }
 function updateProg(dt){
   updateHome(dt); updatePacks(); checkGoals();
-  if(!banner&&later.length){banner=later.shift();if(banner.lvl){tone(520,.2,'square',.06,1040);tone(660,.6,'square',.05,1320);}}
+  if(!banner&&later.length&&!stars){banner=later.shift();if(banner.lvl){tone(520,.2,'square',.06,1040);tone(660,.6,'square',.05,1320);}}
 }
 // what I did so far, for the pause screen: [name, value, how full the bar is]
 function progRows(){
@@ -3243,7 +3246,7 @@ function updateHome(dt){
 
 // ---------- progress: the story ----------
 // Nina has a red light. Her n in CONTACTS = how many story missions are done. A story mission is a normal mission type with its own words.
-// lvl = the level it needs, cops = the police come when I have the package, men = how many gangsters, boss = the health of the last one, then = a second part that comes right after it
+// lvl = the level it needs, cops = the police come when I have the package, men = how many gangsters, hp and dmg = how strong they are, boss = the health of the last one, then = a second part that comes right after it
 const STORY=[
   {type:'delivery',lvl:1,pay:400,rep:20,cops:1,name:'THE LETTER',says:'My brother Tomas is in jail. Mr Silver did this.',
     how:['Pick up my letter at the yellow light.','Then Silver sends a police car after you. Run or drive!','Bring the letter to the next yellow light in time.']},
@@ -3251,13 +3254,13 @@ const STORY=[
     how:['His car stands under the yellow light.','Shoot it until it blows up, or ram it hard.','Stand back: the blast hurts!']},
   {type:'burglar',lvl:2,pay:1500,rep:25,name:'THREE HOUSES',says:'Silver hides papers. They can help Tomas.',
     how:['The papers are in 3 houses: go to the yellow light.','Open the door with E and stand on the light.','After the last house the alarm rings: get away!']},
-  {type:'gang',lvl:3,pay:2500,rep:30,men:5,name:'SILVER IS ANGRY',says:'He knows about you now. Be careful!',
-    how:['5 men of Mr Silver wait at the yellow light.','Take a good gun and a vest. Use cover!','Beat them all. The police do not care about them.']},
+  {type:'gang',lvl:3,pay:2500,rep:30,men:5,hp:6,dmg:9,name:'SILVER IS ANGRY',says:'He knows about you now. Be careful!',
+    how:['5 men of Mr Silver wait at the yellow light.','Take a good gun and a vest. Use cover!','Beat them all. But people who hear shots call the police.']},
   {type:'jail',lvl:4,pay:4000,rep:40,name:'FREE TOMAS',says:'The judge works for Silver. We do it our way.',
     how:['Walk into the police station. Open the door with E.','Stand at the yellow light until the bar is full.','Then run with Tomas to the next yellow light.']},
   {type:'bank',lvl:5,pay:10000,rep:100,name:'THE LAST JOB',says:'All the money of Silver is in the bank. Take it!',
     how:['Go to the yellow light in the back room of the bank.','Stay until the bar is full. Then get away by car.','After that Mr Silver will come for you...'],
-    then:{type:'gang',pay:10000,rep:100,men:6,boss:14,name:'MR SILVER',says:'He is here with his men. End this!',
+    then:{type:'gang',pay:10000,rep:100,men:6,boss:32,hp:8,dmg:12,name:'MR SILVER',says:'He is here with his men. End this!',
       how:['Mr Silver and 5 men wait at the yellow light.','He is strong and needs many hits.','Beat them all, and the city is free!']}},
 ];
 const THEEND=['Mr Silver is gone. Tomas and Nina are free.','Now everybody knows the BLACK MASK.','The city is yours: missions and packages go on!'];
@@ -3286,7 +3289,7 @@ function goals(){
   const l=level(), g=[l<LVLREP.length?'next: '+unlocks(l+1)[0]:'you are at the top!'], s=STORY[NINA.n];
   const q=wares(), can=q.filter(a=>a[1]<=money).pop();   // the best thing I can pay, or the next one to save for
   if(can)g.push('buy: '+can[0]); else if(q[0])g.push(q[0][0].slice(0,14)+': $'+q[0][1]);
-  if(s)g.push(level()>=s.lvl?'story: red light':'story: from level '+s.lvl);
+  if(s&&!job)g.push(level()>=s.lvl?'story: red light':'story: from level '+s.lvl);
   const t=GOALS.filter(q=>!prog.goals.includes(q.id)).sort((a,b)=>b.now()/b.need-a.now()/a.need)[0];   // the goal that is nearest
   if(t&&level()>1)g.push('goal: '+{race:'win races',streak:'take-downs',chase:'big chase',types:'all missions',jobs:'missions',race2:'win races',hard:'HARD jobs',own:'buy it all'}[t.id]+' '+t.now()+'/'+t.need);
   if(prog.packs.length<PACKS.length)g.push('packages: '+prog.packs.length+' of '+PACKS.length);
@@ -3482,7 +3485,7 @@ function partsKept(){if(prog.parts.some(n=>n))later.push({text:'YOUR GUN PARTS A
 const GIGLVL={range:4,pizza:5};
 const newGigs=()=>({range:0,rangeBest:0,pizza:0,pizzaBest:0});   // how many rounds I passed, and my records
 const RANGE={x:BL[1]+1.5,y:BL[6]+8.5,last:10,sec:30,   // where I stand (I shoot to the east), how many rounds, seconds
-  need:n=>60+25*n, up:n=>3-.14*n, prize:n=>400*n,       // points for round n, seconds a target stands, prize
+  need:n=>150+25*n, up:n=>3-.14*n, prize:n=>250*n,       // points for round n, seconds a target stands, prize
   move:3, two:4, friend:5,                              // from these rounds on: targets move, two at a time, friends stand between them
   body:10, head:20, bad:-20, record:500};
 const PIZZA={x:BL[3]+6.5,y:ROADS[2]+2.5,last:10,   // on the lane to the east
@@ -4002,6 +4005,7 @@ function step(fn,e,dt){
   const dx=e.x-x0, dy=e.y-y0, l=Math.hypot(dx,dy);
   if(l>.004){e.hx=dx/l;e.hy=dy/l;}
 }
+const camIn=c=>c===P.car&&camK*camD<(c.k.rad||.5)+.7;   // a wall pushes the camera into my car: then I look over it
 function setCam(dt){
   dirX=Math.cos(P.a); dirY=Math.sin(P.a); rightX=-dirY; rightY=dirX;
   hor=Math.round(HOR+pitch);
@@ -4077,7 +4081,7 @@ function fight(c,dt,d){
       // far away or moving targets are harder to hit
       const chance=clamp(TUNE.hitNear-d*TUNE.hitDrop,TUNE.hitMin,TUNE.hitMax)*(dodging()?0:P.run?TUNE.hitRun:P.moving?TUNE.hitMove:TUNE.hitStill)*U.acc, ok=los(c.x,c.y,P.x,P.y)&&Math.random()<chance, s=ok?0:Math.random()<.5?-.7:.7;
       fx.push({ax:c.x,ay:c.y,az:.55,bx:P.x+rightX*s,by:P.y+rightY*s,bz:.45,t:.07,col:'#fc6'});   // a miss flies past me
-      if(ok){const slow=P.stood>TUNE.stood;if(slow)stoodT=time;hurtPlayer(U.dmg*(slow?TUNE.stoodDmg:1),(c.gang?'a gangster':c.kind===2?'a soldier':'a police officer')+' shot you'+(slow?': you stood still':''));shotA=Math.atan2(c.y-P.y,c.x-P.x);shotT=time;}
+      if(ok){const slow=P.stood>TUNE.stood;if(slow)stoodT=time;hurtPlayer((c.dmg||U.dmg)*(slow?TUNE.stoodDmg:1),(c.gang?'a gangster':c.kind===2?'a soldier':'a police officer')+' shot you'+(slow?': you stood still':''));shotA=Math.atan2(c.y-P.y,c.x-P.x);shotT=time;}
     }
     return true;
   }
@@ -4312,7 +4316,7 @@ function update(dt){
     if(p.k==='ammo'){   // bullets for the gun in my hand, or for the first gun I own. Rockets only come from the shop.
       const w=melee()||WP[P.weapon].rocket?GUNS.find(i=>P.own[i]&&!WP[i].rocket):P.weapon;
       if(w===undefined||P.res[w]>=ammoMax(w))continue;
-      P.res[w]=Math.min(ammoMax(w),P.res[w]+WP[w].cap); say('+'+WP[w].cap+' '+WP[w].name.toLowerCase()+' ammo');
+      P.res[w]=Math.min(ammoMax(w),P.res[w]+WP[w].cap); if(msgT<1||!msg.startsWith('WANTED'))say('+'+WP[w].cap+' '+WP[w].name.toLowerCase()+' ammo');
     }
     else if(p.k==='cash'){const v=50+(Math.random()*5|0)*25;money+=v;say('+$'+v);}
     else if(P.med<medMax()){P.med++;say('Medkit in the bag (H to use)');}
@@ -4503,6 +4507,7 @@ function render(){
     add(vs>0?o.k.im:o.k.imL,o.x,o.y,o.k.h,0,false,len*(Math.abs(vs)+o.k.dp*Math.abs(ve)));
   }
   for(const c of cars){
+    if(camIn(c))continue;
     // a car is a box: I see a part of its side and a part of its front or back, next to each other
     const vx=c.x-camX, vy=c.y-camY, vl=Math.hypot(vx,vy)||1, hx=Math.cos(c.a), hy=Math.sin(c.a);
     const vs=(hy*vx-hx*vy)/vl, ve=(hx*vx+hy*vy)/vl, z=-Math.min(.5,c.sink*.13);   // a car in the sea goes down
@@ -4553,7 +4558,7 @@ function render(){
   if(nf>.3){
     list.length=0;
     lampLight();
-    for(const c of cars)if(!c.wreck&&(c.ai||c===P.car))add(Math.cos(c.a)*dirX+Math.sin(c.a)*dirY>0?IM.glowR:IM.glowW,c.x,c.y,.16,.22);
+    for(const c of cars)if(!c.wreck&&(c.ai||c===P.car)&&!camIn(c))add(Math.cos(c.a)*dirX+Math.sin(c.a)*dirY>0?IM.glowR:IM.glowW,c.x,c.y,.16,.22);
     drawList();
   }
   // bullet lines
@@ -4890,6 +4895,7 @@ function hud(){
   if(state!=='title')for(const q of packsLeft())if(near(q[0],q[1],14))blip(q[0],q[1],time%.6<.3?'#f6f':'#fff',3);   // the radar finds a package only when I am near
   for(const p of peds)if(p.call>0&&time%.4<.2)blip(p.x,p.y,'#f80',3);
   for(const c of cops)if(!c.dead)blip(c.x,c.y,c.gang?'#f80':c.alert&&time%.5<.25?'#f33':'#6af',2);   // orange = a gangster
+  for(const c of cars)if(c.myTank&&c!==P.car&&!c.wreck)blip(c.x,c.y,'#9c6',4);   // so I find my tank again
   for(const c of cars)if(c.ai===2)blip(c.x,c.y,time%.5<.25?'#f33':'#36f',c.k.tank?5:3);   // the tank is the big one
   const ms=state==='title'?[]:marks();
   for(const m of ms)if(!m.hide)blip(m.x,m.y,MARKCOL[m.k],isTarget(m.k)&&time%.6<.3?5:4,isTarget(m.k));

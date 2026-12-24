@@ -122,7 +122,8 @@ body:not(.touch) .rec .need canvas{width:20px;height:20px}
 'use strict';
 const TITLE='KLOCKI';
 // The world is one island: WX x WZ columns, WY blocks high, cut into chunks of CS x CS columns.
-const WX=256,WZ=256,WY=64,CS=16,SEA=22,NCX=WX/CS,NCZ=WZ/CS;
+const CS=16,SEA=22;
+let WX=256,WZ=256,WY=64,NCX=WX/CS,NCZ=WZ/CS;   // the size of the first islands. setSize() changes it, so never keep a copy
 const AIR=0,GRASS=1,DIRT=2,STONE=3,WOOD=4,LEAVES=5,SAND=6,GLASS=7,BRICK=8,PLANKS=9,WATER=10,CORE=11;
 const HW=.3,PH=1.8,EYE=1.62,FOV=70*Math.PI/180;
 let FOG0=90,FOG1=165;                // the touch section lowers them on a slow phone
@@ -306,6 +307,19 @@ const COBBLE=128,MOSSY=129,POLISHED=130,DARKSTONE=131,MARBLE=132,GRAVEL=133,CLAY
   add(GLOW,'Glowing crystal',T.glow);add(LANTERN,'Lantern',T.lantern,1);add(FLOWERS,'Flowers',T.flowers,1);add(FENCE,'Fence',T.fence,1);add(FENCE+1,'Fence',T.fence,1);
   SHAPE[LANTERN]=[15];SHAPE[FLOWERS]=[8];SHAPE[FENCE]=[0];SHAPE[FENCE+1]=[1];
 }
+// Plants and leaves of the lands (see the section "lands"). They stand like flowers do.
+const CACTUS=154,REED=155,SHROOM=156,SNOWLEAF=157,TRAVEL=158,BOAT=109;
+{
+  const clear=(px,c)=>{for(let y=0;y<16;y++)for(let x=0;x<16;x++)px(x,y,hx(c),0);};
+  const cactus=tile((px,r,pk)=>{fill(px,pk,['#4c9a3f','#458f39'].map(hx));for(let x=1;x<16;x+=4)box16(px,x,0,x,15,'#357a2e');for(let i=0;i<9;i++){const x=r()*16|0,y=r()*16|0;px(x,y,hx('#f3efc9'));}});
+  const reed=tile(px=>{clear(px,'#5d8a3a');for(const [x,y] of [[2,3],[5,0],[8,4],[11,1],[14,5]]){box16(px,x,y,x,15,'#6f9a45');box16(px,x,y,x,y+3,'#6b4522');}});
+  const shroom=tile(px=>{clear(px,'#e9dcc0');box16(px,7,9,8,15,'#e9dcc0');box16(px,4,6,11,8,'#c8433a');box16(px,5,5,10,5,'#c8433a');px(6,6,hx('#ffffff'));px(9,7,hx('#ffffff'));px(5,8,hx('#ffffff'));});
+  const snowy=tile((px,r,pk)=>{for(let y=0;y<16;y++)for(let x=0;x<16;x++){const q=r();px(x,y,q<.13?hx('#2b5f4a'):q>.72?hx('#f2f7fb'):pk(['#2f6b52','#2a604a','#357759'].map(hx)),q<.13?0:255);}});
+  const add=(id,n,t,kind,s)=>{BL[id]={n,t:[t,t,t],kind};if(s)SHAPE[id]=s;};
+  add(CACTUS,'Cactus',cactus,0);add(REED,'Reeds',reed,1,[8]);add(SHROOM,'Mushroom',shroom,1,[8]);add(SNOWLEAF,'Snowy leaves',snowy,1);
+  add(TRAVEL,'Travel stone',tile((px,r,pk)=>{fill(px,pk,['#3a4256','#353c4f','#414a60'].map(hx));for(const [x0,y0,x1,y1] of [[4,2,11,2],[4,13,11,13],[2,4,2,11],[13,4,13,11],[6,6,9,9]])box16(px,x0,y0,x1,y1,'#59e0d0');box16(px,7,7,8,8,'#eafffb');}),0);
+}
+const isPlant=b=>b===FLOWERS||b===REED||b===SHROOM;
 const isBlock=id=>id<64||id>127,isFence=b=>b===FENCE||b===FENCE+1,isLight=b=>isTorch(b)||b===LAMP||b===GLOW||b===LANTERN;
 // All numbers that set the pace of digging and making things. Change one at a time and play the start again.
 const CRAFT={
@@ -334,7 +348,7 @@ const CRAFT={
   torch:10,safe:7,                           // blocks: how far a torch shines, how far it keeps monsters away
 };
 const OPAQUE=new Uint8Array(256),SOLID=new Uint8Array(256),KIND=new Uint8Array(256);
-const isThin=i=>isTorch(i)||i>=DOOR+2&&i<=RIPE||i===LANTERN||i===FLOWERS;       // one can walk through it, but aim at it
+const isThin=i=>isTorch(i)||i>=DOOR+2&&i<=RIPE||i===LANTERN||isPlant(i);       // one can walk through it, but aim at it
 for(let i=1;i<BL.length;i++)if(BL[i]){KIND[i]=BL[i].kind||0;OPAQUE[i]=KIND[i]?0:1;SOLID[i]=i===WATER||isThin(i)?0:1;}
 
 // ---------- WebGL ----------
@@ -449,8 +463,8 @@ function byteVao(){
 }
 
 // ---------- world ----------
-const world=new Uint8Array(WX*WZ*WY);        // index = (z*WX+x)*WY+y
-const topY=new Int16Array(WX*WZ);            // highest block that stops light, per column
+let world=new Uint8Array(WX*WZ*WY);        // index = (z*WX+x)*WY+y
+let topY=new Int16Array(WX*WZ);            // highest block that stops light, per column
 let seed=1;
 const get=(x,y,z)=>y<0?CORE:y>=WY?AIR:(x<0||z<0||x>=WX||z>=WZ)?(y<=SEA?WATER:AIR):world[(z*WX+x)*WY+y];
 function makeNoise(r){
@@ -469,13 +483,16 @@ function makeNoise(r){
                 lerp(lerp(grad(p[AA+1],x,y,z-1),grad(p[BA+1],x-1,y,z-1),u),lerp(grad(p[AB+1],x,y-1,z-1),grad(p[BB+1],x-1,y-1,z-1),u),v),w);
   };
 }
-// The same seed always gives the same world. Saved games keep only the changed blocks,
-// so if this function changes, old saves no longer fit (then change the save key).
+// The same seed always gives the same world. Saved games keep only the changed blocks, so a finished version must never change.
+// gen: 1 = the first island (saves without a number), 2 = big, with lands and small islands. New ideas for the island need a new number.
+const GEN=2;
+let gen=GEN;
 function generate(){
   const r=rng(seed),n1=makeNoise(r),n2=makeNoise(r),n3=makeNoise(r);
   const hmap=new Uint8Array(WX*WZ),CT=.02;
   world.fill(AIR);
-  for(let z=0;z<WZ;z++)for(let x=0;x<WX;x++){
+  if(gen>1)landGround(hmap,n1,n2,n3);
+  else for(let z=0;z<WZ;z++)for(let x=0;x<WX;x++){
     const dx=(x-WX/2)/(WX/2),dz=(z-WZ/2)/(WZ/2);
     const d=Math.sqrt(dx*dx+dz*dz)+n2(x*.016,z*.016,3.5)*.25;
     const land=1-sm(.6,.95,d);                                     // 1 on the island, 0 far out at sea
@@ -502,8 +519,8 @@ function generate(){
     for(let y=h+1;y<=SEA;y++)world[base+y]=WATER;
   }
   // ores: short random walks through stone. [block, lowest y, highest y, lumps in the world, blocks in a lump]
-  const ro=rng(seed^0x5eed);
-  for(const [b,y0,y1,count,len] of CRAFT.ores)for(let i=0;i<count;i++){
+  const ro=rng(seed^0x5eed),more=WX*WZ/65536;
+  for(const [b,y0,y1,count,len] of CRAFT.ores)for(let i=0;i<count*more;i++){
     let x=ro()*WX|0,z=ro()*WZ|0,y=y0+(ro()*(y1-y0+1)|0);
     for(let k=0;k<len;k++){
       const j=(z*WX+x)*WY+y;
@@ -516,7 +533,8 @@ function generate(){
   const hash=(x,z,s)=>{let n=Math.imul(x,374761393)+Math.imul(z,668265263)+Math.imul(seed+s,1442695041)|0;n=Math.imul(n^(n>>>13),1274126177);return((n^(n>>>16))>>>0)/4294967296;};
   const mark=new Uint8Array(WX*WZ);
   const leaf=(x,y,z)=>{if(x<0||z<0||x>=WX||z>=WZ||y>=WY)return;const i=(z*WX+x)*WY+y;if(world[i]===AIR)world[i]=LEAVES;};
-  for(let z=3;z<WZ-3;z++)for(let x=3;x<WX-3;x++){
+  if(gen>1)landTrees(hmap,hash,leaf);
+  else for(let z=3;z<WZ-3;z++)for(let x=3;x<WX-3;x++){
     const h=hmap[z*WX+x],base=(z*WX+x)*WY;
     if(world[base+h]!==GRASS)continue;
     const forest=n2(x*.012+200,z*.012,17.5);
@@ -543,6 +561,8 @@ function generate(){
     for(let y=h+1;y<=top;y++)world[base+y]=WOOD;
   }
   buildPlaces();
+  if(STRUCT.test&&STR.of!==places)buildStructures(rng(seed^0x7b1d5));
+  if(gen>1)landPlants(hmap,hash);            // last, so no plant stands in a house
 }
 function colTop(x,z){const b=(z*WX+x)*WY;let y=WY-1;while(y>0&&!OPAQUE[world[b+y]]&&!isCut(world[b+y]))y--;topY[z*WX+x]=y;}
 
@@ -558,8 +578,32 @@ const FACES=[
 ];
 const CORN=[2,3,1,0],ORDER=[0,1,2,0,2,3];
 const chunks=[];
-for(let cz=0;cz<NCZ;cz++)for(let cx=0;cx<NCX;cx++)chunks.push({cx,cz,vao:null,vbo:null,n:[0,0,0],d:0});
-const mb=[new Uint8Array(1<<17),new Uint8Array(1<<15),new Uint8Array(1<<14)],ml=[0,0,0];
+function dropChunk(c){if(c.vao){gl.deleteVertexArray(c.vao);gl.deleteBuffer(c.vbo);c.vao=c.vbo=null;c.n=[0,0,0];}}
+function setSize(w,h){                       // every array that is as big as the world is made here
+  chunks.forEach(dropChunk);
+  if(chunks.length&&WX===w&&WY===h)return;
+  WX=WZ=w;WY=h;NCX=NCZ=w/CS;chunks.length=0;
+  world=new Uint8Array(w*w*h);topY=new Int16Array(w*w);landMap=new Uint8Array(w*w);landTop=new Uint8Array(w*w);
+  for(let cz=0;cz<NCZ;cz++)for(let cx=0;cx<NCX;cx++)chunks.push({cx,cz,vao:null,vbo:null,n:[0,0,0],d:0});
+  OCEAN=[[-FAR,-FAR,FAR,WZ+2*FAR],[WX,-FAR,FAR,WZ+2*FAR],[0,-FAR,WX,FAR],[0,WZ,WX,FAR]];
+}
+// A chunk that is not drawn yet needs nothing after a change: it will be made from the new blocks.
+const remesh=c=>{if(c.vao)meshChunk(c);};
+// Makes the chunks around the player, near ones first. Only a little work in each frame, and far ones are thrown away.
+function meshNear(ex,ez){
+  const todo=[],far=FOG1+12;let here=true;
+  for(const c of chunks){
+    const dx=c.cx*CS+8-ex,dz=c.cz*CS+8-ez;c.d=dx*dx+dz*dz;
+    if(c.vao){if(c.d>(far+40)*(far+40))dropChunk(c);}
+    else if(c.d<far*far){todo.push(c);if(c.d<144)here=false;}
+  }
+  if(!todo.length)return;
+  todo.sort((a,b)=>a.d-b.d);
+  const t=performance.now(),ms=playing?4:12;
+  for(const c of todo){if((here||c.d>3600)&&performance.now()-t>ms)break;meshChunk(c);}   // after a jump to another place the nearest ones come at once
+}
+const mb=[1<<17,1<<15,1<<14,1<<17].map(n=>new Uint8Array(n)),ml=[0,0,0,0];   // full blocks, blocks with holes, water, and full blocks in the dark
+const DARK=77,skyLo=new Int16Array(18*18),skyHi=new Int16Array(18*18);   // DARK = what skyAt gives without any sky
 // How much sky a spot sees: counts the nearby columns that are open above it. Caves and rooms get dark.
 function skyAt(x,y,z){
   let open=0;
@@ -576,22 +620,31 @@ function torchLight(x,y,z,list){             // 0 to 63
 const torchNear=(x,y,z,r=CRAFT.safe)=>{for(const t of torches.values())if(Math.hypot(t[0]+.5-x,t[1]+.5-y,t[2]+.5-z)<r)return true;return false;};
 function findTorches(){
   torches.clear();
-  for(let i=0;i<world.length;i++)if(isLight(world[i])){const c=i/WY|0;torches.set(i,[c%WX,i%WY,c/WX|0]);}
+  const lit=Uint8Array.from({length:256},(_,b)=>isLight(b)?1:0);
+  const four=new Uint32Array(world.buffer);  // most of the world is air: look at four places at once
+  for(let q=0,n=four.length;q<n;q++)if(four[q])for(let i=q*4,e=i+4;i<e;i++)if(lit[world[i]]){const c=i/WY|0;torches.set(i,[c%WX,i%WY,c/WX|0]);}
 }
 function meshChunk(c){
-  ml[0]=ml[1]=ml[2]=0;
+  ml.fill(0);
   const bx=c.cx*CS,bz=c.cz*CS;
+  // lowest and highest top near each column: most faces are far below or above and need no skyAt
+  for(let j=0;j<18;j++)for(let i=0;i<18;i++){
+    let lo=999,hi=-1;
+    for(let v=-3;v<2;v++)for(let u=-3;u<2;u++){const x=bx+i+u,z=bz+j+v,t=x<0||z<0||x>=WX||z>=WZ?-1:topY[z*WX+x];if(t<lo)lo=t;if(t>hi)hi=t;}
+    skyLo[j*18+i]=lo;skyHi[j*18+i]=hi;
+  }
   const near=fewLights([...torches.values()].filter(t=>t[0]>bx-TORCH_R-1&&t[0]<bx+CS+TORCH_R&&t[2]>bz-TORCH_R-1&&t[2]<bz+CS+TORCH_R));
   for(let lz=0;lz<CS;lz++)for(let lx=0;lx<CS;lx++){
     const x=bx+lx,z=bz+lz,base=(z*WX+x)*WY;
     for(let y=0;y<WY;y++){
       const b=world[base+y];if(!b)continue;
-      const k=KIND[b],tl=BL[b].t,low=b===WATER&&get(x,y+1,z)!==WATER,tb=isTorch(b),box=SHAPE[b];
+      const kind=KIND[b],tl=BL[b].t,low=b===WATER&&get(x,y+1,z)!==WATER,tb=isTorch(b),box=SHAPE[b];
       for(let g=0,all=box?box.length*6:6;g<all;g++){
         const f=g%6,F=FACES[f],ax=x+F[0],ay=y+F[1],az=z+F[2],n=get(ax,ay,az);
         if((OPAQUE[n]||n===b)&&!tb&&!box)continue;
+        const si=(az-bz+1)*18+ax-bx+1,sk=ay>skyHi[si]?255:ay<=skyLo[si]?DARK:skyAt(ax,ay,az),k=!kind&&sk===DARK?3:kind;
         if(ml[k]+48>mb[k].length){const nb=new Uint8Array(mb[k].length*2);nb.set(mb[k]);mb[k]=nb;}
-        const a=mb[k],C=F[4],t=f===2?tl[0]:f===3?tl[2]:tl[1],sk=skyAt(ax,ay,az);
+        const a=mb[k],C=F[4],t=f===2?tl[0]:f===3?tl[2]:tl[1];
         const tq=tb?63:Math.max(b===CRYSTAL_ORE?26:0,near.length?torchLight(ax,ay,az,near):0);   // crystal shines a little
         let o=ml[k];
         for(let i=0;i<6;i++){
@@ -605,9 +658,10 @@ function meshChunk(c){
   }
   if(!c.vao)Object.assign(c,byteVao());
   gl.bindBuffer(gl.ARRAY_BUFFER,c.vbo);
-  gl.bufferData(gl.ARRAY_BUFFER,ml[0]+ml[1]+ml[2],gl.DYNAMIC_DRAW);
+  gl.bufferData(gl.ARRAY_BUFFER,ml[0]+ml[1]+ml[2]+ml[3],gl.DYNAMIC_DRAW);
   let o=0;
-  for(let k=0;k<3;k++){if(ml[k])gl.bufferSubData(gl.ARRAY_BUFFER,o,mb[k],0,ml[k]);c.n[k]=ml[k]/8;o+=ml[k];}
+  for(const k of [0,3,1,2]){if(ml[k])gl.bufferSubData(gl.ARRAY_BUFFER,o,mb[k],0,ml[k]);o+=ml[k];}
+  c.lit=ml[0]/8;c.n=[c.lit+ml[3]/8,ml[1]/8,ml[2]/8];
 }
 // flat sea around the island, so the world does not end with a hole
 const ocean=byteVao();
@@ -616,13 +670,13 @@ const ocean=byteVao();
   for(const i of ORDER)v.push(C[i*3],1,C[i*3+2],CORN[i],T_WATER_F,255,255,1);
   gl.bufferData(gl.ARRAY_BUFFER,new Uint8Array(v),gl.STATIC_DRAW);
 }
-const FAR=1500,OCEAN=[[-FAR,-FAR,FAR,WZ+2*FAR],[WX,-FAR,FAR,WZ+2*FAR],[0,-FAR,WX,FAR],[0,WZ,WX,FAR]];
+const FAR=1500;let OCEAN=[];
 
 // ---------- changing the world ----------
 const changes=new Map();                     // world index -> block, only what differs from generate()
 function meshAround(x,z,r=3){                // skyAt looks 2 columns away and faces 1 more, so the next chunks can change too
   const a=clamp((x-r)>>4,0,NCX-1),b=clamp((x+r)>>4,0,NCX-1),c=clamp((z-r)>>4,0,NCZ-1),d=clamp((z+r)>>4,0,NCZ-1);
-  for(let j=c;j<=d;j++)for(let i=a;i<=b;i++){const k=chunks[j*NCX+i];if(torches.size>500&&mode==='build')dirty.add(k);else meshChunk(k);}   // so many lights are slow: over some frames
+  for(let j=c;j<=d;j++)for(let i=a;i<=b;i++){const k=chunks[j*NCX+i];if(torches.size>500&&mode==='build')dirty.add(k);else remesh(k);}   // so many lights are slow: over some frames
 }
 function setBlock(x,y,z,b){
   if(x<0||z<0||x>=WX||z>=WZ||y<1||y>=WY)return false;
@@ -676,6 +730,7 @@ const HARD=[0,.6,.5,1.6,1.1,.2,.5,.3,1.6,1,0,Infinity];   // seconds to dig out 
 let breakTime=b=>HARD[b]===undefined?1:HARD[b];
 let dropOf=b=>b===GRASS?DIRT:b;                         // what I get, 0 = nothing
 let taps=0;                                  // clicks in a row that broke nothing: a new player may not know to hold the button
+let row=null;                                // where the right button went down: x, y, z, side
 let tapL=false,tapR=false;                   // a click shorter than one frame still counts
 let mouseL=false,mouseR=false,digT=0,digAt=null,useT=0,target=null;
 const lookDir=()=>{if(finger)return fingerDir();const c=Math.cos(P.pitch);return [Math.sin(P.yaw)*c,Math.sin(P.pitch),-Math.cos(P.yaw)*c];};
@@ -697,7 +752,7 @@ function useAt(h){
   const x=h.x+h.nx*k,y=h.y+h.ny*k,z=h.z+h.nz*k,b=get(x,y,z);
   if(y>=WY-1){say('This is the top of the world');return;}
   if(b!==AIR&&b!==WATER&&!lamp){say('Something is in the way',1);return;}
-  if(SOLID[s.id]&&x+1>P.x-HW&&x<P.x+HW&&z+1>P.z-HW&&z<P.z+HW&&y+1>P.y&&y<P.y+PH)return;   // not into myself
+  if(SOLID[s.id]&&x+1>P.x-HW&&x<P.x+HW&&z+1>P.z-HW&&z<P.z+HW&&y+1>P.y&&y<P.y+PH){if(mode==='build')say('Step back first',1);return;}   // not into myself
   if(setBlock(x,y,z,s.id)){useOne(cur);if(lamp&&mode!=='build')keep(TORCH);run('placed',x,y,z,s.id);}
 }
 let noDig=()=>'',digThing=()=>false;         // set further down: why this block stays, and digging a box or the machine
@@ -716,7 +771,13 @@ function handUpdate(dt){
     if(digT>=(mode==='build'?BUILD.dig:breakTime(h.b))){digOut(h);digT=0;digAt=null;}
   }else{digT=0;digAt=null;}
   useT-=dt;
-  if((mouseR||tapR)&&useT<=0){useT=mode==='build'&&!tapR?BUILD.place:.22;tapR=false;useAt(h);}
+  if((mouseR||tapR)&&useT<=0){
+    const more=mode==='build'&&!tapR;
+    useT=more?BUILD.place:mode==='build'?BUILD.hold:.22;tapR=false;
+    if(!more){useAt(h);row=h&&[h.x+h.nx,h.y+h.ny,h.z+h.nz,h.nx,h.ny,h.nz];}
+    // the button stays down: only on the same side of other blocks, in the same layer or on the same wall. So it never grows into a tower
+    else if(h&&row&&!isDoor(h.b)&&h.nx===row[3]&&h.ny===row[4]&&h.nz===row[5]&&(h.y+h.ny===row[1]||h.nx&&h.x+h.nx===row[0]||h.nz&&h.z+h.nz===row[2]))useAt(h);
+  }
 }
 
 // ---------- player ----------
@@ -765,14 +826,15 @@ function findSpawn(){
   }
   return [WX/2+.5,WY,WZ/2+.5];
 }
-let jumpT=0,airT=0;                          // time left of an early jump press, time since the feet left the ground
+let wasSail=false,jumpT=0,airT=0;                          // time left of an early jump press, time since the feet left the ground
 function step(dt){
   const f=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0)+walkF,s=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0)+walkS;
   const wet=!fly&&get(Math.floor(P.x),Math.floor(P.y+.5),Math.floor(P.z))===WATER;
-  let sp=fly?(keys.ShiftLeft||keys.ShiftRight?BUILD.fast:BUILD.fly):keys.ShiftLeft||keys.ShiftRight?6.5:4.3;if(wet)sp*=.55;
+  let sp=fly?(keys.ShiftLeft||keys.ShiftRight?BUILD.fast:BUILD.fly):keys.ShiftLeft||keys.ShiftRight?charm.leaf?8:6.5:4.3;if(wet)sp*=.55;
   const sneak=keys.KeyC&&P.ground&&!wet&&!fly;if(sneak)sp=EXPLORE.sneak;
   const len=Math.hypot(f,s)||1,sy=Math.sin(P.yaw),cy=Math.cos(P.yaw);
   const k=Math.min(1,dt*(P.ground||wet||fly?14:5));
+  if(sailing()){sail(dt,(f*sy+s*cy)/len,(-f*cy+s*sy)/len);wasSail=true;}else{wasSail=false;
   P.vx+=((f*sy+s*cy)/len*sp-P.vx)*k;P.vz+=((-f*cy+s*sy)/len*sp-P.vz)*k;
   if(fly)P.vy+=(((keys.Space&&P.y<WY+20?1:0)-(keys.KeyC?1:0))*BUILD.rise-P.vy)*Math.min(1,dt*14);
   else if(wet){
@@ -782,8 +844,9 @@ function step(dt){
   }else if(isLadder(get(Math.floor(P.x),Math.floor(P.y+.1),Math.floor(P.z)))){      // push against the wall or hold SPACE to climb, C to hold on
     P.vy=keys.Space||f>0&&P.wall?3.4:keys.KeyC?0:Math.max(-2.8,P.vy-27*dt);
   }else P.vy=Math.max(-50,P.vy-27*dt);
+  }
   airT=P.ground?0:airT+dt;jumpT-=dt;
-  if((keys.Space||jumpT>0)&&!fly&&(P.ground||(airT<EXPLORE.jumpLate&&!wet))){P.vy=8.4;airT=9;jumpT=0;}
+  if((keys.Space||jumpT>0)&&!fly&&!wasSail&&(P.ground||(airT<EXPLORE.jumpLate&&!wet))){P.vy=8.4;airT=9;jumpT=0;}
   P.wall=false;P.ground=false;
   let n=P.x+P.vx*dt;
   if(hits(n,P.y,P.z)&&!stepUp(n,P.z)){n=P.vx>0?Math.floor(n+HW)-HW-1e-4:Math.floor(n-HW)+1+HW+1e-4;if(Math.abs(n-P.x)>.4)n=P.x;P.vx=0;P.wall=true;}
@@ -862,6 +925,7 @@ const MOB_TUNE={                                 // numbers of danger, times in 
   jelly:15,thornDmg:4,skinTime:40,moonHeal:8,// helpers dropped by monsters
   nightMax:3,nightMore:1.5,mostMax:12,       // monsters at once: first night, more for each night survived, limit
   caveMax:4,nightEvery:4,caveEvery:6,        // the same in caves by day, seconds between two new monsters
+  nightFast:.2,wildFast:2.2,                 // each night survived makes that pause so much shorter, down to the pause of a wild night
   nearest:12.5,twoOnly:2,                    // no new monster closer than this, most Thornbulbs or Shades at once
   wildEvery:3,wildMore:2,starChance:.35,      // every third night is wild: so many more monsters, how often one drops a night star
   burnTime:4,                                // how long a monster lives in the sun
@@ -935,11 +999,11 @@ function lifeUpdate(dt){
   if(P.vy>-3&&!P.ground||feet===WATER)L.fallY=P.y;
   if(P.ground){
     const f=L.fallY-P.y;L.fallY=P.y;
-    if(f>MOB_TUNE.safeFall&&!L.soft)hurtPlayer(Math.floor(f-MOB_TUNE.safeFall+1),'You fell too far');
+    if(f>MOB_TUNE.safeFall&&!L.soft&&!charm.boots)hurtPlayer(Math.floor(f-MOB_TUNE.safeFall+1),'You fell too far');
     if(f>0)L.soft=false;
   }
   if(get(Math.floor(P.x),Math.floor(P.y+EYE),Math.floor(P.z))===WATER){
-    L.air-=dt;
+    L.air-=dt*(charm.pearl?.2:1);
     if(L.air<=0){L.air=1;L.gasp=true;hurtPlayer(MOB_TUNE.drownDmg,'You ran out of air');}
   }else{L.air=Math.min(AIRMAX,L.air+dt*6);if(L.air>2)L.gasp=false;}
   // food goes down in about one and a half days, faster when running. It never hurts, it only stops the healing.
@@ -948,7 +1012,7 @@ function lifeUpdate(dt){
   const hungry=L.food<=0?2:L.food<6?1:0;
   if(hungry>(L.hungry||0))say((hungry>1?'No food: you do not heal! ':'You are hungry. ')+(inv.some(s=>s&&FOODS[s.id])?'Choose food and press the right button':'Break leaves to find berries'),6);
   L.hungry=hungry;
-  if(L.hp<HPMAX&&L.food>0&&(L.healT+=dt)>MOB_TUNE.healSlow+(MOB_TUNE.healFast-MOB_TUNE.healSlow)*L.food/FOODMAX){L.healT=0;L.hp=Math.min(HPMAX,L.hp+1);L.food=Math.max(0,L.food-MOB_TUNE.healFood);}
+  if(L.hp<HPMAX&&L.food>0&&(L.healT+=dt*(charm.honey?2:1))>MOB_TUNE.healSlow+(MOB_TUNE.healFast-MOB_TUNE.healSlow)*L.food/FOODMAX){L.healT=0;L.hp=Math.min(HPMAX,L.hp+1);L.food=Math.max(0,L.food-MOB_TUNE.healFood);}
 }
 hooks.update.push(lifeUpdate);
 hooks.draw.push(()=>{
@@ -1116,6 +1180,7 @@ hooks.hit.push(()=>{
 function useFood(){
   const s=inv[cur],f=s&&FOODS[s.id];
   if(!f)return false;
+  if(mode==='build'&&isBlock(s.id))return false;   // a mushroom is a block too
   if(eatCool>0||mode==='build')return true;
   if(LIFE.food>19&&!(s.id===PIE&&LIFE.hp<HPMAX)){say('You are not hungry',1);return true;}
   if(s.id===PIE)LIFE.hp=Math.min(HPMAX,LIFE.hp+CRAFT.pieHeal);
@@ -1126,11 +1191,11 @@ function useFood(){
 hooks.broke.push((x,y,z,b)=>{if(b===LEAVES&&mode!=='build'&&Math.random()<.1&&!give(100))say('+1 Berries',1.5);});
 function spawnAnimals(near,far){             // a small group on the grass
   const a=Math.random()*6.28,d=near+Math.random()*(far-near),x=Math.floor(P.x+Math.sin(a)*d),z=Math.floor(P.z+Math.cos(a)*d);
-  const kind=ANIMALS[Math.random()*3|0],n=1+(Math.random()*3|0);
+  const like=landAnimal(x,z),kind=like&&Math.random()<.7?like:ANIMALS[Math.random()*3|0],n=1+(Math.random()*3|0);
   if(x<2||z<2||x>WX-3||z>WZ-3||inSight(x+.5,topY[z*WX+x]+1.5,z+.5)&&ready)return;
   for(let i=0;i<n;i++){
     const xx=clamp(x+i*2-1,1,WX-2),zz=clamp(z+(i&1),1,WZ-2),y=topY[zz*WX+xx]+1;
-    if(get(xx,y-1,zz)===GRASS&&mobFree(xx,y,zz)&&mobFree(xx,y+1,zz)&&Math.abs(y-P.y)<20)addMob(kind,xx+.5,y,zz+.5);
+    if([GRASS,SNOW].includes(get(xx,y-1,zz))&&mobFree(xx,y,zz)&&mobFree(xx,y+1,zz)&&Math.abs(y-P.y)<20)addMob(kind,xx+.5,y,zz+.5);
   }
 }
 hooks.reset.push(()=>{
@@ -1203,7 +1268,7 @@ ITEMS[104]={n:'Spring jelly',icon:pixIcon(['........','..cccc..','.cwcccc.','ccw
 ITEMS[105]={n:'Thorn',icon:pixIcon(['.......w','......ww','.....oo.','....oo..','...oo...','..oo....','.go.....','gg......'],{w:'#fff6cf',o:'#c9b56a',g:'#4f8a36'})};
 ITEMS[106]={n:'Stone skin',icon:pixIcon(['........','..ssss..','.slssss.','sslssdss','ssssdsss','.ssdsss.','..ssss..','........'],{s:'#8e9197',l:'#d5d8de',d:'#ff8c1a'})};
 ITEMS[107]={n:'Moon drop',icon:pixIcon(['...v....','...vv...','..vwvv..','.vwvvvv.','.vvvvvv.','.vvvvvv.','..vvvv..','........'],{v:'#9a78e8',w:'#ffffff'})};
-let mobShots=[],spawnT=0,field=new Int32Array(WX*WZ*WY),fieldNo=0,fieldT=0,wasNight=false,duskSaid=false;
+let mobShots=[],spawnT=0,fieldNo=0,fieldT=0,wasNight=false,duskSaid=false;
 let safeFromMobs=(x,y,z)=>false;             // true = no monster may appear here (for lamps and such)
 const wildNo=n=>mode!=='build'&&n>0&&n%MOB_TUNE.wildEvery===0;         // is evening number n the start of a wild night?
 const isWild=()=>finalT<0&&isNight()&&wildNo(W.stat.eve);
@@ -1216,34 +1281,37 @@ const feetY=(x,y,z)=>{y=Math.floor(y+.01);return isCut(get(x,y,z))?y+1:y;};   //
 const canStand=(x,y,z)=>mobFree(x,y,z)&&mobFree(x,y+1,z)&&(SOLID[get(x,y-1,z)]||get(x,y,z)===WATER);
 const SIDES=[[1,0],[-1,0],[0,1],[0,-1]];
 // It runs often, so it works on plain arrays: a cell holds fieldNo*4096 + steps, old numbers count as empty.
-const FIELDMAX=2600,fieldQ=new Int32Array(FIELDMAX+24);
-const fieldAt=i=>{const v=field[i]-fieldNo*4096;return v>=0?v:undefined;};
+// Only the 64 x 64 columns around the player have cells: FW wide, FH high, fx and fz = the corner.
+const FIELDMAX=2600,fieldQ=new Int32Array(FIELDMAX+24),fieldL=new Int32Array(FIELDMAX+24),FW=64,FH=128,field=new Int32Array(FW*FW*FH);
+let fx=0,fz=0;
+const fieldAt=(x,y,z)=>{x-=fx;z-=fz;if(x<0||z<0||x>=FW||z>=FW||y<0||y>=FH)return;const v=field[(z*FW+x)*FH+y]-fieldNo*4096;return v>=0?v:undefined;};
 function makeField(){
   const px=Math.floor(P.x),pz=Math.floor(P.z);let py=clamp(feetY(px,P.y,pz),1,WY-5);
   for(let i=0;i<4&&py>1&&!canStand(px,py,pz);i++)py--;
-  const no=++fieldNo*4096,sides=[WY,-WY,WX*WY,-WX*WY],solid=i=>SOLID[world[i]];
-  let n=1;fieldQ[0]=cellOf(px,py,pz);field[fieldQ[0]]=no;
+  const no=++fieldNo*4096,sides=[WY,-WY,WX*WY,-WX*WY],local=[FH,-FH,FW*FH,-FW*FH],solid=i=>SOLID[world[i]];
+  fx=px-32;fz=pz-32;
+  let n=1;fieldQ[0]=cellOf(px,py,pz);fieldL[0]=(32*FW+32)*FH+py;field[fieldL[0]]=no;
   for(let i=0;i<n&&n<FIELDMAX;i++){
-    const c=fieldQ[i],y=c%WY,col=(c-y)/WY,x=col%WX,z=(col-x)/WX,d=field[c]+1;
+    const c=fieldQ[i],l=fieldL[i],y=c%WY,col=(c-y)/WY,x=col%WX,z=(col-x)/WX,d=field[l]+1;
     if(x<2||z<2||x>WX-3||z>WZ-3||y<2||y>WY-7||Math.abs(x-px)>25||Math.abs(z-pz)>25)continue;
-    for(const s of sides){
-      const m=c+s;
+    for(let s=0;s<4;s++){
+      const m=c+sides[s],q=l+local[s];
       for(let u=-1;u<=3;u++){
         const e=m+u;
         if(u>0&&solid(c+u+1))break;          // the higher one would hit its head on the way down
-        if(field[e]>=no||solid(e)||solid(e+1)||!solid(e-1)&&world[e]!==WATER)continue;
+        if(field[q+u]>=no||solid(e)||solid(e+1)||!solid(e-1)&&world[e]!==WATER)continue;
         if(u<0&&solid(e+2))continue;         // no room to jump up from there
-        field[e]=d;fieldQ[n++]=e;
+        field[q+u]=d;fieldL[n]=q+u;fieldQ[n++]=e;
       }
     }
   }
 }
 function stepTo(x,y,z){                      // the next cell on the way, or null
   let d;
-  for(let i=0;i<4&&d===undefined;i++){d=fieldAt(cellOf(x,y,z));if(d===undefined)y--;}
+  for(let i=0;i<4&&d===undefined;i++){d=fieldAt(x,y,z);if(d===undefined)y--;}
   if(d===undefined)return null;
   if(d===0)return {x,y,z,d};
-  for(const [sx,sz] of SIDES)for(let ny=y+1;ny>=y-3;ny--)if(fieldAt(cellOf(x+sx,ny,z+sz))===d-1)return {x:x+sx,y:ny,z:z+sz,d:d-1};
+  for(const [sx,sz] of SIDES)for(let ny=y+1;ny>=y-3;ny--)if(fieldAt(x+sx,ny,z+sz)===d-1)return {x:x+sx,y:ny,z:z+sz,d:d-1};
   return null;
 }
 function chase(m,d,dt){
@@ -1366,8 +1434,9 @@ function spawnMonster(){
   if(Math.hypot(x+.5-P.x,y-P.y,z+.5-P.z)<MOB_TUNE.nearest||inSight(x+.5,y+1,z+.5)||safeFromMobs(x,y,z))return;
   let r=Math.random(),kind='';
   for(const n of ['springer','boulder','thornbulb','shade'])if(!kind&&(r-=MOBK[n].share)<=0)kind=n;
+  if(!deep&&Math.random()<.5)kind=landMonster(x,z)||kind;
   if(!kind||kind==='shade'&&!deep&&LIFE.nights<1)return;             // no Shade under the sky in the first night
-  if((kind==='thornbulb'||kind==='shade')&&mobs.filter(m=>m.kind===kind).length>=MOB_TUNE.twoOnly)return;   // more than two of these is no fun
+  if((kind==='thornbulb'||kind==='bogbulb'||kind==='shade')&&mobs.filter(m=>m.kind===kind).length>=MOB_TUNE.twoOnly)return;   // more than two of these is no fun
   addMob(kind,x+.5,y,z+.5);
 }
 function monstersUpdate(dt){
@@ -1380,14 +1449,14 @@ function monstersUpdate(dt){
     LIFE.died=false;W.stat.eve++;
     if(isWild())banner('WILD NIGHT','Monsters drop NIGHT STARS. The lighthouse needs them',6);
   }
-  if(isWild())dayT=Math.min(.979,dayT+dt/DAYLEN*.5);                 // it is hard, but shorter
+  if(isWild())dayT=Math.min(.981,dayT+dt/DAYLEN*.5);                 // it is hard, but shorter. Must pass .98, or the morning never comes
   if(wasNight&&!night){
     if(wildNo(W.stat.eve)&&!LIFE.died)W.stat.wild++;if(LIFE.died)say('Morning! The sun burns the monsters.',4);else{LIFE.nights++;say('Morning! Nights survived: '+LIFE.nights,4);}}
   wasNight=night;
   const bad=mobs.filter(m=>m.k.bad);
   if((fieldT-=dt)<=0&&bad.some(m=>m.awake)){fieldT=.4;makeField();}
   if((spawnT-=dt)<=0){
-    spawnT=finalT>=0?BIG.every:night?MOB_TUNE.nightEvery:MOB_TUNE.caveEvery;
+    spawnT=finalT>=0?BIG.every:night?isWild()?MOB_TUNE.wildFast:Math.max(MOB_TUNE.wildFast,MOB_TUNE.nightEvery-LIFE.nights*MOB_TUNE.nightFast):MOB_TUNE.caveEvery;
     if(LIFE.calmT<=0&&mobs.length<MOBMAX&&bad.filter(m=>!m.k.boss).length<(night?monsterMax():MOB_TUNE.caveMax))for(let i=0,n=mobs.length;i<6&&mobs.length===n;i++)spawnMonster();
   }
 }
@@ -1454,11 +1523,11 @@ function draw(){
   }
   if(!ready)return;
   // which chunks can be seen, near ones first
+  meshNear(ex,ez);
   vis.length=0;
   for(const c of chunks){
-    const x0=c.cx*CS,z0=c.cz*CS,dx=x0+8-ex,dz=z0+8-ez;
-    c.d=dx*dx+dz*dz;
-    if(c.d<(FOG1+12)*(FOG1+12)&&inView(x0,0,z0,x0+CS,WY,z0+CS))vis.push(c);
+    const x0=c.cx*CS,z0=c.cz*CS;
+    if(c.vao&&c.d<(FOG1+12)*(FOG1+12)&&inView(x0,0,z0,x0+CS,WY,z0+CS))vis.push(c);
   }
   vis.sort((a,b)=>a.d-b.d);
   gl.enable(gl.DEPTH_TEST);
@@ -1472,7 +1541,7 @@ function draw(){
       const c=vis[k===2?vis.length-1-i:i];if(!c.n[k])continue;
       gl.uniform3f(blk.u.uOff,c.cx*CS,0,c.cz*CS);
       gl.bindVertexArray(c.vao);
-      gl.drawArrays(gl.TRIANGLES,k===0?0:k===1?c.n[0]:c.n[0]+c.n[1],c.n[k]);
+      gl.drawArrays(gl.TRIANGLES,k===0?0:k===1?c.n[0]:c.n[0]+c.n[1],k===0&&c.d>1e4?c.lit:c.n[k]);   // nobody sees into the caves from 100 blocks away
     }
   };
   gl.enable(gl.CULL_FACE);pass(0);
@@ -1530,7 +1599,7 @@ const saveKey=m=>m==='build'?SAVE+'-build':SAVE;   // each mode has its own worl
 let saveT=15,saveBad=false;
 function save(){
   if(!ready)return;
-  const o={seed,mode,dayT,cur,inv,p:[P.x,P.y,P.z,P.yaw,P.pitch],ch:[],parts:{}};
+  const o={gen,seed,mode,dayT,cur,inv,p:[P.x,P.y,P.z,P.yaw,P.pitch],ch:[],parts:{}};
   if(changes.size>BUILD.pack)o.runs=packChanges();else o.ch=[...changes].flat();
   for(const k in saveParts)o.parts[k]=saveParts[k].get();
   try{localStorage.setItem(saveKey(mode),JSON.stringify(o));localStorage.setItem(LAST,mode);saveBad=false;}
@@ -1761,7 +1830,7 @@ function make(r,many){                       // many: up to one full stack
 }
 // The list of recipes has tabs. NOW: all I have the things for, sorted when the window opens. All other tabs always keep their order.
 let recTab='NOW';
-const TABS={NOW:0,TOOLS:id=>TOOLS[id]||[STICK,TORCH,WORKBENCH,FURNACE,CHEST,LADDER,ARMOUR,ARMOUR+1,ARMOUR+2].includes(id),
+const TABS={NOW:0,TOOLS:id=>TOOLS[id]||[STICK,TORCH,WORKBENCH,FURNACE,CHEST,LADDER,BOAT,ARMOUR,ARMOUR+1,ARMOUR+2].includes(id),
   STONE:id=>[STONE,COBBLE,MOSSY,POLISHED,DARKSTONE,MARBLE,SBRICK,BRICK,CLAY,TILES,ROOF,GRAVEL,ICE,SNOW].includes(id),
   WOOD:id=>[PLANKS,LIGHTWOOD,DARKWOOD,CARVED,BOOKS,CLOTH,THATCH,DOOR].includes(id),
   STAIRS:id=>isHalf(id)||isStairs(id),COLOURS:id=>id>=COLOUR&&id<COLOUR+8,
@@ -2086,12 +2155,12 @@ hooks.reset.push(()=>{bits.length=0;wasGround=true;wasWet=false;fallV=0;walked=0
 let W;
 // W.mach: where the lighthouse machine is. null = where it was built, 'bag' = the player took it, [x,y,z] = put down there.
 // W.gone: boxes that were dug out.
-const newW=()=>({mach:null,gone:[],done:[],owed:[],found:[],open:[],known:[],parts:[],put:[],slain:[],power:{},lit:false,won:false,flow:[],stat:{wood:0,placed:0,ore:0,mob:0,eve:0,wild:0,picked:0,walk:0,time:0}});
+const newW=()=>({lands:[],trav:[],isle:0,filled:false,mach:null,gone:[],done:[],owed:[],found:[],open:[],known:[],parts:[],put:[],slain:[],power:{},lit:false,won:false,flow:[],stat:{wood:0,placed:0,ore:0,mob:0,eve:0,wild:0,picked:0,walk:0,time:0}});
 saveParts.explore={get:()=>W,set(v){W=newW();if(v){Object.assign(W,v);W.stat=Object.assign(newW().stat,v.stat);}}};
 // One line per goal. at(): how far the player is, need: when it is done, gift: [[item id, how many], ...].
 // Goals can be done in any order, the first open one is on the screen. New goals (tools, monsters): add a line where it fits.
 // survival:true = not shown in the building mode, build:true = only shown there.
-const inMode=g=>mode==='build'?!g.survival:!g.build;
+const inMode=g=>(!g.gen||gen>=g.gen)&&(mode==='build'?!g.survival:!g.build);
 const GOALS=[
   {id:'build',t:'Place '+EXPLORE.blocks+' blocks',tip:'Right button. Press E to see all blocks',need:EXPLORE.blocks,at:()=>W.stat.placed,gift:[],build:true},
   {id:'walk',t:'Walk around',tip:'W A S D - walk, mouse - look, SPACE - jump',need:15,at:()=>W.done.length?15:Math.floor(W.stat.walk),gift:[]},
@@ -2234,8 +2303,8 @@ function buildPlaces(){
   const r=rng(seed^0x51ab3c),X0=WX/2,Z0=WZ/2;
   const homeR=Math.hypot(home[0]-X0,home[2]-Z0)+14;   // nothing nearer to the middle, or findSpawn would choose another spot
   const put=(x,y,z,b)=>{if(y>0&&y<WY)world[(z*WX+x)*WY+y]=b;};
-  const ground=(x,z)=>{let y=WY-1;const c=(z*WX+x)*WY;for(;y>0;y--){const b=world[c+y];if(b&&b!==LEAVES&&b!==WOOD&&b!==WATER)break;}return y;};
-  const free=(x,z,gap)=>Math.hypot(x-X0,z-Z0)>homeR&&Math.hypot(x-home[0],z-home[2])>EXPLORE.nearHome&&places.every(p=>Math.hypot(p.x-x,p.z-z)>gap);
+  const ground=(x,z)=>{let y=WY-1;const c=(z*WX+x)*WY;for(;y>0;y--){const b=world[c+y];if(b&&b!==LEAVES&&b!==WOOD&&b!==WATER&&b!==SNOWLEAF&&b!==ICE)break;}return y;};
+  const free=(x,z,gap)=>Math.hypot(x-X0,z-Z0)>homeR&&(gen<2||Math.hypot(x-X0,z-Z0)<LAND.main)&&Math.hypot(x-home[0],z-home[2])>EXPLORE.nearHome&&places.every(p=>Math.hypot(p.x-x,p.z-z)>gap);
   // tries random spots with free ground R blocks around, and keeps the one with the best score
   const spot=(R,score)=>{
     let best=null,bs=-1e7;                   // -1e8 is for spots that can not be used at all
@@ -2389,6 +2458,7 @@ function buildPlaces(){
   }
   // A few islands had no good spot for the lighthouse. Then any flat place will do. Last in the list, so the numbers in old saves stay right.
   for(let i=0;i<4&&!places.some(p=>p.kind==='light');i++)lighthouse(4-i,(x,z,lo,hi)=>lo>SEA&&hi<WY-20?flat(lo,hi):-1e8);
+  if(gen>1)landPlaces({r,put,ground,floor,add,old});
 }
 const isFound=i=>W.found.includes(i),isOpen=i=>W.open.includes(i);
 const boxPlace=p=>LOOT[p.kind];
@@ -2552,7 +2622,7 @@ hooks.update.push(dt=>{
 });
 function nearestUnknown(p){                  // the deep halls are hard, so they come last
   let best=-1,bd=1e9;
-  places.forEach((q,i)=>{const d=Math.hypot(q.x-p.x,q.z-p.z)+(q.kind==='lair'?1e4:0);if(boxPlace(q)&&!W.known.includes(i)&&d<bd){bd=d;best=i;}});
+  places.forEach((q,i)=>{const d=Math.hypot(q.x-p.x,q.z-p.z)+(q.kind==='lair'?1e4:q.kind==='dungeon'?5e3:0);if(boxPlace(q)&&!W.known.includes(i)&&d<bd){bd=d;best=i;}});
   return best;
 }
 function openBox(i){
@@ -2626,7 +2696,8 @@ hooks.update.push(dt=>{
   if((placeT-=dt)>0)return;
   placeT=.3;
   places.forEach((p,i)=>{
-    if(isFound(i)||Math.hypot(p.x-P.x,p.z-P.z)>EXPLORE.findDist||Math.abs(p.y-P.y)>(p.kind==='room'||p.kind==='lair'?6:16))return;
+    const [x,y,z]=p.gate||[p.x,p.y,p.z];      // a dungeon is found at its way in
+    if(isFound(i)||Math.hypot(x-P.x,z-P.z)>EXPLORE.findDist||Math.abs(y-P.y)>(p.kind==='room'||p.kind==='lair'?6:16))return;
     W.found.push(i);if(!W.known.includes(i))W.known.push(i);
     popSound();tone(330,660,.4,.14,.1);
     banner('YOU FOUND: '+p.n.toUpperCase(),boxPlace(p)&&!isOpen(i)?'There is a treasure box here':'');
@@ -2704,6 +2775,7 @@ hooks.hud.push(()=>{
   places.forEach((p,i)=>{
     if(!W.known.includes(i)||isOpen(i))return;
     if(!boxPlace(p))mark(p.x,p.y,p.z,'LIGHT',W.parts.length>W.put.length?'#ffd94a':'#ff9d8a');
+    else if(p.gate&&!isFound(i))mark(...p.gate,'?','#ffd94a');
     else mark(p.x,p.y,p.z,isFound(i)?'!':'?','#ffd94a');
   });
   g.fillStyle='#fff';g.fillRect(W2-1,0,2,5);
@@ -2734,9 +2806,696 @@ hooks.update.push(dt=>{
     if(get(x,y-1,z)===AIR){pour(x,y-1,z,left);W.flow.push(c);}
     else if(left>0)for(const [a,b] of AROUND)if(get(x+a,y,z+b)===AIR)pour(x+a,y,z+b,left-1);
   }
-  for(const i of wetChunks)meshChunk(chunks[i]);
+  for(const i of wetChunks)remesh(chunks[i]);
   wetChunks.clear();
   noise(.25,800,.05);
+});
+
+// ---------- random structures: small finds, villages, forts, ship wrecks, dungeons ----------
+// buildStructures(r) runs at the end of the generator, after all other places. Everything comes from r, so a seed always gives the same.
+// It looks at the world itself (WX, WZ, the ground, what already stands there), so it fits every size and every generator.
+// Once worlds with structures are in saves, they must never change: then do not touch this section, not even the order of the r() calls.
+const STRUCT={
+  test:/^(localhost|127\.0\.0\.1)$/.test(location.hostname)&&location.search.includes('structs'),   // only for tests, until the new generator calls it
+  small:10,village:.6,fort:.5,wreck:.6,dungeon:.8,   // how many in 256 x 256 blocks of world, at least one of each kind is tried
+  gaps:[24,14,7],                            // free blocks between two of them, smaller when the island is full
+  home:20,                                   // nothing is nearer to the spawn point
+  rooms:[6,10],pitch:13,                     // dungeon: how many rooms, blocks between the middles of two rooms
+  show:45,                                   // small finds are on the compass from here, only the nearest one
+};
+Object.assign(LOOT,{
+  village:[[PIE,2],[IRON_BAR,2],[SEED,6],[LANTERN,4],[TILES,24]],
+  fort:[[ARMOUR,1],[IRON_BAR,4],[105,12],[SBRICK,40]],
+  wreck:[[COPPER_BAR,6],[107,2],[LADDER,12],[DARKWOOD,40],[CLOTH,16]],
+  dungeon:[[ARMOUR+1,1],[CRYSTAL,8],[STAR,3],[107,3],[GLOW,8],[MARBLE,40]],
+});
+const CHEST_LOOT=[                           // [thing, least, most], three levels: near home, further away, far away or dangerous
+  [[TORCH,4,10],[COAL,3,8],[BERRY,3,6],[PLANKS,8,16],[SEED,2,4],[COPPER,2,4],[GLASS,4,8],[101,1,2],[LADDER,4,8]],
+  [[IRON,2,4],[COPPER_BAR,2,4],[PIE,1,1],[104,1,2],[105,4,8],[COAL,6,12],[BRICK,12,24],[LANTERN,2,4],[102,1,2],[TORCH,8,14]],
+  [[IRON_BAR,2,4],[CRYSTAL,1,2],[107,1,2],[106,1,1],[PIE,1,2],[COPPER_BAR,3,6],[STAR,1,1],[105,6,12],[LAMP,2,4]],
+];
+// of: the list of places it belongs to (another list = another world).  chests: [world index, things].  rooms: where monsters wait.  list: small finds
+let STR={of:null,chests:[],rooms:[],list:[],rects:[]};
+function buildStructures(r){
+  const S=STR={of:places,chests:[],rooms:[],list:[],rects:[]};
+  const X0=WX/2,Z0=WZ/2,area=WX*WZ/65536,homeR=Math.hypot(home[0]-X0,home[2]-Z0)+14;
+  const int=(a,b)=>a+(r()*(b-a+1)|0),pick=a=>a[r()*a.length|0],chance=p=>r()<p,mix=(...a)=>()=>{let q=r();for(const [b,p] of a)if((q-=p)<0)return b;return a[0][0];};
+  const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=r()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]];}return a;};
+  const put=(x,y,z,b)=>{if(y>0&&y<WY&&x>=0&&z>=0&&x<WX&&z<WZ)world[(z*WX+x)*WY+y]=b;};
+  // --- the ground: the height of each column is looked up once
+  const TREE=b=>b===WOOD||b===LEAVES||b===157,PLANT=b=>b>=154&&b<=157;      // 154 to 157: cactus, reed, mushroom and snowy leaves of the new lands
+  const gh=new Uint8Array(WX*WZ);
+  const ground=(x,z)=>{
+    const c=clamp(z,0,WZ-1)*WX+clamp(x,0,WX-1);if(gh[c])return gh[c];
+    let y=WY-1;const o=c*WY;for(;y>0;y--){const b=world[o+y];if(b&&SOLID[b]&&!TREE(b)&&!PLANT(b))break;}
+    return gh[c]=y;
+  };
+  const wild=new Uint8Array(256);for(const b of [GRASS,DIRT,STONE,SAND,COAL_ORE,COPPER_ORE,IRON_ORE,CRYSTAL_ORE,SNOW,CLAY,ICE,GRAVEL,MOSSY,CORE])wild[b]=1;
+  // Trees that stand in the way go away. tidy() takes the leaves that are left.
+  const trunk=(x,z)=>x>=0&&z>=0&&x<WX&&z<WZ&&world[(z*WX+x)*WY+ground(x,z)+1]===WOOD;
+  const cutTrees=(x0,z0,x1,z1)=>{
+    for(let z=z0;z<=z1;z++)for(let x=x0;x<=x1;x++)if(trunk(x,z))for(let y=ground(x,z)+1;y<WY&&TREE(world[(z*WX+x)*WY+y]);y++)put(x,y,z,AIR);
+  };
+  // The last look around a finished site: a roof may have cut into the next tree, or a floor into the ground over a cave.
+  const stack=new Int32Array(72*47*40);       // the biggest site with its border is a village, 72 x 47 blocks
+  const tidy=s=>{
+    let n=0;
+    const M=8,x0=Math.max(0,s.x0-M),z0=Math.max(0,s.z0-M),w=Math.min(WX-1,s.x1+M)-x0+1,d=Math.min(WZ-1,s.z1+M)-z0+1,y0=Math.max(1,s.f-9),h=Math.min(40,WY-y0),held=new Uint8Array(w*d*h),wd=w*h;
+    const loose=[];                          // blocks over a gap, all others stand on the ground
+    for(let z=0;z<d;z++)for(let x=0;x<w;x++){
+      const o=((z0+z)*WX+x0+x)*WY+y0,c=(z*w+x)*h,edge=!x||!z||x===w-1||z===d-1;let up=true;
+      for(let y=0;y<h;y++){const b=world[o+y];if(!b||b===WATER){up=false;continue;}
+        if(up||edge||y===h-1)held[c+y]=2;else{held[c+y]=1;loose.push(c+y);}}      // 1: a block, 2: it holds on to something
+    }
+    if(!loose.length)return;
+    for(const i of loose)if(held[i-1]===2||held[i+1]===2||held[i-h]===2||held[i+h]===2||held[i-wd]===2||held[i+wd]===2)stack[n++]=i;
+    for(let k=0;k<n;k++)held[stack[k]]=2;
+    const go=i=>{if(held[i]===1){held[i]=2;stack[n++]=i;}};
+    while(n){const i=stack[--n];go(i+1);go(i-1);go(i+h);go(i-h);go(i+wd);go(i-wd);}
+    for(const i of loose)if(held[i]===1){const c=i/h|0,j=((z0+(c/w|0))*WX+x0+c%w)*WY+y0+i%h;if(wild[world[j]]||world[j]===LEAVES||world[j]===FLOWERS||PLANT(world[j]))world[j]=j%WY<=SEA&&[WY,-WY,WX*WY,-WX*WY,1].some(k=>world[j+k]===WATER)?WATER:AIR;}
+  };
+  const soft=b=>b===GRASS||b===DIRT||b===GRAVEL||b===SNOW||b===SAND;
+  // one column of floor: free space above it, a base down to the ground under it
+  const lay=(x,y,z,b,h=3)=>{
+    if(trunk(x,z))cutTrees(x,z,x,z);
+    const g=ground(x,z),under=soft(b)?DIRT:COBBLE;
+    for(let k=Math.max(y+h,g+1);k>y;k--)put(x,k,z,AIR);
+    put(x,y,z,b);for(let k=y-1;k>0&&!OPAQUE[get(x,k,z)];k--)put(x,k,z,under);
+    gh[z*WX+x]=y;
+  };
+  // --- a site: a rectangle with its own directions. u goes to the right, v to the front, y=0 is the floor. It turns the blocks too.
+  const site=(x0,z0,x1,z1,dir,f)=>{
+    const s={x0,z0,x1,z1,dir,f,w:dir&1?z1-z0+1:x1-x0+1,d:dir&1?x1-x0+1:z1-z0+1};
+    s.xz=(u,v)=>dir===0?[x0+u,z0+v]:dir===1?[x1-v,z0+u]:dir===2?[x1-u,z1-v]:[x0+v,z1-u];
+    s.put=(u,y,v,b)=>{const [x,z]=s.xz(u,v);if(b>=TORCH)for(let k=0;k<dir;k++)b=turnBlock(b);put(x,s.f+y,z,b);};
+    s.get=(u,y,v)=>{const [x,z]=s.xz(u,v);return get(x,s.f+y,z);};
+    s.g=(u,v)=>ground(...s.xz(u,v));
+    s.lay=(u,v,b,h,y=0)=>{const [x,z]=s.xz(u,v);lay(x,s.f+y,z,b,h);};
+    s.floor=(u0,v0,u1,v1,b,h)=>{for(let v=v0;v<=v1;v++)for(let u=u0;u<=u1;u++)s.lay(u,v,typeof b==='function'?b():b,h);};
+    s.dig=(u0,v0,u1,v1)=>{for(let v=v0;v<=v1;v++)for(let u=u0;u<=u1;u++)if(s.g(u,v)>s.f)s.lay(u,v,s.earth);};   // cuts the hill away, leaves lower ground alone
+    s.box=(u0,y0,v0,u1,y1,v1,b)=>{for(let v=v0;v<=v1;v++)for(let u=u0;u<=u1;u++)for(let y=y0;y<=y1;y++)s.put(u,y,v,typeof b==='function'?b():b);};
+    s.sub=(u0,v0,u1,v1,turn,f)=>{const [a,b]=s.xz(u0,v0),[c,d]=s.xz(u1,v1),q=site(Math.min(a,c),Math.min(b,d),Math.max(a,c),Math.max(b,d),(dir+turn)&3,f);q.pal=s.pal;q.earth=s.earth;return q;};
+    return s;
+  };
+  // --- finding a free spot
+  const region=(x,z)=>typeof regionAt==='function'?String(regionAt(x,z)||'').toLowerCase():'';
+  const clearOf=(x0,z0,x1,z1,gap,near)=>{
+    const far=(x,z,q)=>Math.hypot(Math.max(x0-x,x-x1,0),Math.max(z0-z,z-z1,0))>=q;
+    return far(X0,Z0,homeR)&&far(home[0],home[2],near)&&S.rects.every(q=>x0-gap>q.x1||x1+gap<q.x0||z0-gap>q.z1||z1+gap<q.z0)
+      &&places.every(p=>p.made||far(p.x,p.z,p.kind==='room'||p.kind==='lair'?5:13)&&(!p.lx||far(p.lx,p.lz,13)))
+      &&(typeof landUsed==='undefined'||landUsed.every(q=>far(q[0],q[1],8)));      // the small finds of the big world
+  };
+  // Not on high peaks: nobody can walk up there.
+  // w x d: size. o: flat = biggest height difference, low and high = heights of the ground, tries, ok(x,z)
+  const all=new Uint16Array(256);             // how many columns have each height
+  const spot=(w,d,o={})=>{
+    const low=o.low===undefined?SEA+1:o.low,high=o.high||Math.min(WY-22,SEA+26),flat=o.flat||4;
+    for(const gap of STRUCT.gaps){
+      let best=null,bs=1e9;
+      for(let i=0;i<(o.tries||140);i++){
+        const dir=r()*4|0,W=dir&1?d:w,D=dir&1?w:d,x0=10+(r()*(WX-20-W)|0),z0=10+(r()*(WZ-20-D)|0),x1=x0+W-1,z1=z0+D-1,q=r()*2;
+        let lo=99,hi=0;
+        for(let j=0;j<4&&lo>=low&&hi<=high&&hi-lo<=flat;j++)for(let k=0;k<4;k++){const g=ground(x0+(W-1)*k/3|0,z0+(D-1)*j/3|0);if(g<lo)lo=g;if(g>hi)hi=g;}
+        if(lo<low||hi>high||hi-lo>flat||hi-lo+q>=bs||o.ok&&!o.ok(x0+(W>>1),z0+(D>>1))||!clearOf(x0,z0,x1,z1,gap,o.near||STRUCT.home))continue;
+        let ok=true,thin=0,n=0;all.fill(0);             // now every column, also one more around it: only wild ground
+        for(let z=z0-1;z<=z1+1&&ok;z++)for(let x=x0-1;x<=x1+1;x++){const g=ground(x,z);if(!wild[world[(z*WX+x)*WY+g]]||g<low){ok=false;break;}all[g]++;n++;for(let k=1;k<5;k++)if(!OPAQUE[world[(z*WX+x)*WY+g-k]])thin++;}
+        if(!ok||thin>2&&W*D<300)continue;        // thin: a cave right under the grass, it would fall apart
+        let a=0,b=WY-1,m=0;while(!all[a])a++;while(!all[b])b--;if(b-a>flat+2)continue;
+        for(let k=n>>1;(k-=all[m])>=0;)m++;     // the middle height
+        bs=hi-lo+q;best=[x0,z0,x1,z1,dir,m];if(hi-lo<2)break;    // flat enough, no need to look on
+      }
+      if(best){
+        const s=site(...best),x=(s.x0+s.x1)>>1,z=(s.z0+s.z1)>>1,n=region(x,z),top=world[(z*WX+x)*WY+ground(x,z)];
+        s.pal=palette(n);s.region=n;s.earth=soft(top)?top:GRASS;if(s.earth===DIRT)s.earth=GRASS;
+        s.level=Math.min(2,Math.hypot(x-X0,z-Z0)/(WX/2)*3|0);
+        return s;
+      }
+    }
+    return null;
+  };
+  const claim=s=>{S.rects.push(s);return s;};
+  // --- what things are made of. rs: kind of stairs for the roof, or -1 for full blocks
+  const PALS=[
+    {wall:PLANKS,post:WOOD,floor:DARKWOOD,roof:ROOF,rs:-1},{wall:COLOUR,post:DARKWOOD,floor:PLANKS,roof:TILES,rs:2},{wall:COBBLE,post:SBRICK,floor:DARKWOOD,roof:PLANKS,rs:0},
+    {wall:BRICK,post:DARKWOOD,floor:LIGHTWOOD,roof:ROOF,rs:1},{wall:LIGHTWOOD,post:CARVED,floor:PLANKS,roof:THATCH,rs:-1},{wall:SBRICK,post:POLISHED,floor:TILES,roof:BRICK,rs:2},
+  ];
+  const palette=n=>/snow|cold|ice/.test(n)?{wall:DARKWOOD,post:WOOD,floor:PLANKS,roof:SNOW,rs:-1}:/dry|sand|desert/.test(n)?{wall:pick([CLAY,SAND]),post:BRICK,floor:TILES,roof:TILES,rs:-1,flat:true}
+    :/swamp/.test(n)?{wall:DARKWOOD,post:WOOD,floor:PLANKS,roof:THATCH,rs:-1}:/forest/.test(n)?{wall:pick([MOSSY,DARKWOOD]),post:WOOD,floor:PLANKS,roof:PLANKS,rs:0}
+    :/meadow|flower/.test(n)?{wall:COLOUR,post:LIGHTWOOD,floor:PLANKS,roof:THATCH,rs:-1}:pick(PALS);
+  const kindOf=b=>b===BRICK||b===TILES?2:b===SBRICK||b===COBBLE||b===MOSSY||b===POLISHED||b===GRAVEL||b===MARBLE||b===DARKSTONE?1:0;   // the stairs that fit to a block
+  const stair=(k,side)=>STAIRS+4*k+side;      // side: the high side is at -u, +u, -v, +v
+  // From a door to the ground: goes to the front with a step for each block of height. goal: the height to reach, else the ground.
+  const branch=(s,u,c,v)=>{for(let k=-1;k<2;k++)for(let y=c+1;y<c+5;y++){const q=s.get(u+k,y,v);if(q===LEAVES||q===157)s.put(u+k,y,v,AIR);}};   // no branch hangs into the way
+  const ends=[];                              // points along the ways, for tidy()
+  const steps=(s,u,v,mat,n=16,goal=null)=>{
+    let c=0;const k=kindOf(mat),mark=i=>{const [x,z]=s.xz(u,v+i);if(S.rects.every(q=>x<q.x0||x>q.x1||z<q.z0||z>q.z1))ends.push({x0:x,z0:z,x1:x,z1:z,f:s.f});};
+    for(let i=0;i<n;i++){
+      if(i%8===4)mark(i);
+      branch(s,u,c,v+i);
+      const g=(goal===null?Math.max(SEA,s.g(u,v+i)):goal)-s.f;     // never down into the water
+      if(g===c){if(goal===null){const [x,z]=s.xz(u,v+i);const b=get(x,s.f+c,z);s.lay(u,v+i,OPAQUE[b]?b:mat,2,c);
+        for(let j=0;j<3;j++)branch(s,u,c,v+i+j);
+        if(i>1)mark(i);return;}s.lay(u,v+i,mat,2,c);}
+      else if(g>c&&!i)s.lay(u,v,mat,3,c);     // flat in front of the door, and no roof there: on a step the head would hit them
+      else if(g<c){s.lay(u,v+i,mat,i?4:3,c-1);s.put(u,c,v+i,stair(k,2));c--;}
+      else{s.lay(u,v+i,mat,4,c);s.put(u,c+1,v+i,stair(k,3));c++;}
+    }
+  };
+  // --- boxes
+  const chest=(s,u,y,v,level,...first)=>{
+    const [x,z]=s.xz(u,v),t=[...first],from=shuffle([...CHEST_LOOT[level]]);
+    for(let i=0,n=int(2,4);i<n;i++)t.push([from[i][0],int(from[i][1],from[i][2])]);
+    put(x,s.f+y,z,CHEST);S.chests.push([(z*WX+x)*WY+s.f+y,t]);return [x,s.f+y,z];
+  };
+  const find=(n,at)=>S.list.push({n,x:at[0],y:at[1],z:at[2]});              // a small find
+  const place=(kind,n,s,u,y,v,more)=>{const [x,z]=s.xz(u,v);places.push({kind,n,x,y:s.f+y,z,part:-1,made:true,...more});};
+  // --- a house: walls one block inside of the site, the door in front (v = d-2). o: h = height of the walls, level = of its boxes, boxes, porch, big
+  const house=(s,o={})=>{
+    const p=s.pal,{w,d}=s,b=w-2,e=d-2,h=o.h||int(3,4),door=o.door||int(3,w-4),bed=pick([1,2,5,6].map(c=>COLOUR+c));
+    s.dig(0,0,w-1,d-1);s.floor(1,1,b,e,p.floor,h+(Math.min(w,d)>>1)+3);
+    for(let v=1;v<=e;v++)for(let u=1;u<=b;u++){
+      const iu=u===1||u===b,iv=v===1||v===e;if(!iu&&!iv)continue;
+      const win=!(iu&&iv)&&(iu?v%3===0&&v<e-1:u%3===(door+2)%3&&(v===1||Math.abs(u-door)>1));
+      for(let y=1;y<=h;y++)s.put(u,y,v,iu&&iv?p.post:y===2&&win?WINDOW:y===1&&p.wall===COLOUR?p.post:p.wall);
+    }
+    for(const y of [1,2])s.put(door,y,e,DOOR);
+    // the roof
+    const k=p.rs<0?0:stair(p.rs,0),row=(y,v,side,u0=0,u1=w-1)=>{for(let u=u0;u<=u1;u++)s.put(u,y,v,p.rs<0?p.roof:k+side);};
+    if(p.flat){
+      s.box(1,h+1,1,b,h+1,e,p.roof);
+      for(let v=1;v<=e;v++)for(let u=1;u<=b;u++)if((u===1||u===b||v===1||v===e)&&(u+v)%2===0)s.put(u,h+2,v,p.post);
+    }else if(o.hip||p.rs<0&&chance(.5)){      // from all four sides, two blocks thick so the rings hold together
+      for(let i=0;2*i<Math.min(w,d);i++)for(let v=i;v<d-i;v++)for(let u=i;u<w-i;u++)if(u<i+2||v<i+2||u>=w-i-2||v>=d-i-2)s.put(u,h+1+i,v,p.roof);
+    }else{                                    // from the front and the back, with a wall under each end
+      for(let i=0;i<=(d-1)>>1;i++){
+        const y=h+i,j=d-1-i;
+        if(i===j)row(y,i,0,0,w-1),p.rs>=0&&s.box(0,y,i,w-1,y,i,p.rs===0?PLANKS:p.rs===1?SBRICK:BRICK);
+        else{row(y,i,3);row(y,j,2);}
+        if(i>1)for(const u of [1,b])for(let q=h+1;q<y;q++){s.put(u,q,i,p.wall);s.put(u,q,j,p.wall);}
+      }
+    }
+    if(!o.quiet&&chance(.5))s.box(1,1,2,1,h+(d>>1)+1,2,p.wall===BRICK?COBBLE:BRICK);   // a chimney
+    // in front of the door
+    if(o.goal===undefined)steps(s,door,d-1,p.floor);
+    // the things inside stand along the walls, the middle and the way in stay free
+    const side=[];
+    for(let v=2;v<e;v++)for(let u=2;u<b;u++)if((u===2||u===b-1||v===2||v===e-1)&&!(Math.abs(u-door)<2&&v>=e-2))side.push([u,v]);
+    shuffle(side);
+    const next=()=>side.pop(),open=()=>{const i=side.findIndex(([u,v])=>!((u===2||u===b-1)&&(v===2||v===e-1)));return i<0?next():side.splice(i,1)[0];},near=([u,v])=>side.findIndex(q=>Math.abs(q[0]-u)+Math.abs(q[1]-v)===1);
+    let at=null;
+    if(o.main){const c=open();           // boxes never stand in a corner, there other things could hide them
+      o.main(c[0],c[1]);}
+    for(let i=0,n=o.boxes===undefined?1:o.boxes;i<n&&side.length;i++){const c=open();at=chest(s,c[0],1,c[1],o.level===undefined?s.level:o.level);}
+    if(side.length>3){const c=next(),q=near(c);s.put(c[0],1,c[1],WHITE);if(q>=0){const n=side.splice(q,1)[0];s.put(n[0],1,n[1],bed);}}
+    for(let i=0,n=Math.min(side.length*.45|0,int(2,6));i<n;i++){
+      const [u,v]=next(),t=pick(o.things||[WORKBENCH,FURNACE,BOOKS,BOOKS,LANTERN,FLOWERS,CARVED]);
+      if(t===LANTERN||t===FLOWERS){s.put(u,1,v,p.post);s.put(u,2,v,t);}else{s.put(u,1,v,t);if(t===BOOKS)s.put(u,2,v,t);}
+    }
+    if(o.light!==false)s.put(door+1<b?door+1:door-1,3,e-1,TORCH+4);
+    if(chance(.5))s.box(3,0,3,b-2,0,e-2,bed); // a carpet
+    s.door=door;s.h=h;
+    return at;
+  };
+  const WHITE=COLOUR;
+  // A house or a tower that fell down: the walls are cut off at different heights, moss and plants inside.
+  const ruinWall=mix([COBBLE,.4],[MOSSY,.35],[STONE,.25]);
+  const broken=(s,u0,v0,u1,v1,top,wall)=>{    // walls of a rectangle, high on one side and low on the other. The front stays open in the middle
+    const lu=r(),lv=r(),m=(u0+u1)>>1;
+    for(let v=v0;v<=v1;v++)for(let u=u0;u<=u1;u++){
+      if(u!==u0&&u!==u1&&v!==v0&&v!==v1||v===v1&&u===m)continue;
+      const q=(Math.abs((u-u0)/(u1-u0)-lu)+Math.abs((v-v0)/(v1-v0)-lv))/2,h=Math.max(chance(.12)?0:1,Math.round(top*(1-q*1.3)+r()*1.6-.8));
+      for(let y=1;y<=h;y++)s.put(u,y,v,wall());
+    }
+  };
+  const lamp=(s,u,v)=>{s.put(u,1,v,FENCE);s.put(u,2,v,FENCE);s.put(u,3,v,LANTERN);};
+
+  // --- small finds. Each one gets its site size first, then builds. The text is what the player reads.
+  const SMALL=[
+    {n:'a lonely hut',size:()=>[int(7,10),int(7,9)],go(s){return house(s);}},
+    {n:'an old house',size:()=>[int(7,10),int(7,9)],go(s){
+      s.floor(0,0,s.w-1,s.d-1,s.earth,6);s.floor(1,1,s.w-2,s.d-2,mix([s.pal.floor,.55],[GRAVEL,.2],[s.earth,.25]),6);
+      broken(s,1,1,s.w-2,s.d-2,int(3,5),mix([s.pal.wall,.7],[ruinWall(),.3]));
+      steps(s,(s.w-1)>>1,s.d,COBBLE);
+      if(chance(.6))s.put(2,1,3,BOOKS);if(chance(.6))s.put(s.w-3,1,3,HEDGE);s.put(3,1,2,chance(.5)?FURNACE:WORKBENCH);
+      return chest(s,s.w-3,1,2,s.level);
+    }},
+    {n:'a well',size:()=>[5,5],deep:9,go(s){
+      const wall=pick([COBBLE,SBRICK,BRICK,MOSSY]),dry=chance(.5),n=int(5,7);
+      s.floor(0,0,4,4,mix([GRAVEL,.5],[wall,.5]),5);
+      s.box(1,-n,1,3,0,3,wall);s.box(1,1,1,3,1,3,wall);
+      s.box(2,1-n,2,2,1,2,AIR);if(!dry)s.box(2,1-n,2,2,0,2,WATER);
+      for(const [u,v] of [[1,1],[3,1],[1,3],[3,3]])s.box(u,2,v,u,3,v,FENCE);
+      if(chance(.5))s.box(1,4,1,3,4,3,s.pal.roof);else{s.box(0,4,0,4,4,4,s.pal.roof);s.put(2,5,2,LANTERN);}
+      s.put(2,1,3,dry?HALF+1:AIR);            // the low side, so one can get in and out
+      steps(s,2,5,GRAVEL);
+      if(!dry)return chest(s,2,1-n,2,Math.min(2,s.level+1));
+      s.box(2,1-n,2,2,1,2,LADDER+2);          // a dry well: a ladder goes down to a small hidden room
+      s.box(1,-n,3,3,4-n,7,wall);s.box(1,-n,3,3,-n,7,TILES);s.box(2,1-n,3,2,2-n,6,AIR);s.box(2,3-n,3,2,3-n,5,AIR);s.put(2,3-n,6,LAMP);
+      return chest(s,2,1-n,6,Math.min(2,s.level+1));
+    }},
+    {n:'a camp',size:()=>[int(8,11),int(7,9)],go(s){
+      const {w,d}=s,cu=w>>1,cv=d>>1,cloth=pick([CLOTH,COLOUR+1,COLOUR+5,COLOUR+4,COLOUR]);
+      s.dig(0,0,w-1,d-1);s.floor(cu-2,cv-2,cu+2,cv+2,()=>chance(.5)?DIRT:s.earth);
+      s.floor(cu,cv,cu,cv,COBBLE);s.put(cu,1,cv,TORCH);
+      for(const [u,v] of [[cu-2,cv],[cu+2,cv],[cu,cv-2]])if(chance(.75))s.put(u,1,v,WOOD);
+      const tent=u=>{                         // open in front: two cloth walls that meet at the top
+        s.floor(u,0,u+2,2,CLOTH,4);
+        for(let v=0;v<3;v++){for(const k of [u,u+2])s.box(k,1,v,k,2,v,cloth);s.put(u+1,3,v,cloth);s.put(u,3,v,HALF);s.put(u+2,3,v,HALF);}
+        s.box(u+1,1,0,u+1,2,0,cloth);
+      };
+      tent(0);if(w>8&&chance(.7))tent(w-3);
+      const at=chest(s,1,1,1,s.level);
+      steps(s,1,3,s.earth);if(chance(.5)){s.floor(w-1,d-1,w-1,d-1,s.earth);lamp(s,w-1,d-1);}
+      return at;
+    }},
+    {n:'a broken wall',size:()=>[int(11,17),5],flat:6,go(s){
+      const m=int(4,s.w-5),wall=pick([ruinWall,mix([SBRICK,.7],[MOSSY,.3]),mix([BRICK,.7],[COBBLE,.3])]),top=int(4,6);let h=1;
+      for(let u=0;u<s.w;u++){                 // the wall follows the ground, each column stands on its own
+        const g=s.g(u,2)-s.f,gate=Math.abs(u-m)<2;h=clamp(h+int(-1,2),1,top-1);
+        s.lay(u,2,gate?GRAVEL:COBBLE,7,g);
+        if(u!==m)for(let y=1;y<=(gate?top:h);y++)s.put(u,g+y,2,wall());
+        if(!gate&&chance(.3)){const v=pick([0,1,3,4]),q=s.g(u,v)-s.f;s.lay(u,v,s.earth,3,q);s.put(u,q+1,v,wall());}
+      }
+      const g=Math.max(s.g(m-1,2),s.g(m+1,2))-s.f;for(const k of [m-1,m+1])s.box(k,g,2,k,g+top,2,wall);
+      s.box(m-1,g+top+1,2,m+1,g+top+1,2,wall);s.lay(m,2,GRAVEL,3,s.g(m,2)-s.f);
+      const u=m+(m<s.w/2?3:-3),q=s.g(u,3)-s.f;s.lay(u,3,GRAVEL,3,q);
+      return chest(s,u,q+1,3,s.level);
+    }},
+    {n:'the grave of an old tower',size:()=>[int(9,11),11],go(s){
+      const {w}=s,q=int(2,3),cu=w>>1,cv=q+1,wall=pick([ruinWall,mix([SBRICK,.6],[MOSSY,.4]),mix([BRICK,.6],[STONE,.4])]),top=int(6,10);
+      s.dig(0,0,w-1,s.d-1);
+      const lean=r()*6.28;
+      for(let v=-q-1;v<=q+1;v++)for(let u=-q-1;u<=q+1;u++){
+        const a=Math.hypot(u,v);if(a>q+.6)continue;
+        s.lay(cu+u,cv+v,a>q-.5?COBBLE:mix([STONE,.5],[MOSSY,.3],[GRAVEL,.2])(),top+3);
+        if(a<=q-.5||u===0&&v>0)continue;
+        const h=Math.max(1,Math.round(top*(.55+.45*Math.cos(Math.atan2(v,u)-lean))+r()*1.5));for(let y=1;y<=h;y++)s.put(cu+u,y,cv+v,wall());
+      }
+      for(let v=2*q+3;v<s.d;v++)for(let u=cu-2;u<=cu+2;u++)if(u!==cu&&chance(.45)){const g=s.g(u,v)-s.f;s.lay(u,v,s.earth,3,g);s.put(u,g+1,v,wall());if(chance(.25))s.put(u,g+2,v,wall());}   // the part that fell down
+      steps(s,cu,2*q+2,COBBLE);
+      s.put(cu+1,1,cv-1,chance(.5)?LANTERN:MOSSY);
+      return chest(s,cu,1,cv-1,Math.min(2,s.level+1));
+    }},
+    {n:'a garden',size:()=>[int(9,12)|1,int(9,12)|1],go(s){
+      const {w,d}=s,m=w>>1,c=d>>1,way=pick([GRAVEL,TILES,MARBLE]),row=pick([HEDGE,FENCE,LEAVES]);
+      s.floor(0,0,w-1,d-1,s.earth===SAND?GRASS:s.earth,5);
+      for(let v=0;v<d;v++)for(let u=0;u<w;u++){
+        const eu=u===0||u===w-1,ev=v===0||v===d-1;
+        if(u===m||v===c&&!eu||eu&&v===c){s.put(u,0,v,way);if(!ev&&!eu)continue;if(u===m&&v===d-1)continue;}
+        if(eu||ev)s.put(u,1,v,eu&&ev?s.pal.post:row===FENCE?(eu?FENCE+1:FENCE):row);
+        else if(v!==c)s.put(u,1,v,chance(.25)?RIPE:chance(.5)?FLOWERS:AIR);
+      }
+      const kind=int(0,2);                    // the middle: a pond, a glowing stone or a small tree
+      if(kind===0){s.box(m-1,0,c-1,m+1,0,c+1,way);s.box(m-1,1,c-1,m+1,1,c+1,AIR);s.put(m,0,c,WATER);}
+      else if(kind===1){s.box(m,1,c,m,2,c,MARBLE);s.put(m,3,c,GLOW);}
+      else{s.box(m,1,c,m,3,c,WOOD);s.box(m-1,4,c-1,m+1,4,c+1,LEAVES);s.put(m,5,c,LEAVES);}
+      steps(s,m,d,way);
+      return chest(s,m,1,1,s.level);
+    }},
+    {n:'a statue',size:()=>[7,7],go(s){
+      const m=pick([[MARBLE,POLISHED],[SBRICK,COBBLE],[DARKSTONE,POLISHED],[COPPERB,BRICK]]),b=m[0],kind=int(0,3);
+      s.floor(0,0,6,6,m[1],10);s.box(1,1,1,5,1,5,m[1]);for(let u=2;u<5;u++)s.put(u,1,5,stair(kindOf(m[1]),2));
+      s.box(2,2,2,4,2,4,b);
+      if(kind===0){                           // a tall stone with a light
+        const h=int(4,7);s.box(3,3,3,3,2+h,3,b);s.put(3,3+h,3,GLOW);
+      }else if(kind===1){                     // a long-eared hopper
+        s.box(2,3,2,4,4,4,b);s.box(2,5,3,4,6,4,b);s.box(2,7,3,2,8,3,b);s.box(4,7,3,4,8,3,b);s.put(2,6,4,LAMP);s.put(4,6,4,LAMP);
+      }else if(kind===2){                     // someone who looks at the sea
+        s.box(2,3,3,2,4,3,b);s.box(4,3,3,4,4,3,b);s.box(2,5,3,4,6,3,b);s.box(1,6,3,5,6,3,b);s.put(3,7,3,b);s.put(3,8,3,m[1]);s.put(5,7,3,LANTERN);
+      }else{                                  // a gate to nowhere
+        s.box(1,2,3,1,6,3,b);s.box(5,2,3,5,6,3,b);s.box(1,7,3,5,7,3,b);s.put(3,3,3,GLOW);
+      }
+      steps(s,3,7,m[1]);
+      return chest(s,1,2,5,s.level);
+    }},
+  ];
+  // A bridge over a small water, with a roof over its middle. It looks for its own spot.
+  const bridge=()=>{
+    for(let i=0;i<6000;i++){
+      const x=16+r()*(WX-32)|0,z=16+r()*(WZ-32)|0,dir=r()*2|0,a=dir?0:1,b=1-a,w=k=>ground(x+a*k,z+b*k);   // along +x or along +z
+      if(w(0)<SEA||w(0)>SEA+3||w(1)>=SEA)continue;
+      let k=2;while(k<20&&w(k)<SEA)k++;
+      if(k<5||k>18||w(k)>SEA+3||[-1,-2,k+1,k+2].some(q=>w(q)<SEA)||[...Array(k-1).keys()].some(q=>get(x+a*(q+1),SEA,z+b*(q+1))!==WATER))continue;   // real water, not a hole in the ground
+      const L=k+1,x1=x+a*k+b*2,z1=z+b*k+a*2,x0=x-b*2,z0=z-a*2;
+      if(!clearOf(x0,z0,x1,z1,7,STRUCT.home)||x1>WX-10||z1>WZ-10)continue;
+      const s=claim(site(x0,z0,x1,z1,dir?0:3,SEA+1));                      // v goes along the bridge
+      s.pal=palette(region(x,z));s.level=1;
+      const m=L>>1,deck=pick([PLANKS,DARKWOOD,SBRICK]),rail=deck===SBRICK?SBRICK:WOOD;
+      cutTrees(x0,z0,x1,z1);
+      for(let v=0;v<L;v++)for(let u=1;u<4;u++){
+        const foot=v===0||v===L-1||u!==2&&v%4===2;
+        if(foot)s.lay(u,v,deck,5);else{for(let y=1;y<6;y++)s.put(u,y,v,AIR);s.put(u,0,v,deck);}
+        if(u!==2)s.put(u,1,v,Math.abs(v-m)===2?rail:FENCE+1);
+      }
+      for(let u=1;u<4;u+=2)for(const v of [m-2,m+2])s.box(u,1,v,u,3,v,rail);
+      s.box(1,4,m-2,3,4,m+2,s.pal.roof);s.put(2,3,m,CARVED);
+      s.put(1,1,m,rail);s.put(3,1,m,AIR);
+      const at=chest(s,3,1,m,1);
+      steps(s,2,L,deck);const back=s.sub(0,0,4,L-1,2,s.f);steps(back,2,L,deck);
+      return at;
+    }
+    return null;
+  };
+  // --- a village: a road with houses on both sides, a well, a farm and lamps
+  const village=()=>{
+    let s=null,n=int(3,5);
+    for(;n>2&&!s;n--)s=spot(n*11+1,31,{flat:n>3?9:11,near:28,tries:260});
+    if(!s)return;
+    n=(s.w-1)/11;claim(s);cutTrees(s.x0-1,s.z0-1,s.x1+1,s.z1+1);
+    const M=15,way=pick([GRAVEL,GRAVEL,COBBLE,TILES]),road=[];
+    let c=s.g(0,M)-s.f;
+    for(let u=0;u<s.w;u++){                   // the road follows the ground, one step at a time
+      const g=s.g(u,M)-s.f;c=clamp(g,c-1,c+1);road[u]=c;
+      for(let v=M-1;v<=M+1;v++)s.lay(u,v,chance(.12)?s.earth:way,4,c);
+    }
+    const slots=shuffle([...Array(2*n).keys()]),farm=slots.pop(),well=slots.pop(),big=slots[0],boxes=shuffle(slots.slice(1)).slice(0,int(1,2));
+    for(let i=0;i<2*n;i++){
+      const right=i%2,k=i>>1,W=i===farm?11:int(8,10),D=i===farm?11:int(7,10),u0=1+k*11+(i===farm?0:int(0,10-W)),gap=14-D-(chance(.4)?1:0);   // gap: free blocks between the house and the road
+      const at=u1=>{                        // the site of this slot, its front looks at the road. u1: where its door is
+        const q=right?s.sub(u0,M+2+gap,u0+W-1,M+1+gap+D,2,0):s.sub(u0,M-1-gap-D,u0+W-1,M-2-gap,0,0);
+        const u=right?u0+W-1-u1:u0+u1,goal=s.f+road[u];
+        const l=[];for(let v=0;v<q.d;v+=2)for(let x=0;x<q.w;x+=2)l.push(q.g(x,v));l.sort((a,b)=>a-b);
+        q.f=clamp(l[l.length>>1],goal-gap+1,goal+gap-1);
+        q.pal=chance(.65)?s.pal:palette(s.region);q.level=s.level;q.goal=goal;
+        return q;
+      };
+      if(i===farm){
+        const q=at(5);
+        q.floor(0,0,10,10,s.earth===SAND?GRASS:s.earth,5);
+        for(let v=0;v<11;v++)for(let u=0;u<11;u++){
+          const eu=u===0||u===10,ev=v===0||v===10;
+          if(eu||ev){if(u!==5||v!==10)q.put(u,1,v,eu&&ev?WOOD:eu?FENCE+1:FENCE);}
+          else if(v<9&&u!==5){if(u===2||u===8)q.put(u,0,v,WATER);else{q.put(u,0,v,DIRT);if(chance(.6))q.put(u,1,v,RIPE);}}
+        }
+        q.box(3,1,1,3,2,1,FENCE);q.put(3,3,1,THATCH);                       // someone made of straw looks after the plants
+        chest(q,9,1,9,0,[SEED,int(3,6)],[BERRY,int(4,8)]);
+        steps(q,5,11,way,gap,q.goal);
+      }else if(i===well){
+        const q=at(W>>1),a=(W>>1)-1,wall=s.pal.post===WOOD?COBBLE:SBRICK;
+        q.floor(0,0,W-1,D-1,()=>chance(.5)?way:s.earth,6);
+        q.box(a,-4,2,a+2,1,4,wall);q.box(a+1,-3,3,a+1,0,3,WATER);q.put(a+1,1,3,AIR);q.put(a+1,1,4,AIR);
+        for(const [u,v] of [[a,2],[a+2,2],[a,4],[a+2,4]])q.box(u,2,v,u,3,v,FENCE);
+        q.box(a,4,2,a+2,4,4,s.pal.roof);
+        q.put(0,1,D-2,HALF);q.put(1,1,D-2,HALF);q.put(W-1,1,D-2,HEDGE);
+        steps(q,W>>1,D,way,gap,q.goal);
+      }else{
+        const door=int(3,W-4),q=at(door);
+        house(q,{door,goal:1,boxes:boxes.includes(i)?1:0,main:i===big?(u,v)=>place('village',pick(['Quiet village','Empty village','Old village']),q,u,1,v):null});
+        steps(q,door,D-1,way,gap+1,q.goal);
+      }
+    }
+    for(let k=0;k<n;k++)for(const v of [M-2,M+2])if(chance(.6)){              // lamps by the road, not in front of a door
+      const u=k*11,g=s.g(u,v)-s.f;if(Math.abs(g-road[u])>2)continue;
+      s.lay(u,v,s.earth,4,g);for(const y of [1,2])s.put(u,g+y,v,FENCE);s.put(u,g+3,v,LANTERN);
+    }
+  };
+
+  // --- a fort: walls with a way on top, four towers, a gate, a main house and small things in the yard
+  const fort=()=>{
+    let s=null,n=int(10,13);
+    for(;n>8&&!s;n--)s=spot(2*n+1,2*n+1,{flat:7,near:28,tries:220});
+    if(!s)return;
+    claim(s);cutTrees(s.x0-1,s.z0-1,s.x1+1,s.z1+1);
+    const w=s.w,E=w-1,m=w>>1,main=pick([SBRICK,COBBLE,BRICK]),wall=mix([main,.75],[main===BRICK?SBRICK:MOSSY,.25]),H=5,T=int(7,9);
+    s.floor(0,0,E,E,()=>chance(.12)?GRAVEL:s.earth,T+4);
+    const holes=[0,1,2].map(()=>[int(0,2),int(7,w-8)]);                       // where the wall is broken: side, middle
+    for(let k=0;k<3;k++)for(let i=0;i<w;i++){
+      const hit=holes.reduce((a,[q,c])=>q===k?Math.min(a,Math.abs(i-c)):a,9),h=hit<3?1+hit+int(0,1):H;
+      const at=q=>k===0?[q,i]:k===1?[E-q,i]:[i,q];
+      for(let y=1;y<=h;y++)s.put(at(0)[0],y,at(0)[1],wall());
+      if(h===H){if(i%2===0)s.put(at(0)[0],H+1,at(0)[1],main);if(i>3&&i<w-4&&hit>4)s.put(at(1)[0],H-1,at(1)[1],DARKWOOD);}
+    }
+    for(let u=0;u<w;u++){                     // the front with the gate
+      const gate=Math.abs(u-m)<2,q=Math.abs(u-m)<4;
+      for(let y=1;y<=H+(q?2:0);y++)if(!gate||y>3)s.put(u,y,E,wall());
+      if(!q&&u%2===0)s.put(u,H+1,E,main);
+      if(q)s.put(u,H+3,E,u%2===m%2?LANTERN:main);
+      if(u>3&&u<w-4)s.put(u,H-1,E-1,DARKWOOD);
+    }
+    for(const [a,b] of [[0,0],[E-4,0],[0,E-4],[E-4,E-4]]){                     // towers with a ladder. Low door to the yard, high doors to the way on the wall
+      const iu=a?-1:1,iv=b?-1:1,cu=a+2,cv=b+2;
+      for(let v=0;v<5;v++)for(let u=0;u<5;u++){
+        const edge=u===0||u===4||v===0||v===4;
+        for(let y=1;y<=T;y++)s.put(a+u,y,b+v,edge?wall():AIR);
+        s.put(a+u,T,b+v,edge?main:PLANKS);if(edge&&(u+v)%2===0)s.put(a+u,T+1,b+v,main);
+        if(!edge)s.put(a+u,H-1,b+v,PLANKS);
+      }
+      for(let y=1;y<=T;y++)s.put(cu-iu,y,cv-iv,LADDER+(iu>0?0:1));             // the wall is on the outer side
+      for(const y of [1,2]){s.put(cu+2*iu,y,cv,AIR);s.put(cu+2*iu,H-1+y,cv-iv,AIR);s.put(cu-iu,H-1+y,cv+2*iv,AIR);}
+      s.put(cu+iu,H,cv+iv,LANTERN);
+    }
+    for(let i=0;i<4;i++){s.box(5+i,1,E-2,5+i,i+1,E-2,main);}s.put(8,H,E-2,AIR);  // steps from the yard to the way behind the front wall
+    const kw=int(9,Math.min(11,w-12)),kd=int(8,9),ku=m-(kw>>1),keep=s.sub(ku,2,ku+kw-1,1+kd,0,s.f);
+    keep.pal={...s.pal,wall:main,post:POLISHED,floor:DARKWOOD};keep.level=Math.min(2,s.level+1);
+    house(keep,{h:4,goal:1,boxes:1,quiet:true,things:[BOOKS,IRONB,CARVED,FURNACE,LANTERN,WORKBENCH],main:(u,v)=>place('fort',pick(['Old fort','Lost fort','Broken fort']),keep,u,1,v)});
+    const a=keep.xz(2,2),b=keep.xz(kw-3,kd-3);
+    S.rooms.push({x0:Math.min(a[0],b[0]),z0:Math.min(a[1],b[1]),x1:Math.max(a[0],b[0]),z1:Math.max(a[1],b[1]),y:s.f+1,mobs:['boulder','springer'].slice(0,int(1,2))});
+    // the yard
+    const y0=E-6;
+    s.box(m-3,1,y0,m-3,2,y0,FENCE);s.put(m-3,3,y0,HEDGE);s.box(m+3,1,y0,m+3,2,y0,FENCE);s.put(m+3,3,y0,HEDGE);   // something to hit with a sword
+    s.put(m,0,y0-1,COBBLE);s.put(m,1,y0-1,TORCH);
+    for(const [u,v,b] of [[E-5,y0,WOOD],[E-5,y0-1,WOOD],[E-6,y0,GRAVEL]]){s.put(u,1,v,b);if(b===WOOD&&chance(.5))s.put(u,2,v,b);}
+    chest(s,5,1,y0-1,s.level);
+    steps(s,m,w,COBBLE);
+    for(const k of [m-1,m+1]){const g=s.g(k,w);if(g>s.f)s.lay(k,w,COBBLE,3);}
+  };
+
+  // --- a ship wreck in two halves near the shore. The bottom is full of water, the deck is above it.
+  const wreck=()=>{
+    const s=spot(9,int(17,21),{low:SEA-8,high:SEA-3,flat:4,tries:400,near:28,ok:(x,z)=>[[16,0],[-16,0],[0,16],[0,-16]].some(([a,b])=>ground(x+a,z+b)>SEA)});
+    if(!s)return;
+    claim(s);
+    const L=s.d,D=SEA+3-s.f,gap=(L>>1)+int(-1,1),hull=pick([DARKWOOD,PLANKS]),half=v=>v<1?2:v>L-2?0:v>L-6?(L-v)>>1:3,sail=pick([COLOUR,COLOUR+1,CLOTH]);
+    for(let v=0;v<L;v++){
+      const q=half(v),open=v===gap||v===gap+1;
+      for(let u=4-q;u<=4+q;u++){
+        const side=Math.abs(u-4)===q||v===0||q!==half(v+1)&&Math.abs(u-4)>half(v+1);
+        s.lay(u,v,DARKWOOD,1);
+        for(let y=1;y<=D+7;y++)s.put(u,y,v,s.f+y<=SEA?WATER:AIR);
+        if(open){if(chance(.4))s.put(u,1,v,hull);continue;}
+        if(side)for(let y=1;y<=D;y++)s.put(u,y,v,(y+v)%5?hull:WOOD);
+        else if(Math.abs(v-gap)>3||chance(.6)&&Math.abs(v-gap)>2)s.put(u,D,v,hull===PLANKS?DARKWOOD:PLANKS);
+        if(side&&v!==gap-1&&v!==gap+2&&chance(.8))s.put(u,D+1,v,HALF);
+      }
+    }
+    // a cabin at the back, the way in looks at the broken middle
+    s.box(2,D,0,6,D,4,DARKWOOD);
+    for(let v=0;v<5;v++)for(let u=2;u<7;u++){
+      const e=u===2||u===6||v===0||v===4;
+      if(e)for(let y=1;y<4;y++)s.put(u,D+y,v,u===4&&v===4&&y<3?AIR:y===2&&(u===4||v===2)?WINDOW:hull);
+      else for(let y=1;y<4;y++)s.put(u,D+y,v,AIR);
+      s.put(u,D+4,v,DARKWOOD);
+    }
+    s.put(3,D+1,1,BOOKS);s.put(5,D+3,3,TORCH+2);chest(s,5,D+1,1,Math.min(2,s.level+1),[PLANKS,int(8,16)]);
+    s.box(4,D,5,4,D,Math.max(5,gap-1),DARKWOOD);
+    for(let y=1;y<=D;y++)s.put(3,y,5,LADDER+2);s.box(2,1,4,4,D,4,hull);s.box(4,1,4,4,2,4,WATER);            // from the hold up to the deck
+    s.put(3,D+1,5,AIR);
+    // the mast on the other half, with what is left of the sail
+    const mv=Math.min(L-5,gap+4),mh=D+int(5,7);
+    s.box(4,1,mv,4,mh,mv,WOOD);s.box(1,mh-1,mv,7,mh-1,mv,WOOD);
+    for(const u of [1,2,3,5,6,7])for(let y=mh-2,e=mh-1-int(1,4);y>=e&&y>D+1;y--)s.put(u,y,mv,sail);
+    chest(s,4,1,L-4,Math.min(2,s.level+1));
+    place('wreck',pick(['Broken ship','Lost ship','Old wreck']),s,4,1,2);
+  };
+  // --- a dungeon: an old gate on the ground, steps that go round a pillar, then rooms and corridors joined at random
+  const deep=[];                              // boxes in the ground that are taken: [x0,z0,x1,z1,top]
+  const dungeon=()=>{
+    const N=STRUCT.pitch,G=new Map(),rooms=[];
+    let s=null,base=0;
+    for(let t=0;t<6&&rooms.length<5;t++){
+      s=spot(9,9,{low:SEA+3,flat:4,near:28,tries:200});if(!s)return;
+      base=int(5,7);rooms.length=0;G.clear();
+      const cx=s.x0+4,cz=s.z0+4,want=int(...STRUCT.rooms);
+      const fits=(i,j)=>{
+        const x=cx+i*N,z=cz+j*N,q=7;
+        if(x<16||z<16||x>WX-17||z>WZ-17||deep.some(b=>x+q>b[0]&&x-q<b[2]&&z+q>b[1]&&z-q<b[3])||places.some(p=>(p.kind==='room'||p.kind==='lair')&&Math.max(Math.abs((p.gx||p.x)-x),Math.abs((p.gz||p.z)-z))<q+10))return false;
+        for(const a of [-q,0,q])for(const b of [-q,0,q])if(ground(x+a,z+b)<base+13)return false;
+        return true;
+      };
+      const add=(i,j,from)=>{
+        const start=!from,m={i,j,x:cx+i*N,z:cz+j*N,hx:start?4:int(3,5),hz:start?4:int(3,5),y:base+int(0,2),H:start?5:int(4,5),doors:[],from,far:start?0:from.far+1,kids:0,type:start?'start':''};
+        if(from)from.kids++;G.set(i+','+j,m);rooms.push(m);
+      };
+      if(!fits(0,0))continue;
+      add(0,0,null);
+      for(let k=0;k<120&&rooms.length<want;k++){
+        const a=chance(.45)?rooms[rooms.length-1]:pick(rooms),[di,dj]=pick(SIDES),i=a.i+di,j=a.j+dj;
+        if(!G.has(i+','+j)&&fits(i,j))add(i,j,a);
+      }
+    }
+    if(rooms.length<5)return;
+    claim(s);
+    for(const m of rooms)deep.push([m.x-7,m.z-7,m.x+7,m.z+7,m.y+m.H+2]);
+    // the end is the room that is furthest from the way in. The others get their kinds in a random order, but each dungeon has the first four
+    const end=rooms.filter(m=>!m.kids).sort((a,b)=>b.far-a.far)[0];end.type='treasure';end.hx=end.hz=4;end.H=5;
+    const kinds=shuffle(['trap','store','library','prison']).slice(0,Math.max(0,rooms.length-2)).concat(shuffle(['hall','graves','store','trap','hall','prison']));
+    for(const m of rooms)if(!m.type){m.type=kinds.shift();if(m.type==='prison'||m.type==='trap'){m.hx=Math.max(4,m.hx);m.hz=Math.max(4,m.hz);}}
+    const wall=pick([mix([SBRICK,.7],[MOSSY,.2],[COBBLE,.1]),mix([DARKSTONE,.75],[SBRICK,.25]),mix([COBBLE,.6],[MOSSY,.4]),mix([BRICK,.7],[SBRICK,.2],[MOSSY,.1])]),ground2=pick([TILES,POLISHED,SBRICK,DARKWOOD]);
+    const floorOf={treasure:MARBLE,library:DARKWOOD,prison:COBBLE,graves:GRAVEL};
+    for(const m of rooms){
+      const f=floorOf[m.type]||ground2;
+      for(let z=m.z-m.hz-1;z<=m.z+m.hz+1;z++)for(let x=m.x-m.hx-1;x<=m.x+m.hx+1;x++){
+        const edge=Math.abs(x-m.x)>m.hx||Math.abs(z-m.z)>m.hz;
+        for(let y=m.y-1;y<=m.y+m.H+1;y++)put(x,y,z,edge||y<m.y||y>m.y+m.H?wall():y===m.y?f:AIR);
+      }
+    }
+    // corridors: from the wall of one room to the wall of the next, with a step for each block of height
+    const join=(a,b)=>{
+      const alongX=a.j===b.j,sg=alongX?Math.sign(b.x-a.x):Math.sign(b.z-a.z),rad=chance(.35)&&a.type!=='trap'&&b.type!=='trap'?1:0;
+      const room=(m)=>alongX?m.hz:m.hx,o=int(-1,1)*Math.max(0,Math.min(room(a),room(b))-1-rad),c=o+(alongX?a.z:a.x),half=m=>alongX?m.hx:m.hz,mid=m=>alongX?m.x:m.z;
+      const t0=mid(a)+sg*(half(a)+1),t1=mid(b)-sg*(half(b)+1),n=Math.abs(t1-t0)+1,at=(k,l,y,q)=>alongX?put(t0+sg*k,y,c+l,q):put(c+l,y,t0+sg*k,q);
+      let y=a.y;
+      const sideOf=alongX?(sg>0?1:0):(sg>0?3:2);                              // the way this corridor goes, as a side
+      for(let k=0;k<n;k++){
+        const to=b.y>y?y+1:b.y<y?y-1:y,lo=Math.min(y,to),hi=Math.max(y,to);
+        for(let l=-rad-1;l<=rad+1;l++)for(let q=lo-1;q<=hi+5;q++){
+          const inner=Math.abs(l)<=rad,door=k===0||k===n-1;
+          if(!inner||q<lo||q>hi+3){if(!door||q<=lo||q>hi+3)at(k,l,q,wall());continue;}
+          at(k,l,q,q===lo?ground2:q===lo+1&&to!==y?STAIRS+4+(to>y?sideOf:sideOf^1):AIR);
+        }
+        if(n>4&&k===n>>1&&chance(.3))at(k,rad+1,hi+2,LAMP);
+        y=to;
+      }
+      if(!rad&&a.y===b.y&&chance(.35)&&a.type!=='trap'){for(const q of [1,2])at(0,0,a.y+q,DOOR+(alongX?1:0));at(0,0,a.y+3,wall());}
+      const dx=alongX?sg:0,dz=alongX?0:sg;
+      a.doors.push({x:alongX?a.x+sg*a.hx:c,z:alongX?c:a.z+sg*a.hz,dx,dz,rad});b.doors.push({x:alongX?b.x-sg*b.hx:c,z:alongX?c:b.z-sg*b.hz,dx:-dx,dz:-dz,rad});
+    };
+    for(const m of rooms)if(m.from)join(m.from,m);
+    for(const m of rooms)for(const [di,dj] of [[1,0],[0,1]]){                 // some more, so there are ways round. The last room keeps its one way in
+      const q=G.get((m.i+di)+','+(m.j+dj));
+      if(q&&q.from!==m&&m.from!==q&&m!==end&&q!==end&&chance(.4))join(m,q);
+    }
+    for(const m of rooms){
+      const f=site(m.x-m.hx,m.z-m.hz,m.x+m.hx,m.z+m.hz,0,m.y),W=2*m.hx,D=2*m.hz,cu=m.hx,cv=m.hz,H=m.H;
+      const free=(u,v)=>m.doors.every(d=>Math.abs(m.x-m.hx+u-d.x)>d.rad+1||Math.abs(m.z-m.hz+v-d.z)>d.rad+1);
+      const side=[];for(let v=0;v<=D;v++)for(let u=0;u<=W;u++)if((u===0||u===W||v===0||v===D)&&free(u,v))side.push([u,v]);
+      shuffle(side);
+      const next=()=>side.pop()||null,open=()=>{const i=side.findIndex(([u,v])=>!((u===0||u===W)&&(v===0||v===D)));return i<0?null:side.splice(i,1)[0];},lights=n=>{                              // torches on the walls, never over a door
+        for(let i=0;i<n;i++){const c=side.find(([u,v])=>(u===0||u===W)!==(v===0||v===D)&&f.get(u,3,v)===AIR);if(!c)return;const [u,v]=c;side.splice(side.indexOf(c),1);f.put(u,3,v,TORCH+(u===0?1:u===W?2:v===0?3:4));}
+      };
+      const wait=(...mobs)=>S.rooms.push({x0:m.x-m.hx,z0:m.z-m.hz,x1:m.x+m.hx,z1:m.z+m.hz,y:m.y+1,mobs});
+      const put2=(b,n=1)=>{const c=next();if(c)for(let y=1;y<=n;y++)f.put(c[0],y,c[1],b);return c;},box=(l,...t)=>{const c=open();if(c)chest(f,c[0],1,c[1],l,...t);};
+      if(m.type==='start'){lights(3);put2(LANTERN);put2(MOSSY);put2(COBBLE);box(0,[TORCH,int(8,16)]);}
+      else if(m.type==='store'){
+        lights(1);box(1);if(chance(.5))box(1);
+        for(let i=0,n=int(5,9);i<n;i++)put2(pick([WOOD,PLANKS,CARVED,CLOTH,THATCH]),int(1,2));
+        if(chance(.6))wait('springer','springer');
+      }else if(m.type==='library'){
+        f.put(cu,1,cv,CARVED);f.put(cu,2,cv,LANTERN);
+        for(let v=0;v<=D;v++)for(let u=0;u<=W;u++)if(Math.max(Math.abs(u-cu),Math.abs(v-cv))===1)f.put(u,0,v,COLOUR+1);
+        box(2,[GLASS,int(4,8)]);
+        for(const [u,v] of side.splice(0,side.length*.8|0))f.box(u,1,v,u,int(2,3),v,BOOKS);
+        if(chance(.5))wait('shade');
+      }else if(m.type==='prison'){             // a row of cells behind bars, on a side without a door if there is one
+        const q=[[0,-1],[0,1],[-1,0],[1,0]].find(([a,b])=>!m.doors.some(d=>d.dx===a&&d.dz===b));
+        lights(1);
+        if(q){
+          const len=q[0]?D:W,dep=q[0]?W:D,cell=(l,k,y,b)=>{const g=q[0]+q[1]<0?k:dep-k;const u=q[0]?g:l,v=q[0]?l:g;if(free(u,v))f.put(u,y,v,b);};   // l along the wall, k away from it
+          for(let l=0;l<=len;l++){
+            const bar=l%3===2;
+            for(let y=1;y<=3;y++){if(bar)for(let k=0;k<2;k++)cell(l,k,y,SBRICK);if(bar)cell(l,2,y,SBRICK);else if(l%3===0&&l<len)cell(l,2,y,q[0]?FENCE+1:FENCE);}
+          }
+          const l=3*int(0,(len/3|0)-1)+1,g=q[0]+q[1]<0?0:dep;if(q[0])chest(f,g,1,l,2);else chest(f,l,1,g,2);
+        }else box(2);
+        wait(...['boulder','shade','springer'].slice(0,int(1,2)));
+      }else if(m.type==='trap'){               // narrow ways over a pit. Who falls can climb out, but something waits down there
+        const way=new Set(),key=(u,v)=>v*99+u;
+        for(const d of m.doors){let u=d.x-m.x+cu,v=d.z-m.z+cv;way.add(key(u,v));while(u!==cu||v!==cv){if(d.dx?u!==cu:v===cv)u+=Math.sign(cu-u);else v+=Math.sign(cv-v);way.add(key(u,v));}}
+        for(let v=-1;v<=D+1;v++)for(let u=-1;u<=W+1;u++){
+          const edge=u<0||v<0||u>W||v>D;
+          for(let y=-4;y<=(edge?-1:0);y++)f.put(u,y,v,edge?wall():y===-4?wall():way.has(key(u,v))?y===0?ground2:AIR:AIR);
+        }
+        for(const d of m.doors){               // a ladder next to each door
+          const u=d.x-m.x+cu,v=d.z-m.z+cv,l=d.dx?LADDER+(d.dx<0?0:1):LADDER+(d.dz<0?2:3);
+          for(const k of [1,-1]){const a=d.dx?u:u+k,b=d.dx?v+k:v;if(a<0||b<0||a>W||b>D||way.has(key(a,b)))continue;for(let y=-3;y<=0;y++)f.put(a,y,b,l);break;}
+        }
+        const pit=[];for(let v=0;v<=D;v++)for(let u=0;u<=W;u++)if(f.get(u,-3,v)===AIR&&!way.has(key(u,v)))pit.push([u,v]);
+        const c=pick(pit);chest(f,c[0],-3,c[1],2);
+        lights(2);
+        S.rooms.push({x0:m.x-m.hx,z0:m.z-m.hz,x1:m.x+m.hx,z1:m.z+m.hz,y:m.y-3,mobs:['springer','springer'].slice(0,int(1,2))});
+      }else if(m.type==='hall'){
+        for(const a of [-1,1])for(const b of [-1,1])if((m.hx>3&&m.hz>3||a===b)&&free(cu+2*a,cv+2*b))f.box(cu+2*a,1,cv+2*b,cu+2*a,H,cv+2*b,DARKSTONE);
+        f.put(cu,H,cv,chance(.5)?GLOW:LAMP);box(1);put2(MOSSY,2);put2(COBBLE);
+        wait(...shuffle(['boulder','springer','thornbulb','springer']).slice(0,int(2,3)));
+      }else if(m.type==='graves'){
+        for(let v=1;v<D;v+=2)for(const u of [cu-2,cu+2])if(free(u,v)&&chance(.8)){f.put(u,1,v,HALF+1);if(chance(.4))f.put(u,1,v,DARKSTONE);}
+        lights(1);box(2);put2(FLOWERS);wait('shade',...(chance(.5)?['boulder']:[]));
+      }else{                                  // the end: marble, light and the best box
+        const d=m.doors[0],u=cu+d.dx*-2,v=cv+d.dz*-2;
+        for(const [a,b] of [[0,0],[W,0],[0,D],[W,D]])if(free(a,b)){f.box(a,1,b,a,H-1,b,COPPERB);f.put(a,H,b,GLOW);}
+        f.box(u-1,1,v-1,u+1,1,v+1,HALF+1);f.put(u,1,v,MARBLE);
+        box(2);if(chance(.5))box(2);
+        place('dungeon',pick(['Dark cellars','Old stone cellars','Lost halls','Rooms under the hill']),f,u,2,v,{gate:[s.x0+4,s.f+1,s.z0+4]});
+        wait('boulder','springer','shade',...(chance(.5)?['thornbulb']:[]));
+      }
+    }
+    // the way in: a small ruin over a round of steps, half a block up each, that ends at its front
+    const st=rooms[0],F=s.f,K=2*(F-st.y),RING=[[0,1],[1,1],[1,0],[1,-1],[0,-1],[-1,-1],[-1,0],[-1,1]];
+    s.floor(0,0,8,8,()=>chance(.6)?COBBLE:chance(.5)?GRAVEL:s.earth,7);
+    const sx=(u,y,v,b)=>s.put(4+u,y-F,4+v,b);
+    for(let y=st.y+st.H+1;y<=F;y++)for(let v=-2;v<=2;v++)for(let u=-2;u<=2;u++)sx(u,y,v,Math.max(Math.abs(u),Math.abs(v))===2?(u===0||v===0)&&(y-st.y)%6===0&&y<F-1?LAMP:wall():AIR);
+    for(let y=st.y+1;y<=F;y++)sx(0,y,0,wall());
+    for(let k=1;k<=K;k++){const [u,v]=RING[((k-K)%8+8)%8],y=st.y+(k+1>>1);sx(u,y,v,k&1?HALF+1:SBRICK);}
+    for(let v=-2;v<=2;v++)for(let u=-2;u<=2;u++){
+      const e=Math.max(Math.abs(u),Math.abs(v))===2,c=Math.abs(u)===2&&Math.abs(v)===2;if(!e||u===0&&v===2)continue;
+      const h=c?4:v===2?1:int(1,3);for(let y=1;y<=h;y++)sx(u,F+y,v,wall());
+    }
+    if(chance(.7)){for(let v=-2;v<=2;v++)for(let u=-2;u<=2;u++)sx(u,F+5,v,wall());sx(0,F+4,0,LAMP);sx(0,F+6,0,GLOW);}
+    else sx(-2,F+5,2,LANTERN);
+    steps(s,4,9,COBBLE);
+  };
+
+  // --- how many of each, the big ones first because they need the most room
+  const many=n=>Math.max(1,Math.round(n*area));
+  for(let i=many(STRUCT.dungeon);i>0;i--)dungeon();
+  for(let i=many(STRUCT.village);i>0;i--)village();
+  for(let i=many(STRUCT.fort);i>0;i--)fort();
+  for(let i=many(STRUCT.wreck);i>0;i--)wreck();
+  for(let i=many(.7);i>0;i--){const at=bridge();if(at)find('an old bridge',at);}
+  let bag=[];
+  for(let i=many(STRUCT.small);i>0;i--){       // from a shuffled bag, so all kinds come before one comes again
+    if(!bag.length)bag=shuffle([...SMALL]);
+    const k=bag.pop(),s=spot(...k.size(),{flat:k.flat||4});if(!s)continue;
+    if(k.deep&&deep.some(b=>s.x1+4>b[0]&&s.x0-4<b[2]&&s.z1+4>b[1]&&s.z0-4<b[3]&&s.f-k.deep<b[4]))continue;   // a well does not go into a dungeon
+    claim(s);cutTrees(s.x0-1,s.z0-1,s.x1+1,s.z1+1);
+    find(k.n,k.go(s));
+  }
+  [...S.rects,...ends].forEach(tidy);
+  if(typeof landUse==='function')for(const q of [...S.rects,...ends])for(let z=q.z0;z<q.z1+12;z+=12)for(let x=q.x0;x<q.x1+12;x+=12)landUse(Math.min(x,q.x1),Math.min(z,q.z1));     // so no cactus grows in a yard or on a way
+}
+// --- while playing: the chests are filled once, monsters wait in some rooms, small finds are on the compass when they are near
+let strW={filled:false,woken:[],seen:[]},strT=0;
+saveParts.structs={get:()=>strW,set(v){strW=Object.assign({filled:false,woken:[],seen:[]},v);}};
+const strOn=()=>STR.of===places;             // false in a world without structures
+hooks.reset.push(()=>{
+  strT=0;if(!strOn()||strW.filled)return;
+  strW.filled=true;
+  for(const [i,things] of STR.chests)if(world[i]===CHEST)chests.set(i,Array.from({length:27},(_,k)=>things[k]?{id:things[k][0],n:things[k][1]}:null));
+});
+const findFull=q=>{const i=cellOf(q.x,q.y,q.z),c=chests.get(i);return world[i]===CHEST&&c&&c.some(s=>s);};
+hooks.update.push(dt=>{
+  if(!strOn()||(strT-=dt)>0)return;
+  strT=.3;
+  STR.list.forEach((q,i)=>{if(!strW.seen.includes(i)&&Math.hypot(q.x+.5-P.x,q.z+.5-P.z)<8&&Math.abs(q.y-P.y)<10){strW.seen.push(i);say('You found '+q.n,3);popSound();}});
+  if(mode==='build')return;
+  STR.rooms.forEach((q,i)=>{                  // each room wakes up one time, when the player is inside
+    if(strW.woken.includes(i)||P.x<q.x0||P.x>q.x1+1||P.z<q.z0||P.z>q.z1+1||P.y<q.y-.5||P.y>q.y+4.5)return;
+    strW.woken.push(i);
+    const free=[];
+    for(let z=q.z0;z<=q.z1;z++)for(let x=q.x0;x<=q.x1;x++)if(canStand(x,q.y,z)&&!mobHits(MOBK.boulder,x+.5,q.y,z+.5))free.push([x,z,Math.hypot(x+.5-P.x,z+.5-P.z)]);
+    free.sort((a,b)=>b[2]-a[2]);              // as far from the player as the room allows
+    q.mobs.forEach((k,n)=>{const c=free[n*3];if(c&&c[2]>2.5)addMob(k,c[0]+.5,q.y,c[1]+.5).awake=true;});
+    tone(120,70,.6,.2,0,'sawtooth');say('Something wakes up!',2);
+  });
+});
+hooks.hud.push(()=>{                          // a small white sign without a number, only for the nearest find that still has something
+  if(!strOn()||!playing)return;
+  let b=null,bd=STRUCT.show;
+  for(const q of STR.list){const d=Math.hypot(q.x+.5-P.x,q.z+.5-P.z);if(d<bd&&findFull(q)){bd=d;b=q;}}
+  if(!b)return;
+  const a=Math.atan2(b.x+.5-P.x,-(b.z+.5-P.z))-P.yaw,x=Math.atan2(Math.sin(a),Math.cos(a))/1.3*180;
+  if(Math.abs(x)>172)return;
+  compass.save();compass.translate(180+x,38);compass.rotate(Math.PI/4);compass.fillStyle='#dfe8ff';compass.fillRect(-4,-4,8,8);compass.restore();
 });
 
 // ---------- building mode: flying, picking, tools, challenges ----------
@@ -2744,6 +3503,7 @@ hooks.update.push(dt=>{
 const BUILD={fly:11,fast:22,rise:9,double:.3,reach:7,dig:.1,place:.1,
   far:60,side:64,max:40000,                  // box tool: how far it reaches, longest side, most blocks in one go
   undo:100,undoMin:20,undoCells:800000,      // actions to take back. Very big ones push out old ones, but 20 always stay
+  hold:.3,                                   // time before a held right button goes on, so a slow click is still one block
   meshMs:7,pack:20000};                      // ms per frame for drawing big changes again, changed blocks from which the save is packed
 let fly=false,spaceT=-9;                     // spaceT: when SPACE went down last
 const baseOf=b=>isTorch(b)?TORCH:isDoor(b)?DOOR:isLadder(b)?LADDER:isBush(b)?0:isStairs(b)?b-(b-STAIRS)%4:isFence(b)?FENCE:b;   // the block in the bag for each turned form
@@ -2754,7 +3514,7 @@ const GROUPS=[
   ['HALF BLOCKS AND STAIRS',[0,1,2].flatMap(i=>[HALF+i,STAIRS+4*i])],
   ['COLOURS',COLOURS.map((c,i)=>COLOUR+i)],
   ['LIGHT AND GLASS',[TORCH,LANTERN,LAMP,GLOW,GLASS,WINDOW]],
-  ['GARDEN',[GRASS,DIRT,LEAVES,HEDGE,FLOWERS,FENCE]],
+  ['GARDEN',[GRASS,DIRT,LEAVES,SNOWLEAF,HEDGE,FLOWERS,REED,SHROOM,CACTUS,FENCE]],
   ['LAND AND WATER',[SAND,GRAVEL,CLAY,SNOW,ICE,WATER]],
   ['ORE AND METAL',[COAL_ORE,COPPER_ORE,IRON_ORE,CRYSTAL_ORE,COPPERB,IRONB]],
   ['THINGS',[DOOR,LADDER,CHEST,WORKBENCH,FURNACE]],
@@ -2762,7 +3522,7 @@ const GROUPS=[
 function toggleFly(){fly=!fly;spaceT=-9;jumpT=0;say(fly?'FLYING   SPACE - up   C - down   SHIFT - fast':'Flying is off',2);}
 function blockList(){
   const known=new Set(GROUPS.flatMap(g=>g[1])),rest=[];
-  BL.forEach((b,id)=>{if(b&&id!==CORE&&!known.has(id)&&(id<=TORCH||baseOf(id)===id))rest.push(id);});
+  BL.forEach((b,id)=>{if(b&&id!==CORE&&id!==TRAVEL&&!known.has(id)&&(id<=TORCH||baseOf(id)===id))rest.push(id);});
   return [...GROUPS,...(rest.length?[['MORE',rest]]:[])].flatMap(([n,ids])=>{
     const t=document.createElement('p');t.textContent=n;
     return [t,...ids.map(id=>{const d=slotEl({id,n:1});d.dataset.a='all';d.dataset.i=id;return d;})];
@@ -2848,7 +3608,7 @@ hooks.update.push(()=>{
   if(!mouseL&&!mouseR)undoNew=true;
   if(!dirty.size)return;
   const t=performance.now(),d=c=>Math.hypot(c.cx*CS+8-P.x,c.cz*CS+8-P.z);
-  for(const c of [...dirty].sort((a,b)=>d(a)-d(b))){meshChunk(c);dirty.delete(c);if(performance.now()-t>BUILD.meshMs)break;}
+  for(const c of [...dirty].sort((a,b)=>d(a)-d(b))){remesh(c);dirty.delete(c);if(performance.now()-t>BUILD.meshMs)break;}
 });
 // A wall of lamps has hundreds of lights near one chunk. Then one of each 4 x 4 x 4 is enough.
 function fewLights(a){
@@ -2897,10 +3657,10 @@ function boxEdit(lo,n,f,word){
   }
   if(word==='Cleared')for(let z=lo[2]-1;z<=lo[2]+n[2];z++)for(let x=lo[0]-1;x<=lo[0]+n[0];x++)for(let y=lo[1];y<=lo[1]+n[1];y++){   // nothing left to hang or stand on
     const b=get(x,y,z),w=isTorch(b)?b-TORCH:0,[i,j]=w?[[-1,0],[1,0],[0,-1],[0,1]][w-1]:[0,0];
-    if((isTorch(b)||b===FLOWERS||isBush(b))&&get(x+i,w?y:y-1,z+j)===AIR)editBlock(x,y,z,AIR);
+    if((isTorch(b)||isPlant(b)||isBush(b))&&get(x+i,w?y:y-1,z+j)===AIR)editBlock(x,y,z,AIR);
   }
   undoNew=true;W.stat.placed+=k;editDone();
-  say(word+': '+k+' blocks   (Z - undo)',2.5);blockSound(STONE,.35);
+  say(word+': '+k+(k===1?' block':' blocks')+'   (Z - undo)',2.5);blockSound(STONE,.35);
 }
 function boxKey(c){
   if(!boxA||!boxB){say('First mark 2 corners with the mouse',2);return;}
@@ -3080,7 +3840,7 @@ function photo(cells){                       // looks at the building from outsi
   const old={...P},st=[target,tool,dayT,eyeLow],c=document.createElement('canvas'),g=c.getContext('2d');
   P.x=best.e[0];P.y=best.e[1]-EYE;P.z=best.e[2];P.yaw=best.w;P.pitch=-Math.asin(.47);
   target=null;tool='';dayT=.3;eyeLow=0;
-  for(const k of [...dirty]){meshChunk(k);dirty.delete(k);}
+  for(const k of [...dirty]){remesh(k);dirty.delete(k);}
   draw();                                    // the picture must be copied at once, the browser clears it later
   c.width=240;c.height=150;
   const k=Math.min(cv.width/240,cv.height/150);
@@ -3185,14 +3945,14 @@ function useHalf(h){                         // a half block on a half block mak
   return true;
 }
 function useFlowers(h){
-  const s=inv[cur];if(!h||!s||s.id!==FLOWERS)return;
+  const s=inv[cur];if(!h||!s||!isPlant(s.id))return;
   const x=h.x+h.nx,y=h.y+h.ny,z=h.z+h.nz,g=get(x,y-1,z);
-  if(get(x,y,z)!==AIR||!OPAQUE[g]){say('Flowers need a full block to stand on');return true;}
-  if(setBlock(x,y,z,FLOWERS)){useOne(cur);run('placed',x,y,z,FLOWERS);}
+  if(get(x,y,z)!==AIR||!OPAQUE[g]){say('Plants need a full block to stand on');return true;}
+  if(setBlock(x,y,z,s.id)){const b=s.id;useOne(cur);run('placed',x,y,z,b);}
   return true;
 }
 hooks.use.push(useHalf,useFlowers);
-hooks.broke.push((x,y,z)=>{if(get(x,y+1,z)===FLOWERS){setBlock(x,y+1,z,AIR);if(mode!=='build')keep(FLOWERS);}});   // nothing left to stand on
+hooks.broke.push((x,y,z)=>{const b=get(x,y+1,z);if(isPlant(b)){setBlock(x,y+1,z,AIR);if(mode!=='build')keep(b);}});   // nothing left to stand on
 hooks.use.unshift(h=>{                       // they would hang in the air above it
   const s=inv[cur];if(tool||!h||!s||!(isHalf(h.b)||isStairs(h.b))||h.ny<1||s.id!==TORCH&&s.id!==DOOR)return;
   say('It needs a full block to stand on');return true;
@@ -3230,6 +3990,362 @@ for(let id=HALF;id<STAIRS+12;id++){          // pictures for the bar: the real s
 }
 hooks.reset.push(()=>{if(mode==='build'&&!fly)say('Press SPACE two times to fly',6);});
 $('help').innerHTML+='<br>BUILDING WORLD: SPACE SPACE - fly &nbsp; Q - take the block you look at<br>B - box tool: fill, walls, clear, copy &nbsp; Z - undo &nbsp; J - challenges';
+
+// ---------- lands: the big world (gen 2) ----------
+const LAND={size:512,high:96,main:205,isles:4};   // main: the big island and its beaches end about here, the small islands are behind it
+let landTop=new Uint8Array(WX*WZ),landUsed=[],isles=[],travels=[];   // ground height before anything was built, taken spots, small islands {x,z,R,l}, travel stones [x,y,z,name]
+// A calm home land in the middle and five lands around it, one slice each, in another order in every world. So no world misses one.
+// generate() calls landGround, landTrees, landPlaces and landPlants. Everything comes from the seed.
+const COLD=1,DRY=2,SWAMP=3,FOREST=4,MEADOW=5;
+let landMap=new Uint8Array(WX*WZ);           // which land each column is in, 0 = home
+const LANDS=[null,
+  {n:'SNOWY MOUNTAINS',place:'igloo',item:95,animal:'frosnorf'},
+  {n:'DRY LAND',place:'temple',item:96,monster:'sandback'},
+  {n:'SWAMP',place:'stilts',item:97,monster:'bogbulb'},
+  {n:'OLD FOREST',place:'oldtree',item:98,animal:'mossback',monster:'shade'},
+  {n:'FLOWER MEADOW',place:'circle',item:99,animal:'goldhop'},
+];
+// Each land has one thing that is found only there. It works by itself in the bag.
+const CHARMS={boots:95,lucky:96,pearl:97,leaf:98,honey:99},charm={};
+{
+  const pic=(rows,c)=>itemPic(rows,c),tip=t=>t+'. Keep it in your bag, it works by itself';
+  ITEMS[95]={n:'Cloud boots',tip:tip('No fall hurts you'),icon:pic(['..bb....bb..','..bb....bb..','..bb....bb..','..bbb...bbb.','..bbbb..bbbb','.wwwwww.wwww','wwwwwwwwwwww','.www.www.ww.'],{b:'#6fa8e8',w:'#f4f9ff'})};
+  ITEMS[96]={n:'Lucky stone',tip:tip('Ore often gives one more'),icon:pic(['...aaaaaa...','..abbbbbba..','.abbcccbbba.','.abcbbbcbba.','.abcbbbcbba.','.abbcccbbba.','..abbbbbba..','...aaaaaa...'],{a:'#a8741c',b:'#f0c64a',c:'#fff3b8'})};
+  ITEMS[97]={n:'Water pearl',tip:tip('You can dive five times longer'),icon:pic(['...aaaaaa...','..abbbbbba..','.abccbbbbba.','.abccbbbbba.','.abbbbbbbba.','.abbbbbbbba.','..abbbbbba..','...aaaaaa...'],{a:'#1c6f8c',b:'#6fd8e8',c:'#ffffff'})};
+  ITEMS[98]={n:'Swift leaf',tip:tip('You run faster'),icon:pic(['.......aaaa.','.....aabbba.','...aabbcba..','..abbbcbba..','..abbcbba...','..abcbba....','..acaaa.....','.dd.........','dd..........'],{a:'#2f7325',b:'#62bb49',c:'#c8f5a8',d:'#8a5f33'})};
+  ITEMS[99]={n:'Golden honey',tip:tip('You heal twice as fast'),icon:pic(['..wwwwwwww..','...jjjjjj...','..jhhhhhhj..','..jhchhhhj..','..jhchhhhj..','..jhhhhhhj..','..jhhhhhhj..','...jjjjjj...'],{w:'#a8672d',j:'#d9e6ee',h:'#f0a81e',c:'#ffe08a'})};
+  // Creatures of the lands are painted and tuned copies: paint(colour) gives the new colour of each part.
+  const copy=(from,n,o,paint)=>({...MOBK[from],n,...o,body:MOBK[from].body.map(b=>{const c=[...b];c[6]=b[6][0]+b[6][1]+b[6][2]<.45?b[6]:paint(b[6]);return c;})});
+  MOBK.frosnorf=copy('snorf','Frosnorf',{hp:10,col:[.9,.95,1],drop:[[103,2,3,1]]},c=>c.map((v,i)=>.6+v*.35+i*.03));
+  MOBK.goldhop=copy('hopli','Golden hopli',{run:6.2,col:[1,.85,.2],drop:[[101,1,2,1],[104,1,1,.35]]},c=>[1,.55+c[1]*.4,c[2]*.5]);
+  MOBK.sandback=copy('boulder','Sandback',{hp:12,sp:2.4,dmg:4,share:0,col:[.85,.75,.45],drop:[[SAND,2,4,1],[106,1,1,.8]]},c=>[c[0]*.6+.45,c[1]*.6+.36,c[2]*.5+.15]);
+  MOBK.bogbulb=copy('thornbulb','Bogbulb',{hp:9,share:0,col:[.35,.55,.25],drop:[[105,3,5,1],[104,1,1,.5]]},c=>[c[1]*.6+.15,c[0]*.5+.25,c[2]*.4+.1]);
+  Object.assign(LOOT,{
+    igloo:[[95,1],[COPPER_BAR,4],[ICE,12]],temple:[[96,1],[COPPER,6],[GLASS,16]],stilts:[[97,1],[104,3],[CLAY,16]],
+    oldtree:[[98,1],[100,8],[WOOD,16]],isle:[[CRYSTAL,2],[107,2],[IRON_BAR,4]],circle:[[99,1],[107,2],[FLOWERS,8]],
+  });
+  FOODS[SHROOM]=3;
+  for(const [id,sec,snd] of [[CACTUS,.6,S_LEAF],[REED,.05,S_LEAF],[SHROOM,.05,S_LEAF],[SNOWLEAF,.2,S_LEAF]]){HARD[id]=sec;SOUNDS[id]=snd;KINDS[1].digs.push(id);}
+}
+function landGround(hmap,n1,n2,n3){
+  const r=rng(seed^0x2a9d),turn=r(),mix=a=>{for(let i=a.length-1;i>0;i--){const j=r()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]];}return a;};
+  const order=mix([1,2,3,4,5]),kinds=mix([COLD,DRY,FOREST,MEADOW]),X0=WX/2;
+  isles=[[-1,-1],[1,-1],[-1,1],[1,1]].map(([a,b],i)=>({x:X0+a*(180+r()*12)|0,z:X0+b*(180+r()*12)|0,R:32+r()*8,l:kinds[i]}));
+  // caves need three noises for each block. They change slowly, so one of 4 x 4 x 4 is enough and the rest is in between.
+  const G=(WX>>2)+1,H=(WY>>2)+1,grid=[0,1,2].map(()=>new Float32Array(G*G*H)),done=new Uint8Array(G*G),line=[0,1,2].map(()=>new Float32Array(H+1));
+  const corner=(gx,gz)=>{
+    const c=gz*G+gx;if(done[c])return c*H;
+    done[c]=1;const x=gx*4,z=gz*4;
+    for(let i=0,o=c*H;i<H;i++,o++){const y=i*4;grid[0][o]=n1(x*.05,y*.08,z*.05);grid[1][o]=n2(x*.05+31.7,y*.08+11.3,z*.05+73.1);grid[2][o]=n3(x*.035,y*.06+50,z*.035);}
+    return c*H;
+  };
+  for(let z=0;z<WZ;z++)for(let x=0;x<WX;x++){
+    const dx=x-X0,dz=z-X0,R0=Math.hypot(dx,dz),land=1-sm(.6,.95,R0/X0+n2(x*.016,z*.016,3.5)*.25);
+    const e=n1(x*.011,z*.011,.5)*.55+n1(x*.024,z*.024,7.5)*.28+n1(x*.05,z*.05,13.5)*.14+n1(x*.1,z*.1,21.5)*.07;
+    let h=SEA-9+e*4,l=0;
+    if(land>0){
+      const R=R0+n1(x*.04,z*.04,81.5)*14,u=((Math.atan2(dz,dx)/6.28319+turn+n1(x*.02,z*.02,91.5)*.08)%1+1)%1*5,k=Math.min(4,u|0),f=u-k;
+      const s=sm(0,.2,Math.min(f,1-f))*sm(44,66,R),home=SEA+5+e*6;   // s: how strong the land is here, weak at its border
+      l=R<50?0:order[k];
+      let t=home;
+      if(s>0)switch(order[k]){
+        case COLD:t=SEA+9+e*9+40*Math.max(0,1-Math.abs(n3(x*.011,z*.011,5.5))*2.2)*sm(60,110,R);break;
+        case DRY:t=SEA+4+Math.abs(n1(x*.045,z*.02,50.5))*11;break;
+        case SWAMP:t=SEA+.2+n1(x*.07,z*.07,60.5)*3.4;break;
+        case FOREST:t=SEA+7+e*13;break;
+        default:t=SEA+6+e*6;
+      }
+      h+=(home+(t-home)*s-h)*land;
+    }
+    if(R0>LAND.main)for(const i of isles){
+      const q=1-sm(.3,1.05,Math.hypot(x-i.x,z-i.z)/i.R+n2(x*.03,z*.03,33.5)*.3);
+      if(q>0){h+=(SEA+(i.l===COLD?8:5)+e*4-h)*q;l=i.l;}   // gentle shores: everybody can walk up
+    }
+    h=clamp(Math.round(h),2,WY-10);
+    const c=z*WX+x,base=c*WY,sandy=h<=SEA+1||l===DRY||l===SWAMP,rocky=h>SEA+30+e*8;
+    hmap[c]=landTop[c]=h;landMap[c]=l;
+    world[base]=CORE;
+    const caves=h>SEA-5;                     // none under the open sea, nobody would find them
+    if(caves){
+      const gx=x>>2,gz=z>>2,a=(x&3)/4,b=(z&3)/4,p=corner(gx,gz),q=corner(gx+1,gz),v=corner(gx,gz+1),w=corner(gx+1,gz+1);
+      const wp=(1-a)*(1-b),wq=a*(1-b),wv=(1-a)*b,ww=a*b,top=(h>>2)+1;
+      for(let i=0;i<3;i++){const g=grid[i],o=line[i];for(let y=0;y<=top;y++)o[y]=g[p+y]*wp+g[q+y]*wq+g[v+y]*wv+g[w+y]*ww;}
+    }
+    const [A,B,C]=line;
+    for(let y=1;y<=h;y++){
+      let b=STONE;
+      if(sandy){if(y>h-3)b=SAND;}
+      else if(!rocky){if(y===h)b=GRASS;else if(y>h-4)b=DIRT;}
+      if(caves&&y>1&&(!sandy||y<h-5)){
+        const i=y>>2,t=(y&3)/4,a=A[i]+(A[i+1]-A[i])*t,c=B[i]+(B[i+1]-B[i])*t;
+        if(a*a+c*c<.02||y<h-6&&C[i]+(C[i+1]-C[i])*t>.46)b=AIR;
+      }
+      if(l&&b&&y>h-5)b=landBlock(l,y,h,b);
+      world[base+y]=b;
+    }
+    for(let y=h+1;y<=SEA;y++)world[base+y]=WATER;
+    if(l===COLD&&h<SEA&&land>.5&&n2(x*.05,z*.05,70)>-.05)world[base+SEA]=ICE;
+  }
+}
+function landBlock(l,y,h,b){                 // the upper five blocks of a column
+  if(l===COLD)return h<=SEA+1?b:y>h-2?SNOW:b===GRASS?DIRT:b;
+  if(l===DRY)return SAND;
+  if(l===SWAMP)return h<SEA?CLAY:y===h?GRASS:y>h-3?DIRT:CLAY;
+  return b;
+}
+function landTrees(hmap,hash,leaf){
+  const mark=new Uint8Array(WX*WZ),many=[.014,.011,0,.014,.06,.0015];
+  const at=(x,y,z)=>(z*WX+x)*WY+y,snowy=(x,y,z)=>{const i=at(x,y,z);if(y<WY&&world[i]===AIR)world[i]=SNOWLEAF;};
+  for(let z=5;z<WZ-5;z++)for(let x=5;x<WX-5;x++){
+    const h=hmap[z*WX+x],l=landMap[z*WX+x],g=world[at(x,h,z)],k=hash(x,z,2);
+    if(l===FOREST&&g===GRASS&&hash(x,z,5)<.006){for(const [a,b,c] of [[0,1,0],[1,1,0],[0,1,1],[0,2,0]])if(world[at(x+a,h+b,z+c)]===AIR&&hmap[(z+c)*WX+x+a]>=h)world[at(x+a,h+b,z+c)]=MOSSY;continue;}
+    if(g!==GRASS&&!(g===SNOW&&l===COLD)||h<SEA||h>WY-15||hash(x,z,1)>many[l])continue;
+    let near=false;
+    for(let j=-2;j<=2&&!near;j++)for(let i=-2;i<=2;i++)if(mark[(z+j)*WX+x+i]){near=true;break;}
+    if(near)continue;
+    mark[z*WX+x]=1;
+    const ball=(y,q,put)=>{for(let j=-q;j<=q;j++)for(let i=-q;i<=q;i++)if(Math.abs(i)+Math.abs(j)<=q+(q>1?1:0))put(x+i,y,z+j);};
+    let top;
+    if(l===COLD){top=h+7+(k*4|0);[0,1,1,2,1,2,3].forEach((q,i)=>ball(top+1-i,q,snowy));}
+    else if(l===SWAMP){                      // low and wide, with leaves that hang down
+      top=h+4+(k*2|0);ball(top+1,2,leaf);ball(top,3,leaf);
+      for(const [a,b] of [[3,1],[-3,-1],[1,-3],[-1,3]])if(hash(x+a,z+b,6)<.7){leaf(x+a,top-1,z+b);leaf(x+a,top-2,z+b);}
+    }else if(l===FOREST&&hash(x,z,3)<.6){top=h+9+(k*4|0);[1,2,3,3,2].forEach((q,i)=>ball(top+1-i,q,leaf));}
+    else{top=h+5+(k*2|0);[1,1,2,2].forEach((q,i)=>ball(top+1-i,q,leaf));}
+    for(let y=h+1;y<=top;y++)world[at(x,y,z)]=WOOD;
+  }
+}
+function landPlants(hmap,hash){
+  for(let z=3;z<WZ-3;z++)for(let x=3;x<WX-3;x++){
+    const h=hmap[z*WX+x],l=landMap[z*WX+x],i=(z*WX+x)*WY+h,g=world[i],q=hash(x,z,7);
+    if(world[i+1]!==AIR||g!==GRASS&&g!==SAND||Math.hypot(x-home[0],z-home[2])<4)continue;
+    if(l===DRY&&q<.007&&landFree(x,z,12)){for(let y=1;y<3+q*250&&world[i+y]===AIR;y++)world[i+y]=CACTUS;}
+    if(g!==GRASS)continue;
+    if(l===SWAMP&&h<=SEA+1&&q>.8)world[i+1]=REED;
+    else if((l===SWAMP||l===FOREST)&&q<.02)world[i+1]=SHROOM;
+    else if(q<(l===MEADOW?.16:l?0:.012))world[i+1]=FLOWERS;
+  }
+}
+// One big place in each land, and small finds in between. They come after all other places, so the numbers in the list never move.
+let findChests=[];                           // [world index, things] of the chests in the small finds
+function landPlaces({r,put,ground,floor,add,old}){
+  const used=landUsed=[],far=landFree,any=()=>[14+r()*(WX-28)|0,14+r()*(WZ-28)|0];
+  const inland=(x,z)=>Math.hypot(x-WX/2,z-WZ/2)<LAND.main;
+  // the flattest of many tries. ok(x,z) = may it stand here; the wish for space gets smaller until something fits
+  // cuts the trees around a new place, the crowns too, or they would hang in the air
+  const fell=(x,z,q)=>{for(let j=-q-3;j<=q+3;j++)for(let i=-q-3;i<=q+3;i++){const at=(z+j)*WX+x+i,in1=Math.max(Math.abs(i),Math.abs(j))<=q;for(let y=landTop[at]+1;y<WY;y++){const b=world[at*WY+y];if(b===LEAVES||b===SNOWLEAF||in1&&b===WOOD)world[at*WY+y]=AIR;}}};
+  const spot=(R,ok,gaps=[26,18,12,8])=>{
+    for(const gap of gaps){
+      let best=null,bs=99;
+      for(let i=0;i<1500;i++){
+        const [x,z]=any();
+        if(!ok(x,z)||!far(x,z,gap))continue;
+        const g=[[0,0],[R,0],[-R,0],[0,R],[0,-R]].map(([a,b])=>ground(x+a,z+b)),lo=Math.min(...g),hi=Math.max(...g);
+        if(lo<SEA-1||hi>WY-18||hi-lo>=bs)continue;
+        bs=hi-lo;best={x,z,f:Math.max(SEA,[...g].sort((a,b)=>a-b)[2])};
+      }
+      if(best&&(bs<7||gap===gaps[gaps.length-1])){used.push([best.x,best.z]);fell(best.x,best.z,R+1);return best;}
+    }
+    return null;
+  };
+  const square=(s,q,h,b)=>{for(let j=-q;j<=q;j++)for(let i=-q;i<=q;i++)floor(s.x+i,s.z+j,s.f,h,b);};
+  const steps=(x,z,f,b)=>{                   // a way from the door (towards +z) to the ground, up or down one block at a time
+    for(let k=0,y=f;k<28;k++){
+      const g0=ground(x,z+k),g=Math.max(SEA,g0);if(k)y=clamp(g,y-1,y+1);
+      if(k>1&&g===y&&Math.abs(Math.max(SEA,ground(x,z+k+1))-y)<2){if(g0<SEA)put(x,y,z+k,b);return;}   // over water one step more, to climb out of it
+      put(x,y,z+k,b);for(let j=1;j<5;j++)put(x,y+j,z+k,AIR);
+    }
+  };
+  const BUILDS={
+    igloo(s){
+      square(s,4,6,SNOW);
+      for(let j=-4;j<=4;j++)for(let i=-4;i<=4;i++)for(let k=1;k<6;k++){const d=Math.hypot(i,j,k*.9);if(d>2.9&&d<4.1)put(s.x+i,s.f+k,s.z+j,(i+j+k)%5?SNOW:ICE);}
+      for(let j=3;j<5;j++)for(let k=1;k<3;k++)put(s.x,s.f+k,s.z+j,AIR);
+      put(s.x-2,s.f+1,s.z,LANTERN);steps(s.x,s.z+5,s.f,SNOW);
+      add('igloo','Snow house',[s.x,s.z-1],s.f+1,-1);
+    },
+    temple(s){                               // a step pyramid with one room
+      square(s,6,9,SAND);
+      for(let k=0;k<6;k++)for(let j=k-6;j<=6-k;j++)for(let i=k-6;i<=6-k;i++)put(s.x+i,s.f+1+k,s.z+j,Math.abs(i)===6-k&&Math.abs(j)===6-k?BRICK:SAND);
+      for(let j=-2;j<=2;j++)for(let i=-2;i<=2;i++)for(let k=1;k<4;k++)put(s.x+i,s.f+k,s.z+j,AIR);
+      for(let j=3;j<7;j++)for(let k=1;k<3;k++)put(s.x,s.f+k,s.z+j,AIR);
+      put(s.x-2,s.f+1,s.z-2,LANTERN);put(s.x+2,s.f+1,s.z-2,LANTERN);steps(s.x,s.z+7,s.f,SAND);
+      add('temple','Sand temple',[s.x,s.z-1],s.f+1,-1);
+    },
+    stilts(s){                               // stands over the water on four legs
+      const f=s.f=Math.max(s.f,SEA)+3;
+      for(let j=-3;j<=3;j++)for(let i=-3;i<=3;i++){
+        for(let k=1;k<7;k++)put(s.x+i,f+k,s.z+j,AIR);
+        put(s.x+i,f,s.z+j,DARKWOOD);
+        const wall=Math.max(Math.abs(i),Math.abs(j))===2;
+        if(wall)for(let k=1;k<4;k++)put(s.x+i,f+k,s.z+j,k===2&&(i===0||j===0)?WINDOW:DARKWOOD);
+        put(s.x+i,f+4+(Math.max(Math.abs(i),Math.abs(j))<2?1:0),s.z+j,THATCH);
+        if(Math.abs(i)===3&&Math.abs(j)===3)for(let y=f-1;y>1&&!OPAQUE[get(s.x+i,y,s.z+j)];y--)put(s.x+i,y,s.z+j,WOOD);
+      }
+      for(let k=1;k<3;k++)put(s.x,f+k,s.z+2,AIR);
+      steps(s.x,s.z+4,f-1,DARKWOOD);
+      add('stilts','Swamp house',[s.x,s.z-1],f+1,-1);
+    },
+    oldtree(s){                              // steps go round the trunk to a floor in the leaves
+      const ring=[[0,1],[1,1],[1,0],[1,-1],[0,-1],[-1,-1],[-1,0],[-1,1]],f=s.f,top=f+9;
+      square(s,2,12,GRASS);
+      for(let k=0;k<4;k++){const q=[4,5,4,2][k];for(let j=-q;j<=q;j++)for(let i=-q;i<=q;i++)if(i*i+j*j<=q*q+1&&(k>1||Math.max(Math.abs(i),Math.abs(j))>2))put(s.x+i,top+k+(k>1?2:0),s.z+j,LEAVES);}
+      for(let j=-2;j<=2;j++)for(let i=-2;i<=2;i++)put(s.x+i,top,s.z+j,PLANKS);
+      for(let y=f+1;y<=top+4;y++)put(s.x,y,s.z,WOOD);
+      for(let k=1;k<=8;k++){const [a,b]=ring[k%8];put(s.x+a,f+k,s.z+b,PLANKS);if(k>5)put(s.x+a,top,s.z+b,AIR);}
+      put(s.x+2,top+1,s.z+2,LANTERN);
+      add('oldtree','Old tree house',[s.x+2,s.z],top+1,-1);
+    },
+    circle(s){
+      square(s,5,6,GRASS);
+      for(let i=0;i<8;i++){const a=i*.7854,x=s.x+Math.round(Math.cos(a)*4),z=s.z+Math.round(Math.sin(a)*4),h=2+(r()*2|0);for(let k=1;k<=h;k++)put(x,s.f+k,z,r()<.4?MOSSY:STONE);}
+      for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++)put(s.x+i,s.f,s.z+j,MARBLE);
+      steps(s.x+2,s.z+6,s.f,GRASS);
+      add('circle','Stone circle',[s.x,s.z],s.f+1,-1);
+    },
+  };
+  // Travel stones: a click on one brings the player to the next one that was found. The first stands near the start.
+  travels=[];
+  const stone=(x,z,name)=>{
+    const f=Math.max(SEA,ground(x,z));
+    for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++)floor(x+i,z+j,f,3,POLISHED);
+    put(x,f+1,z,TRAVEL);travels.push([x,f+1,z,name]);used.push([x,z]);
+  };
+  stone(Math.floor(home[0])+6,Math.floor(home[2])+3,'HOME');
+  for(let l=1;l<6;l++){
+    const here=(x,z)=>landMap[z*WX+x]===l&&inland(x,z),s=spot(5,here)||spot(5,here,[4,0]);
+    if(s){BUILDS[LANDS[l].place](s);stone(s.x+4,s.z+8,LANDS[l].n);}
+  }
+  isles.forEach((o,i)=>{                     // a small island: a box under a roof, and a stone to get back
+    const s=spot(3,(x,z)=>Math.hypot(x-o.x,z-o.z)<o.R*.5,[26,8,0])||{x:o.x,z:o.z,f:Math.max(SEA+1,ground(o.x,o.z))};
+    square(s,2,5,COBBLE);
+    for(const [a,b] of [[-2,-2],[2,-2],[-2,2],[2,2]])for(let y=1;y<4;y++)put(s.x+a,s.f+y,s.z+b,WOOD);
+    for(let j=-2;j<=2;j++)for(let k=-2;k<=2;k++)put(s.x+k,s.f+4,s.z+j,THATCH);
+    add('isle','Small island',[s.x,s.z],s.f+1,-1);
+    stone(s.x+4,s.z,'ISLAND '+(i+1));
+  });
+  // small finds: they are not on the compass, one just walks into them
+  findChests=[];
+  const chest=landChest;
+  const dry=(x,z)=>ground(x,z)>SEA;
+  for(let i=0;i<8;i++){                      // an old camp: a fire, two seats, a small tent
+    const s=spot(3,dry,[16,10]);if(!s)continue;
+    square(s,2,3,DIRT);
+    put(s.x,s.f,s.z,COBBLE);put(s.x,s.f+1,s.z,TORCH);put(s.x-1,s.f+1,s.z+1,WOOD);put(s.x+1,s.f+1,s.z+1,WOOD);
+    for(let j=-1;j<=1;j++){put(s.x+j,s.f+2,s.z-2,CLOTH);}
+    put(s.x-1,s.f+1,s.z-2,CLOTH);put(s.x+1,s.f+1,s.z-2,CLOTH);
+    chest(s.x,s.f+1,s.z-2,[100,3+(r()*4|0)],[TORCH,6],[i%2?IRON:COPPER,2+(r()*3|0)],[COAL,4]);
+  }
+  for(let i=0;i<5;i++){                      // a well. Something shines at the bottom
+    const s=spot(2,(x,z)=>dry(x,z)&&landMap[z*WX+x]!==SWAMP,[16,10]);if(!s)continue;
+    square(s,1,4,COBBLE);
+    for(let j=-1;j<=1;j++)for(let k=-1;k<=1;k++){
+      if(j||k)for(let y=-6;y<2;y++)put(s.x+k,s.f+y,s.z+j,COBBLE);
+      put(s.x+k,s.f+4,s.z+j,ROOF);
+    }
+    for(let y=-5;y<=0;y++)put(s.x,s.f+y,s.z,WATER);
+    for(const j of [-1,1])for(const y of [2,3])put(s.x+j,s.f+y,s.z,FENCE);
+    put(s.x,s.f-6,s.z,COBBLE);chest(s.x,s.f-5,s.z,[COPPER_BAR,2],[IRON_BAR,1+i%2],[107,1]);
+  }
+  for(let i=0,n=0;i<9000&&n<4;i++){          // a bridge from shore to shore, 5 to 12 blocks of water
+    const [x,z]=any(),a=r()*2|0,b=1-a,w=k=>ground(x+a*k,z+b*k);
+    if(w(0)<SEA||w(0)>SEA+2||w(1)>=SEA||!far(x,z,12))continue;
+    let k=1;while(k<14&&w(k)<SEA)k++;
+    if(k<6||k>13||w(k)>SEA+2)continue;
+    for(let q=0;q<=k;q++)for(let u=-1;u<=1;u++){
+      const X=x+a*q+b*u,Z=z+b*q+a*u;put(X,SEA+1,Z,PLANKS);for(let y=2;y<5;y++)put(X,SEA+y,Z,AIR);
+      if(u&&q%2===0)put(X,SEA+2,Z,a?FENCE+0:FENCE+1);
+    }
+    used.push([x,z]);n++;
+  }
+  for(let i=0,n=0;i<9000&&n<5;i++){          // a small boat that lies on the beach
+    const [x,z]=any(),f=ground(x,z);
+    if(f<SEA||f>SEA+1||!far(x,z,12)||![[14,0],[-14,0],[0,14],[0,-14]].some(([a,b])=>ground(clamp(x+a,0,WX-1),clamp(z+b,0,WZ-1))<SEA-3))continue;
+    for(let j=-2;j<=2;j++)for(let u=-1;u<=1;u++){
+      const end=Math.abs(j)===2;if(end&&u)continue;
+      for(let y=1;y<5;y++)put(x+u,f+y,z+j,AIR);
+      put(x+u,f+1,z+j,u||end?PLANKS:DARKWOOD);if(u||end)put(x+u,f+2,z+j,HALF);
+    }
+    chest(x,f+2,z-1,[102,2],[LADDER,6],[n?GLASS:IRON_BAR,n?12:2]);used.push([x,z]);n++;
+  }
+  if(typeof buildStructures==='function')buildStructures(rng(seed^0x57a7));   // more buildings, made in their own section
+}
+// For everything that is built in the big world: free(x,z,gap) = nothing taken is nearer than gap, landUse = this spot is taken now.
+const landFree=(x,z,gap)=>places.every(p=>Math.hypot(p.x-x,p.z-z)>gap&&(!p.lx||Math.hypot(p.lx-x,p.lz-z)>gap))&&landUsed.every(([a,b])=>Math.hypot(a-x,b-z)>gap)&&Math.hypot(home[0]-x,home[2]-z)>Math.max(gap,18);
+const landUse=(x,z)=>{landUsed.push([x,z]);};
+const landChest=(x,y,z,...things)=>{const i=cellOf(x,y,z);world[i]=CHEST;findChests.push([i,things]);};
+const regionAt=(x,z)=>landTop[z*WX+x]<SEA?'sea':['home','snow','dry','swamp','forest','meadow'][landMap[z*WX+x]];
+const landHere=(x,z)=>gen>1&&x>=0&&z>=0&&x<WX&&z<WZ?LANDS[landMap[z*WX+x]]:null;
+const landAnimal=(x,z)=>(landHere(x,z)||{}).animal,landMonster=(x,z)=>(landHere(x,z)||{}).monster;
+let landT=0;
+hooks.reset.push(()=>{
+  landT=0;for(const k in CHARMS)charm[k]=false;
+  if(gen<2||W.filled)return;
+  W.filled=true;                             // a chest gets its things only once in the life of a world
+  for(const [i,things] of findChests)chests.set(i,Array.from({length:27},(_,k)=>things[k]?{id:things[k][0],n:things[k][1]}:null));
+});
+hooks.update.push(dt=>{
+  if((landT-=dt)>0)return;
+  landT=.4;
+  for(const k in CHARMS)charm[k]=mode!=='build'&&inv.some(s=>s&&s.id===CHARMS[k]);
+  const l=gen>1?landMap[Math.floor(P.z)*WX+Math.floor(P.x)]:0;
+  const near=gen>1?travels.findIndex(t=>Math.hypot(t[0]-P.x,t[2]-P.z)<7&&Math.abs(t[1]-P.y)<6):-1;
+  if(near>=0&&!W.trav.includes(near)){W.trav.push(near);if(near)say('You found a travel stone! Click it to travel',5);}
+  if(wasSail&&gen>1&&!places.some((p,i)=>p.kind==='isle'&&W.known.includes(i))){   // the first trip shows where to go
+    const q=places.map((p,i)=>[p.kind==='isle'?Math.hypot(p.x-P.x,p.z-P.z):1e9,i]).sort((a,b)=>a[0]-b[0])[0];
+    W.known.push(q[1]);say('You sail! A small island is on the compass now. Follow the ?',5);
+  }
+  const i0=gen>1?isles.findIndex(i=>Math.hypot(i.x-P.x,i.z-P.z)<i.R):-1;
+  if(i0>=0&&P.ground&&P.y>SEA)W.isle|=1<<i0;
+  if(!l||W.lands.includes(l)||P.y<SEA-2||Math.hypot(P.x-WX/2,P.z-WZ/2)>LAND.main)return;
+  W.lands.push(l);                           // the first visit puts the special place of this land on the compass
+  const i=places.findIndex(p=>p.kind===LANDS[l].place);if(i>=0&&!W.known.includes(i))W.known.push(i);
+  banner(LANDS[l].n,mode==='build'?'':'Hidden here: the '+itemName(LANDS[l].item)+'. Follow the ? on the compass',5);
+});
+hooks.broke.push((x,y,z,b)=>{if(charm.lucky&&ORE[b]&&dropOf(b)&&Math.random()<.5)keep(dropOf(b));});
+GOALS.splice(GOALS.findIndex(g=>g.id==='iron'),0,{id:'lands',t:'Visit all five lands',tip:'Snow, sand, swamp, forest and flowers. Each hides something',need:5,at:()=>W.lands.length,gift:[[107,3],[IRON_BAR,6]],gen:2});
+GOALS.splice(GOALS.findIndex(g=>g.id==='lands')+1,0,{id:'isle',t:'Sail to a small island',tip:'Make a Boat and hold it in your hand in the water',need:1,at:()=>W.isle?1:0,gift:[[GLASS,16],[107,1]],gen:2});
+
+// --- the boat: no getting in and out. Who holds it in the water, sails ---
+ITEMS[BOAT]={n:'Boat',tip:'Hold it in your hand in the water and you sail, fast',icon:itemPic(['.....aa.....','.....abb....','.....abbb...','.....abbbb..','.....aa.....','wwwwwwwwwwww','.wccccccccw.','..wwwwwwww..'],{a:'#6b4522',b:'#f4f0e0',w:'#a8672d',c:'#c98a4a'})};
+addRecipes([[BOAT,1,[PLANKS,6,STICK,2],0]]);
+const isWet=y=>get(Math.floor(P.x),Math.floor(y),Math.floor(P.z))===WATER;
+function sailing(){return !fly&&inv[cur]&&inv[cur].id===BOAT&&isWet(P.y-.35);}
+function sail(dt,x,z){
+  const sp=(keys.ShiftLeft||keys.ShiftRight?14:10)*Math.min(1,Math.hypot(x,z)),k=Math.min(1,dt*2.5);
+  P.vx+=(x*sp-P.vx)*k;P.vz+=(z*sp-P.vz)*k;
+  let y=Math.floor(P.y-.35);while(isWet(y+1))y++;            // the top water block
+  P.vy=clamp((y+.75-P.y)*7,-3,5);
+  if(P.wall)P.vy=6.5;                        // up the shore
+}
+hooks.draw.push(()=>{
+  if(!wasSail)return;
+  const at=(a,b,y,w,h,d,c)=>{const s=Math.sin(P.yaw),k=Math.cos(P.yaw);drawBox(P.x+a*k+b*s,P.y+y,P.z+a*s-b*k,w,h,d,P.yaw,c);};
+  at(0,.2,-.1,1,.12,2,[.55,.34,.16]);
+  for(const a of [-.5,.5])at(a,.2,0,.12,.3,2,[.68,.43,.2]);
+  for(const b of [-.8,1.2])at(0,b,0,1,.32,.12,[.68,.43,.2]);
+});
+
+// --- travel stones ---
+HARD[TRAVEL]=2;
+const noDigLand=noDig;noDig=b=>b===TRAVEL&&mode!=='build'?'This stone is very old. It helps you travel':noDigLand(b);
+const stoneAt=i=>get(...travels[i])===TRAVEL;
+hooks.use.unshift(h=>{
+  if(!h||h.b!==TRAVEL||gen<2)return;
+  const i=travels.findIndex(t=>t[0]===h.x&&t[1]===h.y&&t[2]===h.z);
+  if(i<0)return;
+  useT=.6;                                   // or a long click would jump two times
+  if(finalT>=0){say('Not now! The light needs you');return true;}
+  if(!W.trav.includes(i))W.trav.push(i);
+  const on=travels.map((t,k)=>k).filter(k=>mode==='build'||W.trav.includes(k)).filter(stoneAt),to=on[(on.indexOf(i)+1)%on.length];
+  if(to===i||to===undefined){say('Find one more travel stone. One stands near each big place',4);return true;}
+  const [x,y,z,name]=travels[to],p=[[0,1],[1,0],[-1,0],[0,-1]].find(([a,b])=>!hits(x+a+.5,y,z+b+.5));
+  if(!p){say('Something is in the way there');return true;}
+  P.x=x+p[0]+.5;P.y=y;P.z=z+p[1]+.5;P.vx=P.vy=P.vz=0;LIFE.fallY=y;
+  P.yaw=Math.atan2(-p[0],p[1]);P.pitch=-.5;  // looks at the stone, one more click goes on
+  tone(520,1040,.25,.15);say(name+(on.length>2?'. Click again to go on':''),4);
+  return true;
+});
 
 // ---------- input ----------
 const menu=$('menu');
@@ -3402,7 +4518,7 @@ const WORDS=[
   [/Choose a block with 1-9, then the right button/,'Tap a block in the bar, then tap the ground'],
   [/Look at it and use the right button/,'Walk up to it and tap it'],[/\(right button\)/,'(tap the ground)'],
   [/hold F\b/i,'press SLEEP'],[/press SLEEP - SLEEP/,'PRESS SLEEP'],[/RIGHT BUTTON - /,'TAP IT - '],
-  [/right button/i,'a tap'],[/left button/i,'your finger'],[/Click to/,'Tap to'],[/SHIFT \+ click/,'hold'],
+  [/right button/i,'a tap'],[/left button/i,'your finger'],[/Click to/,'Tap to'],[/Click (it|again)/,'Tap $1'],[/SHIFT \+ click/,'hold'],
 ];
 function fingerText(n){
   if(n.nodeType!==3){n.childNodes.forEach(fingerText);return;}
@@ -3694,13 +4810,14 @@ function frame(now){
 // o = a save to go on with, or null for a new world of mode m
 function startWorld(o,m){
   ready=false;
+  gen=o?o.gen||1:GEN;                        // an old save has no number and keeps its island
   seed=o?o.seed:(Math.random()*2147483647)|0;mode=o?o.mode:m;
+  setSize(gen>1?LAND.size:256,gen>1?LAND.high:64);
   generate();changes.clear();
   if(o)for(let i=0;i<o.ch.length;i+=2){world[o.ch[i]]=o.ch[i+1];changes.set(o.ch[i],o.ch[i+1]);}
   if(o&&o.runs)unpackChanges(o.runs);
   for(let z=0;z<WZ;z++)for(let x=0;x<WX;x++)colTop(x,z);
   findTorches();
-  for(const c of chunks)meshChunk(c);
   P.vx=P.vy=P.vz=0;target=digAt=null;
   if(o){[P.x,P.y,P.z,P.yaw,P.pitch]=o.p;dayT=o.dayT;cur=o.cur;inv=o.inv;for(let i=0;i<WY&&hits(P.x,P.y,P.z);i++)P.y++;}   // an old save may stand where a new hall is
   else{
@@ -3723,7 +4840,7 @@ function start(){
   $('play').style.display=$('other').style.display='';
 }
 // small handle for testing from the browser console
-window.G={P,world,get,chunks,hits,setPlaying,get seed(){return seed;},get dayT(){return dayT;},set dayT(v){dayT=v;},keys:()=>keys};
+window.G={P,get world(){return world;},get,chunks,hits,setPlaying,get seed(){return seed;},get dayT(){return dayT;},set dayT(v){dayT=v;},keys:()=>keys};
 requestAnimationFrame(frame);
 setTimeout(start,30);
 </script>

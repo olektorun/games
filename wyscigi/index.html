@@ -252,6 +252,62 @@ const TRACKS=[
  ['DESERT MARATHON','A long track. Many left turns',THEMES.pustynia,1.05,1,6],
  ['NIGHT MARATHON','The longest and the hardest',THEMES.miasto,1.1,3,7]]
   .forEach(([name,desc,theme,diff,a,b])=>TRACKS.push({name,desc,theme,diff,parts:[...TRACKS[a].parts,...TRACKS[b].parts]}));
+// ---------- things on the road: ramps, boost pads, oil and water ----------
+// the types come one after another along the lap; tracks that are not here stay clean
+const THINGS={DESERT:['ramp','boost'],'NIGHT CITY':['oil','boost'],COAST:['water','ramp','boost'],CANYON:['ramp','oil'],
+  'AUTUMN PARK':['water','boost'],VOLCANO:['ramp','boost','oil'],MOON:['ramp','boost'],'CANDY TOWN':['boost','oil'],
+  'DESERT MARATHON':['ramp','oil','boost'],'NIGHT MARATHON':['boost','oil','ramp']};
+const SLIPSEEN=[90,60,30], SLIPCURVE=3, THINGCURVE=3.2;   // oil and water: in sight from these distances (segments), no sharper curve before; the curve limit for the others
+const THINGLEN=5, THINGW=.27;   // length in segments, half of the width
+const THINGIMG={
+  ramp:{w:1150,img:spr(46,12,x=>{
+    R(x,'#742',0,0,46,12); for(let i=0;i<6;i++)R(x,i%2?'#fff':'#e33',i*8-1,0,8,5); R(x,'#a63',0,5,46,2);
+    for(let i=0;i<3;i++){R(x,'#fd3',9+i*12,8,4,4);R(x,'#fd3',10+i*12,7,2,1);}
+  })},
+  boost:{w:300,img:spr(10,18,x=>{R(x,'#567',4,8,2,10);R(x,'#0ff',3,0,4,3);R(x,'#0ff',1,3,8,3);R(x,'#fff',4,1,2,6);})},
+  oil:{w:450,img:spr(12,14,x=>{for(let r=0;r<10;r++)R(x,'#e22',5-(r>>1),r,2+(r>>1)*2,1);for(let r=3;r<9;r++)R(x,'#fff',6-(r>>1),r,(r>>1)*2,1);R(x,'#111',5,4,2,3);R(x,'#111',5,8,2,1);R(x,'#555',5,10,2,4);})},
+  warn:{w:900,img:spr(28,26,x=>{
+    R(x,'#555',13,16,2,10);
+    for(let r=0;r<18;r++)R(x,'#e22',13-(r*.75|0),r,2+(r*.75|0)*2,1);
+    for(let r=5;r<16;r++)R(x,'#fff',15-(r*.75|0),r,(r*.75|0)*2-2,1);
+    R(x,'#111',13,6,2,6);R(x,'#111',13,13,2,2);
+  })},
+};
+THINGIMG.water=THINGIMG.oil;
+const PAINT={ramp:['#c84','#a63'],boost:['#0cf','#06a'],oil:['#111','#1c1c24'],water:['#39c','#5be']};
+// can a driver see the road at segment i from `far` segments before?
+function seen(i,far){
+  const n=segs.length, at=k=>segs[(i-far+k+n)%n].p1.y, eye=at(0)+CAMH, y=at(far)+100;
+  for(let k=1;k<far;k++)if(at(k)>lerp(eye,y,k/far))return false;
+  return true;
+}
+function placeThings(t){
+  const list=THINGS[t.name]; if(!list)return;
+  const n=segs.length; let k=0, from=170;   // not in the crowd right after the start
+  while(from<n-110){
+    let type, ok=-1;
+    // take the next type of the list, or another one when it does not fit here
+    for(let m=0;m<list.length&&ok<0;m++){
+      type=list[(k+m)%list.length];
+      for(let i=from;i<Math.min(from+130,n-110)&&ok<0;i++){
+        const bad=type==='oil'||type==='water';
+        let c=0; for(let j=i-(bad?45:25);j<i+(type==='ramp'?55:15);j++)c=Math.max(c,Math.abs(segs[j].curve));
+        if(c<=(bad?SLIPCURVE:THINGCURVE)&&(bad?SLIPSEEN:[60]).every(f=>seen(i,f))&&!segs.slice(i-25,i+20).some(q=>q.pick))ok=i;
+      }
+    }
+    if(ok>=0){
+      let o=LANES[(ok>>3)%3];
+      // before a curve the car drifts to the outside, so oil and water lie on the inside: easy to miss
+      if(type==='oil'||type==='water'){let c=0;for(let j=ok-45;j<ok+5;j++)c+=segs[j].curve;if(Math.abs(c)>10)o=c>0?.7:-.7;}
+      segs[ok].thing={type,o};
+      for(let j=0;j<THINGLEN;j++)segs[ok+j].paint={type,o,j};
+      // a sign next to the road, long before the slippery place
+      if(type==='oil'||type==='water')segs[ok-40].sprites.push({s:THINGIMG.warn,o:o>0?1.3:-1.3});
+      from=ok+150;
+    }else from+=60;
+    k++;
+  }
+}
 let segs=[], TL=0, tr=null;
 const lastY=()=>segs.length?segs[segs.length-1].p2.y:0;
 function addSeg(curve,y){
@@ -280,6 +336,7 @@ function build(t,idx){
     }
   // nitro bottles on the road; t = race time when the bottle comes back after a pick-up
   for(let i=200;i<n-20;i+=450)segs[i].pick={o:[-.6,0,.6][rnd()*3|0],t:0};
+  placeThings(t);
   t.segs=segs; t.TL=n*SEG;
 
   // minimap: walk the road from above, then spread the small gap at the end over the whole lap
@@ -424,7 +481,7 @@ function cupRace(){
   const c=CUPS[csel];
   if(!carOpen(sel)){note='Choose a car that you own';return;}
   setTrack(Math.max(0,TRACKS.findIndex(t=>t.name===c.tracks[cupRun(c).race])));
-  page=''; inCup=true; start();
+  page=''; inCup=true; mode=RACE; start();
 }
 function cupPoints(){
   const c=CUPS[csel], run=cupRun(c), dist=x=>x.lap*TL+x.z;
@@ -627,6 +684,7 @@ function start(){
   }
   cars.forEach((c,i)=>{c.st=STYLES[i%STYLES.length];c.rank=i/(RIVALS-1);});
   careerStart();
+  startMode();
 }
 function resetPicks(){for(const s of segs)if(s.pick)s.pick.t=0;}
 function toMenu(){state='menu';cars=[];pos=0;nitroOn=false;resetPicks();}
@@ -659,8 +717,10 @@ function act(code){
     if(code==='ArrowRight'||code==='KeyD')sel=(sel+1)%CARS.length;
     if(code==='ArrowUp'||code==='KeyW')setTrack((tsel+1)%N);       // up = next level
     if(code==='ArrowDown'||code==='KeyS')setTrack((tsel+N-1)%N);
+    if(code==='KeyG')mode=(mode+1)%MODES.length;
     if(go)start();
   }else if(code==='Escape')toMenu();
+  else if(state==='over'&&go&&overT<=0)start();   // a late SPACE for nitro must not start again
   else if(state==='finish'&&go){
     if(place===1)setTrack((tsel+1)%N);   // win = next level, else try again
     start();
@@ -680,11 +740,13 @@ const onExit=(fx,fy)=>fx<.2&&fy<.1;
 function tap(fx,fy){
   const x=fx*960, y=fy*600;
   if(careerTap(x,y))return;
+  if(state==='menu'&&x<310&&y<122)return act('KeyG');
   if(state==='menu'){
     if(y>366&&y<430)act(x<480?'ArrowDown':'ArrowUp');
     else act(x<320?'ArrowLeft':x>640?'ArrowRight':'Enter');
   }else if(onExit(fx,fy))act('Escape');
   else if(state==='finish')act('Enter');
+  else if(state==='over')act('Enter');
 }
 function touch(e,down){
   e.preventDefault(); tL=tR=tGas=0; touchUsed=true;
@@ -893,6 +955,7 @@ function rivalsApart(){
   for(let i=0;i<cars.length;i++)for(let j=i+1;j<cars.length;j++){
     let a=cars[i], b=cars[j], d=gap(a.z,b.z);
     if(d<0){[a,b]=[b,a];d=-d;}          // b is in front
+    if(a.drive||b.drive||a.jh>0||b.jh>0)continue;   // police and traffic do this alone; no contact in the air
     const lat=Math.abs(a.o-b.o);
     if(d>=CARLEN||lat>=CARWID)continue;
     if((CARWID-lat)*ROAD<CARLEN-d){
@@ -910,7 +973,7 @@ function playerApart(){
   const my=(pos+PZ)%TL;
   for(const c of cars){
     const d=gap(my,c.z), lat=Math.abs(px-c.o);
-    if(Math.abs(d)>=CARLEN||lat>=CARWID)continue;
+    if(jumpH>0||c.jh>0||Math.abs(d)>=CARLEN||lat>=CARWID)continue;
     if((CARWID-lat)*ROAD<CARLEN-Math.abs(d))c.o+=(CARWID-lat)*(c.o>=px?1:-1);
     else{c.z+=d>=0?CARLEN-d:-CARLEN-d;if(c.z>=TL){c.z-=TL;c.lap++;}if(c.z<0){c.z+=TL;c.lap--;}}
   }
@@ -941,7 +1004,7 @@ function gapHud(){
 }
 function feelHud(){
   if(state==='menu'||state==='finish')return;
-  if(state==='race')gapHud();
+  if(state==='race'&&mode!==POLICE)gapHud();   // police cars and traffic are not a race
   if(FS.drift)T('DRIFT '+Math.round(FS.charge),480,180,34,FS.charge>=DRIFT_MIN?'#3cf':'#fff');
   else if(FS.msgT>0)T(FS.msg,480,180,34,FS.msgCol);
   if(FS.slip>.3)T('SLIPSTREAM',480,220,22,'#dff');
@@ -997,6 +1060,7 @@ function update(dt){
 
   const myZ=(pos+PZ)%TL;
   for(const c of cars){
+    if(c.drive){c.drive(c,dt);continue;}   // cars of the other modes drive in their own way
     let target=rivalTarget(c,dt);
     // a slower car ahead in my lane: change lane, and hold back while it is close
     for(const o of cars){
@@ -1018,6 +1082,7 @@ function update(dt){
   // (done after everybody moved, so the picture never shows two cars inside each other)
   for(const c of cars){
     const dz=gap(myZ,c.z), lat=Math.abs(px-c.o);   // dz + = the rival is ahead of me
+    if(jumpH>150||c.jh>150){c.pdz=dz;continue;}   // one of us is in the air
     // very fast car: it was behind the rival last frame and is in front now, so it went through
     const through=lat<CARWID&&c.pdz>0&&c.pdz<1500&&dz<=0;
     const ahead=through||dz>0;
@@ -1055,15 +1120,443 @@ function update(dt){
     }
   }
   trafficBonus(dt,racing,(pos+PZ)%TL,sp);
+  modeUpdate(dt,racing);
   playerApart();
-  if(racing){
+  if(racing&&!over){
     time+=dt; place=getPlace();
-    if(lap>=LAPS){
-      state='finish';
-      const b=best[tsel]; newRec=!b||time<b.time;
-      if(newRec){best[tsel]={time,car:car.name};try{localStorage.setItem('racing-records-2',JSON.stringify(best));}catch(e){}}
-      raceDone(b);
+    if(lap>=LAPS&&mode<=GHOST)endRace({place,win:place===1});
+  }
+}
+
+// ---------- game modes ----------
+const RACE=0, GHOST=1, OUT=2, POLICE=3;
+const MODES=[
+  {name:'RACE',desc:'3 laps, 9 rivals'},
+  {name:'TIME TRIAL',desc:'Race your own best run'},
+  {name:'ELIMINATION',desc:'Every 20 s the last car is out'},
+  {name:'POLICE ESCAPE',desc:'Drive as far as you can'},
+];
+let mode=RACE, overT=0, over=null, msg='', msgT=0;
+const myMax=()=>car.max;   // top speed of my car
+const myDist=()=>lap*TL+pos;
+function modeMsg(t,s){msg=t;msgT=s||1.6;}
+function modeBeep(f,len,vol){
+  if(!ac||mute)return;
+  const o=ac.createOscillator(), v=ac.createGain(), t=ac.currentTime;
+  o.type='square'; o.frequency.value=f;
+  v.gain.setValueAtTime(vol||.05,t); v.gain.exponentialRampToValueAtTime(.001,t+len);
+  o.connect(v); v.connect(ac.destination); o.start(t); o.stop(t+len);
+}
+// The storage can be full or blocked. Then things are only remembered until the page closes.
+const modeStore={};
+function loadMode(key){
+  if(!(key in modeStore)){modeStore[key]=null;try{modeStore[key]=JSON.parse(localStorage.getItem(key));}catch(e){}}
+  return modeStore[key];
+}
+function saveMode(key,v){modeStore[key]=v;try{localStorage.setItem(key,JSON.stringify(v));}catch(e){}}
+
+// best results of the other modes: {mode number:{track number:result}}
+const BESTKEY='racing-modes-1';
+function loadModeBest(){
+  const m=loadMode(BESTKEY), ok=m&&typeof m==='object'?m:{};
+  for(let i=OUT;i<MODES.length;i++)if(!ok[i]||typeof ok[i]!=='object')ok[i]={};
+  return ok;
+}
+
+const KMPAY=80, GHOSTPAY=200, OUTPAY=500;   // money for a km in the police mode, for a beaten ghost, extra for winning an elimination
+// Every race of every mode ends here.
+function endRace(r){
+  Object.assign(r,{mode,track:tsel,time,dist:myDist()});
+  state=mode===RACE?'finish':'over'; over=r; overT=1; newRec=false;
+  if(mode===RACE){
+    const b=best[tsel]; newRec=!b||time<b.time;
+    if(newRec){best[tsel]={time,car:car.name};try{localStorage.setItem('racing-records-2',JSON.stringify(best));}catch(e){}}
+    raceDone(b);
+  }
+  if(mode===OUT){
+    const m=loadModeBest(), b=m[OUT][tsel]; newRec=!b||r.place<b;
+    if(newRec){m[OUT][tsel]=r.place;saveMode(BESTKEY,m);}
+  }
+  if(mode===POLICE){
+    const m=loadModeBest(), b=m[POLICE][tsel]; r.old=b; newRec=!b||r.dist>b;
+    if(newRec){m[POLICE][tsel]=Math.round(r.dist);saveMode(BESTKEY,m);}
+  }
+  if(mode===GHOST){
+    r.old=ghost&&ghost.t; newRec=!ghost||time<ghost.t;
+    if(newRec)saveMode(ghostKey(),{t:time,c:sel,d:ghostRec});
+  }
+  // money for the other modes (the race pays in raceDone)
+  if(mode===OUT)payRace(r.place,r.win?OUTPAY:0);
+  if(mode===POLICE)payRace(0,Math.round(r.dist/180000*KMPAY/10)*10);
+  if(mode===GHOST&&r.old&&newRec)payRace(0,GHOSTPAY);
+}
+function startMode(){
+  msgT=0; over=null; resetRoad();
+  if(mode===GHOST){cars=[];place=1;ghostRec=[];ghostLast=0;ghost=loadGhost();}
+  if(mode===OUT){
+    outT=OUTTIME+10;   // more time at first, everybody starts in front of me
+    for(const c of cars)c.top*=OUTPACE-(tr.diff-1)*OUTEASE;
+  }
+  if(mode===POLICE)startPolice();
+}
+
+// ---- time trial: a ghost of my best run ----
+// d = flat list of steps, one pair every GT seconds: distance since the last one (in tens), side position (in hundredths)
+const GT=.2;
+let ghost=null, ghostRec=[], ghostLast=0;
+const ghostKey=()=>'racing-ghost-'+tsel;
+function loadGhost(){
+  const g0=loadMode(ghostKey());
+  if(!g0||!(g0.t>0)||!Array.isArray(g0.d)||g0.d.length<4||!g0.d.every(Number.isFinite))return null;
+  const z=[],x=[]; let sum=0;
+  for(let i=0;i+1<g0.d.length;i+=2){sum+=g0.d[i];z.push(sum*10);x.push(g0.d[i+1]/100);}
+  return {t:g0.t,z,x,img:(CARS[g0.c]||CARS[0]).imgs[1]};
+}
+function ghostTick(){
+  // 10 minutes is enough, so a parked car cannot fill the storage
+  if(time<ghostRec.length/2*GT||ghostRec.length>=6000)return;
+  const d=Math.round(myDist()/10); ghostRec.push(d-ghostLast,Math.round(px*100)); ghostLast=d;
+}
+// where the ghost is now, or null when it has finished
+function ghostPos(){
+  const f=time/GT, i=Math.floor(f);
+  if(!ghost||i+1>=ghost.z.length)return null;
+  return {z:lerp(ghost.z[i],ghost.z[i+1],f-i),x:lerp(ghost.x[i],ghost.x[i+1],f-i)};
+}
+// seconds behind (+) or ahead (-) of the ghost at this place on the track
+function ghostDiff(){
+  const d=myDist(), i=ghost.z.findIndex(z=>z>d);
+  if(i<0)return time-ghost.t;
+  return i?time-(i-1+(d-ghost.z[i-1])/(ghost.z[i]-ghost.z[i-1]))*GT:0;
+}
+
+// ---- elimination: the last car is out, again and again ----
+const OUTTIME=20;      // seconds between two eliminations (the first one has 10 more)
+const OUTPACE=.94;       // speed of the rivals in this mode (1 = as in the race)
+const OUTEASE=.5;      // on a hard track (diff) they are this much slower, or nobody could win there
+let outT=0;
+const carsLeft=()=>cars.filter(c=>!c.out).length+1;
+// a car that is out brakes and leaves the road
+function outDrive(c,dt){
+  c.speed=Math.max(0,c.speed-5000*dt); c.o+=(c.side*1.7-c.o)*Math.min(1,dt*1.5);
+  c.z=(c.z+c.speed*dt)%TL;
+}
+function outTick(dt){
+  const was=Math.ceil(outT); outT-=dt;
+  if(outT>0){if(outT<3&&Math.ceil(outT)<was)modeBeep(600,.12);return;}
+  outT+=OUTTIME; place=getPlace();
+  if(place>=carsLeft())return endRace({place,win:false});
+  const run=cars.filter(c=>!c.out);
+  const l=run.reduce((a,c)=>c.lap*TL+c.z<a.lap*TL+a.z?c:a);
+  l.out=true; l.lap=-99; l.side=l.o<0?-1:1; l.drive=outDrive;   // lap -99: never counted as in front of me
+  modeBeep(180,.4);
+  if(run.length===1)return endRace({place:1,win:true});
+  modeMsg(run.length===2?'FINAL DUEL!':run.length+' CARS LEFT');
+}
+
+// ---- police escape ----
+// heat = the level, it grows with time: more and faster police cars, more traffic, road blocks
+let heat=1, copT=0, blockT=0, bust=0, copN=0, health=100, speedWas=0, trafGap=0;
+const COPS=[1,2,2,3,4,4,5];  // police cars that hunt me, for each level
+const LEVELTIME=25;          // seconds for each level
+const COPTOP=1.04, COPTOPUP=.03, COPTOPMAX=1.32;   // top speed of the police (1 = my car), more for each level, the most
+const TRAFFIC=4200;          // speed of the slow cars
+const TRAFGAP=10000, TRAFGAPDOWN=800, TRAFGAPMIN=3500;   // road between two slow cars, less for each level, the least
+const SEEN=28000;            // new slow cars start so far ahead
+const LOST=9000, LOSTTIME=2.5;   // a police car so far behind for so many seconds gives up
+const HITMIN=.1;            // a crash that takes this part of my top speed breaks my car
+const HITHURT=6, COPHURT=20; // damage for losing all my speed: on a slow car or a tree, on a police car
+const RAMHURT=7;             // damage when the police hit me from behind (+1 for each level)
+const REPAIR=4;              // a crashed or lost police car repairs my car
+const BUSTFREE=15;           // seconds at the start when nobody can catch me: one early crash must not end the run
+const BUSTSPEED=.4, BUSTTIME=2.6;   // slower than this near the police for so many seconds = caught
+const BLOCKLEVEL=3, BLOCKTIME=20;    // road blocks from this level, one in so many seconds
+const BLOCKSEEN=[100,80,60,40,20];   // a road block must be in sight from all these distances (segments), never behind a hill
+const copBody={body:'#eee',dark:'#234',type:'police'};
+const COPIMG=[0,1].map(k=>spr(40,24,x=>{
+  x.drawImage(carSprite(copBody,0),0,0);
+  R(x,k?'#fff':'#22f',13,0,7,3); R(x,k?'#f22':'#fff',21,0,7,3);   // the lights blink
+}));
+const TRAFIMG=['van','truck','mini','std'].map((t,i)=>{
+  const [body,dark]=[['#c96','#864'],['#58a','#246'],['#7b5','#352'],['#999','#555']][i];
+  return {col:'#999',img:carSprite({body,dark,type:t},0)};
+});
+const meZ=()=>(pos+PZ)%TL;
+const repair=n=>{health=Math.min(100,health+n);};
+const cops=()=>cars.filter(c=>c.cop&&!c.parked);
+function addCar(d,o,sp,drive,more){   // d = how far ahead of me (- = behind)
+  const c=Object.assign({z:(meZ()+d+TL)%TL,o,base:o,speed:sp,top:sp||9000,lap:0,ph:0,pdz:d,drive},more);
+  cars.push(c); return c;
+}
+function startPolice(){cars=[];place=1;heat=1;copT=3;blockT=20;bust=0;copN=0;health=100;speedWas=0;trafGap=0;}
+function moveOn(c,dt){
+  c.o+=clamp(c.base-c.o,-1.6*dt,1.6*dt); c.z=(c.z+c.speed*dt+TL)%TL;
+}
+// All traffic has the same speed, so the gaps between the cars never close
+function trafficDrive(c,dt){
+  c.speed+=clamp(TRAFFIC-c.speed,-3000*dt,3000*dt); c.base=c.lane; moveOn(c,dt);
+}
+// a parked car that was hit slides off the road, so I am not stuck behind it
+function parkedDrive(c,dt){
+  if(c.speed>200&&!c.hit){c.hit=true;c.side=c.o<px?-1:1;}
+  if(c.hit)c.o+=c.side*dt*1.3;
+  c.speed=Math.max(0,c.speed-9000*dt); c.z=(c.z+c.speed*dt)%TL;
+}
+function wreck(c){
+  if(c.wreck)return;
+  c.wreck=2.5; c.side=c.o<px?-1:1; copT=Math.max(copT,4);
+  repair(REPAIR); modeMsg('POLICE CAR CRASHED!'); modeBeep(90,.3,.1);
+}
+function copDrive(c,dt){
+  c.img=COPIMG[frame>>3&1]; c.col=frame&8?'#f33':'#49f';
+  const d=gap(meZ(),c.z), max=myMax(), sp=speed/max;
+  if(c.wreck){
+    c.wreck-=dt; c.speed=Math.max(0,c.speed-9000*dt); c.o+=c.side*dt*1.1;   // it leaves the road and does not block it
+    c.z=(c.z+c.speed*dt)%TL; if(c.wreck<=0)c.gone=true; return;
+  }
+  const fast=max*Math.min(COPTOPMAX,COPTOP+heat*COPTOPUP);   // slower than my nitro, so I can get away
+  let target;
+  if(c.cool>0)c.cool-=dt;
+  if(c.role==='block'&&!(c.cool>0)){
+    if(d<1500){   // go past me on the free side, then stand in my way
+      target=Math.max(speed*1.12,max*.5); c.base=px>0?px-.6:px+.6;
+      if(d>CARLEN)c.base=c.o;
+    }else{
+      target=Math.max(speed*(d<2600?.8:.65),max*.5); c.base+=clamp(px-c.base,-.9*dt,.9*dt);
+      c.hold+=dt; if(c.hold>4){c.hold=0;c.cool=5;}   // then it lets me go for a while
     }
+  }else if(c.role==='side'&&!(c.cool>0)&&d>-1800){
+    target=speed-d*1.5;
+    const s=c.o<px?-1:1;
+    if(Math.abs(d)<450){c.base=px+s*.1;c.hold+=dt;}else c.base=px+s*.5;   // push me off the road
+    if(c.hold>2){c.hold=0;c.cool=4;}
+  }else{
+    // behind me: come close, then ram
+    const ram=c.role==='ram'&&!(c.cool>0);
+    // (in front of me by mistake: let me pass, never stop there)
+    c.base=ram&&d<0?px:px+(c.o<px?-.5:.5);
+    target=d>0?Math.max(speed-3500,max*.35):speed+(clamp((-d-(ram?0:1500))*1.2,ram?1500:-2500,9000));
+  }
+  target=Math.min(target,d<-1500?fast:Math.max(fast,max*1.1))*(1-Math.abs(findSeg(c.z).curve)*.008);
+  // traffic ahead: steer round it, but not every police car makes it
+  for(const o of cars){
+    if(o===c||o.wreck)continue;
+    const e=gap(c.z,o.z), lat=c.o-o.o;
+    if(o.cop&&!o.parked){
+      if(Math.abs(e)<CARLEN*1.3&&Math.abs(lat)<.34){c.base+=(lat>=0?1:-1)*.35;if(e>0)target=Math.min(target,o.speed*.96);}
+    }else{
+      if(e>0&&e<c.look&&Math.abs(lat)<.4)c.base=o.o+(lat>=0?.45:-.45)*(Math.abs(o.o)>.5&&lat*o.o>0?-1:1);
+      if(Math.abs(e)<CARLEN&&Math.abs(lat)<CARWID&&c.speed-o.speed>2500){o.speed=Math.min(9000,o.speed+3000);return wreck(c);}
+    }
+  }
+  c.base=clamp(c.base,-.95,.95);
+  c.speed=Math.max(0,c.speed+clamp(target-c.speed,-7000*dt,(4500+2500*(1-sp))*dt));
+  moveOn(c,dt);
+  // it hits me from behind: my car gets a kick to the side
+  if(c.role==='ram'&&!(c.cool>0)&&d<0&&d>-CARLEN*1.15&&Math.abs(c.o-px)<CARWID){px+=(px>=c.o?1:-1)*.12;c.cool=2.5;health-=RAMHURT+heat;}
+  // far behind for some time = it gives up
+  c.lost=d<-LOST?c.lost+dt:0;
+  if(c.lost>LOSTTIME){c.gone=true;copT=Math.max(copT,4);repair(REPAIR);modeMsg(cops().length>1?'ONE IS GONE!':'YOU LOST THEM!');}
+}
+function policeTick(dt){
+  const my=meZ();
+  const h2=1+Math.floor(time/LEVELTIME);
+  if(h2>heat){heat=h2;modeMsg('LEVEL '+heat+(heat===BLOCKLEVEL?' - ROAD BLOCKS!':''));modeBeep(500,.3);}
+  const run=cops().filter(c=>!c.wreck);
+  copT-=dt;
+  if(copT<=0&&run.length<COPS[Math.min(heat,COPS.length)-1]){
+    addCar(-5000,[-.5,.5][copN&1],Math.max(speed,myMax()*.5),copDrive,
+      {cop:true,role:['ram','block','side'][copN%3],cool:0,hold:0,lost:0,look:1500+copN*37%5*350,col:'#49f',img:COPIMG[0]});
+    copN++; copT=run.length?1.5:2.5;
+    if(!run.length)modeMsg('POLICE!');
+  }
+  // slow traffic: one car at a time and always far from the last one, so there is a way through
+  const tra=cars.filter(c=>c.lane!==undefined), far=Math.max(0,...cars.map(c=>c.cop&&!c.parked?0:gap(my,c.z)));
+  if(tra.length<9&&far<SEEN-trafGap){
+    const lane=LANES[rnd()*3|0];
+    trafGap=Math.max(TRAFGAPMIN,TRAFGAP-heat*TRAFGAPDOWN)*(.7+.6*rnd());
+    addCar(SEEN,lane,TRAFFIC,trafficDrive,{lane,...TRAFIMG[rnd()*4|0]});
+  }
+  blockT-=dt;
+  const spot=Math.floor((my+SEEN+4000)/SEG)%segs.length;
+  if(heat>=BLOCKLEVEL&&blockT<=0&&speed>myMax()*.5&&BLOCKSEEN.every(f=>seen(spot,f))){
+    // two parked police cars, one free lane. No traffic near them
+    blockT=BLOCKTIME; const free=rnd()*3|0;
+    for(const c of cars)if(c.lane!==undefined&&gap(my,c.z)>13000)c.gone=true;
+    LANES.forEach((o,i)=>{if(i!==free)addCar(SEEN+4000,o,0,parkedDrive,{cop:true,parked:true,col:'#49f',img:COPIMG[i&1]});});
+    modeMsg('ROAD BLOCK! GO '+['LEFT','MIDDLE','RIGHT'][free],2.2);
+  }
+  for(const c of cars){
+    if(c.parked)c.img=COPIMG[frame>>3&1];
+    if((c.lane!==undefined||c.parked)&&gap(my,c.z)<-6000)c.gone=true;
+  }
+  cars=cars.filter(c=>!c.gone);
+  // standing still with police next to me = caught
+  const near=run.some(c=>Math.abs(gap(my,c.z))<2000);
+  bust=clamp(bust+(near&&time>BUSTFREE&&speed<myMax()*BUSTSPEED?dt/BUSTTIME:-dt/3),0,1);
+  if(near&&frame%24===0)modeBeep(frame%48?620:820,.18,.02);
+  // a big sudden loss of speed = a crash. It breaks my car, a crashed or lost police car repairs it a little
+  const drop=(speedWas-speed)/myMax(); speedWas=speed;
+  if(drop>HITMIN)health-=drop*(cars.some(c=>c.cop&&Math.abs(gap(my,c.z))<CARLEN*1.5&&Math.abs(px-c.o)<CARWID*1.5)?COPHURT:HITHURT);
+  if(bust>=1||health<=0)endRace({place:1,win:false});
+}
+const km=d=>(d/180000).toFixed(2)+' km';
+
+// ---- ramps, boost pads, oil and water: what they do ----
+let jumpH=0, jumpV=0, jumpT=0, slipT=0, slipDir=1, pxWas=0, segWas=0;
+const gravity=()=>tr.name==='MOON'?2600:4200;
+const FLY=.21;      // part of the speed that goes up on a ramp
+function resetRoad(){jumpH=jumpV=jumpT=slipT=0;pxWas=px;segWas=Math.floor((pos+PZ)/SEG);}
+// runs over all segments passed in this frame and calls f for a thing in my lane
+function passed(a,b,o,f){
+  const n=segs.length; let d=((b-a)%n+n)%n; if(d>n/2)return;   // pushed back a little
+  for(let i=1;i<=d;i++){const t=segs[(a+i)%n].thing;if(t&&Math.abs(o-t.o)<THINGW+.1)f(t);}
+}
+function myThing(t){
+  const max=myMax();
+  if(t.type==='ramp'&&speed>max*.35){jumpV=Math.min(speed,max*1.3)*FLY;jumpH=1;jumpT=0;modeBeep(300,.15);}
+  if(t.type==='boost'){speed=Math.max(speed,max*1.35);modeMsg('BOOST!',.6);modeBeep(700,.25);}
+  if((t.type==='oil'||t.type==='water')&&speed>max*.3){
+    slipT=t.type==='oil'?.9:.6; slipDir=steer||(px>t.o?1:-1); speed*=t.type==='oil'?.94:.86; modeBeep(140,.25);
+  }
+}
+function rivalThing(c,t){
+  if(t.type==='ramp'&&c.speed>5000){c.jv=c.speed*FLY;c.jh=1;}
+  if(t.type==='boost')c.speed=Math.max(c.speed,c.top*1.25);
+  if(t.type==='oil'||t.type==='water'){
+    if(c.cop&&t.type==='oil')return wreck(c);
+    c.speed*=.75; c.slip=.6;
+  }
+}
+function land(){
+  jumpH=jumpV=0; if(shake<=0)shake=.15; modeBeep(80,.15,.1);
+  // on the roof of another car: bounce off it
+  const c=cars.find(c=>!(c.jh>0)&&Math.abs(gap(meZ(),c.z))<CARLEN&&Math.abs(px-c.o)<CARWID);
+  if(c){jumpH=1;jumpV=1300;c.speed*=.7;modeMsg('STOMP!',.8);if(c.cop&&!c.parked)wreck(c);}
+  else if(jumpT>.5)modeMsg('JUMP '+jumpT.toFixed(1)+' s',1);
+}
+function roadUpdate(dt,racing){
+  const now=Math.floor(meZ()/SEG)%segs.length;
+  if(racing&&jumpH<=0)passed(segWas,now,px,myThing);
+  segWas=now;
+  if(jumpH>0){
+    // in the air the wheels do nothing: only a little steering
+    px=pxWas+(px-pxWas)*.35;
+    jumpT+=dt; jumpV-=gravity()*dt; jumpH+=jumpV*dt;
+    if(jumpH<=0)land();
+  }else if(slipT>0){
+    slipT-=dt; px=clamp(pxWas+(px-pxWas)*.3+slipDir*.75*dt,-2.5,2.5); steer=frame%10<5?-1:1;
+  }
+  pxWas=px;
+  for(const c of cars){
+    const s=Math.floor(c.z/SEG)%segs.length;
+    if(c.sw===undefined)c.sw=s;
+    if(c.lane===undefined&&!c.parked&&!c.out&&!c.wreck&&!(c.jh>0))passed(c.sw,s,c.o,t=>rivalThing(c,t));
+    c.sw=s;
+    if(c.jh>0){c.jv-=gravity()*dt;c.jh=Math.max(0,c.jh+c.jv*dt);}
+    if(c.slip>0){c.slip-=dt;c.o+=Math.sin(frame*.5)*.02;}
+    // most rivals see the oil and change lane, some do not
+    if(!c.drive&&c.ph%1<.75)for(let k=6;k<18;k++){
+      const t=segs[(s+k)%segs.length].thing;
+      if(t&&(t.type==='oil'||t.type==='water')&&Math.abs(t.o-c.base)<.4)pickLane(c,t.o);
+    }
+  }
+}
+
+function modeUpdate(dt,racing){
+  roadUpdate(dt,racing);
+  if(msgT>0)msgT-=dt;
+  if(overT>0)overT-=dt;
+  if(racing&&mode===GHOST)ghostTick();
+  if(racing&&mode===OUT)outTick(dt);
+  if(racing&&mode===POLICE)policeTick(dt);
+}
+// extra things on segment s, called while the road is drawn from far to near
+function paintRow(s,cx,w,y){
+  const p=s.paint, c=PAINT[p.type];
+  // oil and water are round, the others are straight
+  const k=p.type==='oil'||p.type==='water'?[.6,.9,1,.9,.6][p.j]:1, hw=w*THINGW*k;
+  R(g,c[p.type==='ramp'||p.type==='boost'?p.j%2:0],Math.round(cx+w*p.o-hw),y,Math.round(hw*2),1);
+  if(p.type==='oil'||p.type==='water')R(g,c[1],Math.round(cx+w*p.o-hw*.4),y,Math.round(hw*.6),1);
+}
+function drawExtras(s){
+  if(s.thing){
+    const t=s.thing, d=THINGIMG[t.type];
+    for(const o of t.type==='ramp'?[0]:[-THINGW-.05,THINGW+.05])
+      drawSprite(d.img,d.w,s.p1.sc,s.p1.sx+s.p1.sc*(t.o+o)*ROAD*W/2,s.p1.sy,s.clip);
+  }
+  if(mode===GHOST&&state!=='menu'){
+    const p=ghostPos(), z=p&&(p.z+PZ)%TL;
+    if(p&&findSeg(z)===s){
+      const t=(z%SEG)/SEG, sc=lerp(s.p1.sc,s.p2.sc,t);
+      g.globalAlpha=.45;
+      drawSprite(ghost.img,CARW,sc,lerp(s.p1.sx,s.p2.sx,t)+sc*p.x*ROAD*W/2,lerp(s.p1.sy,s.p2.sy,t),s.clip);
+      g.globalAlpha=1;
+    }
+  }
+}
+function modeBest(){
+  if(mode===RACE)return '';
+  if(mode===GHOST){const b=loadGhost();return b?'Best '+fmt(b.t):'No ghost yet';}
+  const b=loadModeBest()[mode][tsel];
+  if(mode===OUT)return b?'Best place '+b:'Not played yet';
+  return b?'Best '+km(b):'Not played yet';
+}
+// a value box in the status bar, over the one that the normal race shows
+function modeBox(i,name,val,col){
+  const x=8+i*158;
+  box(x,516,150,72); T(name,x+75,540,16,'#8ac'); T(val,x+75,576,26,col||'#fd4');
+}
+function hudMode(){
+  if(state==='menu'){
+    box(10,10,300,112);
+    T(touchUsed?'TAP: GAME MODE':'G: GAME MODE',160,36,16,'#8ac');
+    T(MODES[mode].name,160,66,26,'#fd4'); T(MODES[mode].desc,160,90,14,'#fff'); T(modeBest(),160,111,14,'#3cf');
+    return;
+  }
+  if(mode===GHOST){
+    const d=ghost?ghostDiff():0;
+    modeBox(2,'GHOST',ghost?(d>0?'+':'')+d.toFixed(1):'-',d>0?'#f66':'#6f6');
+  }
+  if(mode===OUT){
+    const n=carsLeft(), last=state==='race'&&place>=n, hot=last&&(outT>6||frame%20<10);
+    modeBox(1,'NEXT OUT',Math.max(0,Math.ceil(outT))+' s',outT<6?'#f66':'');
+    modeBox(2,'PLACE',place+'/'+n,last?'#f66':'');
+    if(hot)T('YOU ARE LAST!',480,130,30,'#f66');
+  }
+  if(mode===POLICE){
+    modeBox(1,'LEVEL',heat); modeBox(4,'CAR',Math.max(0,Math.ceil(health))+'%',health<35?'#f66':'#6f6'); modeBox(2,'DISTANCE',km(myDist()));
+    // police cars behind me: I cannot see them on the road, so show in which lane they come
+    if(state==='race')for(const c of cops()){
+      const d=gap(meZ(),c.z); if(d>-200||d<-LOST||c.wreck)continue;
+      const k=1+d/LOST, x=480+clamp(c.o-px,-1.2,1.2)*330;
+      T('▲',x,498,16+30*k,frame>>3&1?'#f33':'#49f');
+    }
+    if(bust>0&&state==='race'){
+      T('GET AWAY!',480,130,30,'#f66'); R(h,'#000',377,142,206,18); R(h,'#e22',380,145,200*bust,12);
+    }
+  }
+  if(msgT>0&&state==='race')T(msg,480,180,40,'#fd4');
+  if(state==='over'){
+    R(h,'rgba(0,0,0,.6)',0,0,960,504);
+    let title='FINISH!', a='', b='';
+    if(mode===GHOST){
+      title=over.old&&newRec?'GHOST BEATEN!':'FINISH!';
+      a='Time '+fmt(time);
+      b=over.old?'Old best '+fmt(over.old):'Your ghost is saved. Now beat it!';
+    }
+    if(mode===OUT){
+      title=over.win?'LAST ONE LEFT!':'YOU ARE OUT!';
+      a='Place '+over.place+' of '+(RIVALS+1);
+      b=over.win?'Nobody could beat you':'The last car is out every '+OUTTIME+' s';
+    }
+    if(mode===POLICE){
+      title=health<=0?'CAR WRECKED!':'BUSTED!'; a=km(over.dist)+'   Level '+heat;
+      b=over.old?'Best '+km(Math.max(over.old,over.dist)):'Use nitro to lose the police';
+    }
+    T(title,480,170,title.length>12?64:80,'#fd4'); T(a,480,245,40,'#fff'); T(b,480,290,26,'#fff');
+    if(newRec)T('NEW RECORD!',480,330,24,'#fd4');
+    T('ENTER - again',480,385,24,'#8ac'); T('ESC - menu',480,418,24,'#8ac');
   }
 }
 
@@ -1084,7 +1577,7 @@ function render(){
   const bx=-(((skyOff%320)+320)%320)|0; g.drawImage(th.bg,bx,0); g.drawImage(th.bg,bx+320,0);
 
   const base=findSeg(pos), bp=(pos%SEG)/SEG, ps=findSeg(pos+PZ), pp=((pos+PZ)%SEG)/SEG;
-  const py=lerp(ps.p1.y,ps.p2.y,pp);
+  const py=lerp(ps.p1.y,ps.p2.y,pp)+(state==='menu'?0:jumpH*.6);   // the camera goes up with a jump
 
   let maxy=VH, x=0, dx=-base.curve*bp;
   for(let i=0;i<DRAW;i++){
@@ -1103,6 +1596,7 @@ function render(){
       R(g,rumble,Math.round(cx-w*1.12),y,Math.round(w*2.24),1);
       R(g,rd,Math.round(cx-w),y,Math.round(w*2),1);
       if(!d&&!s.finish){const lw=Math.max(1,Math.round(w*.03));R(g,'#ddd',Math.round(cx-w/3),y,lw,1);R(g,'#ddd',Math.round(cx+w/3),y,lw,1);}
+      if(s.paint)paintRow(s,cx,w,y);
     }
     maxy=yt;
   }
@@ -1112,15 +1606,17 @@ function render(){
     if(s.p1.cz>DEPTH){
       for(const o of s.sprites)drawSprite(o.s.img,o.s.w,s.p1.sc,s.p1.sx+s.p1.sc*o.o*ROAD*W/2,s.p1.sy,s.clip);
       if(s.pick&&time>=s.pick.t)drawSprite(S.nitro.img,S.nitro.w,s.p1.sc,s.p1.sx+s.p1.sc*s.pick.o*ROAD*W/2,s.p1.sy,s.clip);
+      drawExtras(s);
       for(const c of cars){
         if(findSeg(c.z)!==s)continue;
         const t=(c.z%SEG)/SEG, sc=lerp(s.p1.sc,s.p2.sc,t);
-        drawSprite(c.img,CARW,sc,lerp(s.p1.sx,s.p2.sx,t)+sc*c.o*ROAD*W/2,lerp(s.p1.sy,s.p2.sy,t),s.clip);
-        rivalFx(c,sc,lerp(s.p1.sx,s.p2.sx,t)+sc*c.o*ROAD*W/2,lerp(s.p1.sy,s.p2.sy,t),s.clip);
+        drawSprite(c.img,CARW,sc,lerp(s.p1.sx,s.p2.sx,t)+sc*c.o*ROAD*W/2,lerp(s.p1.sy,s.p2.sy,t)-sc*(c.jh||0)*VH/2,s.clip);
+        rivalFx(c,sc,lerp(s.p1.sx,s.p2.sx,t)+sc*c.o*ROAD*W/2,lerp(s.p1.sy,s.p2.sy,t)-sc*(c.jh||0)*VH/2,s.clip);
       }
     }
     if(s===ps&&state!=='menu'){
-      const bounce=speed>500&&frame%6<3?1:0;
+      const bounce=jumpH>0?-Math.round(jumpH*.04):speed>500&&frame%6<3?1:0;
+      if(jumpH>0){const sw=Math.round(60-jumpH*.02);R(g,'rgba(0,0,0,.35)',(W-sw)/2,VH-5,sw,3);}   // shadow on the road
       const sh=shake>0?(frame%4<2?2:-2):0;   // the car shakes after a hit
       drawSprite(driftImg()||car.imgs[steer+1],CARW,DEPTH/PZ,W/2+sh,VH-2+bounce,VH+9);
       feelDraw(bounce);
@@ -1142,7 +1638,7 @@ function T(t,x,y,size,col,align){
   h.fillStyle='#000'; h.fillText(t,x+3,y+3); h.fillStyle=col; h.fillText(t,x,y);
 }
 function box(x,y,w,hh){R(h,'#4a6a8a',x,y,w,hh);R(h,'#0b1520',x+3,y+3,w-6,hh-6);}
-const fmt=t=>Math.floor(t/60)+':'+(t%60<10?'0':'')+(t%60).toFixed(1);
+const fmt=t=>{t=Math.round(t*10)/10;return Math.floor(t/60)+':'+(t%60).toFixed(1).padStart(4,'0');};   // round first, or 9.98 becomes 010.0
 function minimap(){
   R(h,'rgba(0,0,0,.55)',790,10,160,120);
   h.lineJoin='round';
@@ -1208,6 +1704,7 @@ function hud(){
     T(inCup?'ENTER - cup table':place===1?'ENTER - next track':'ENTER - try again',480,385,24,'#8ac');
     T('ESC - menu',480,418,24,'#8ac');
   }
+  hudMode();
   feelHud();
   if(inGame){box(10,10,170,40);T('EXIT [ESC]',95,37,18,'#fd4');}
   minimap();

@@ -2622,7 +2622,8 @@ hooks.update.push(dt=>{
 });
 function nearestUnknown(p){                  // the deep halls are hard, so they come last
   let best=-1,bd=1e9;
-  places.forEach((q,i)=>{const d=Math.hypot(q.x-p.x,q.z-p.z)+(q.kind==='lair'?1e4:q.kind==='dungeon'?5e3:0);if(boxPlace(q)&&!W.known.includes(i)&&d<bd){bd=d;best=i;}});
+  // parts of the lighthouse come sooner, small islands need a boat
+  places.forEach((q,i)=>{const d=Math.hypot(q.x-p.x,q.z-p.z)*(gen>1&&q.part>=0?.25:1)+(q.kind==='isle'?400:q.kind==='lair'?1e4:q.kind==='dungeon'?5e3:0);if(boxPlace(q)&&!W.known.includes(i)&&d<bd){bd=d;best=i;}});
   return best;
 }
 function openBox(i){
@@ -2772,8 +2773,11 @@ hooks.hud.push(()=>{
   const night=isNight(),left=Math.ceil((((night?.98:DAYPART+.02)-dayT+1)%1)*DAYLEN);   // seconds to the next change
   if(mode!=='build'&&finalT<0&&(night||left<120)){g.fillStyle='rgba(8,12,24,.6)';g.fillRect(100,48,160,16);word((night?'MORNING IN ':wildNo(W.stat.eve+1)?'WILD NIGHT IN ':'NIGHT IN ')+(isWild()?Math.ceil(left/1.5):left),0,60,night?'#b9c8ff':'#ffb35c',13);}
   for(const b of lostBags)mark(b.x-.5,b.y,b.z-.5,'BAG','#ffb35c');
+  // not too many ? at once: the three nearest and the newest one
+  const far=i=>Math.hypot(places[i].x-P.x,places[i].z-P.z),asks=W.known.filter(i=>places[i]&&boxPlace(places[i])&&!isFound(i)&&!isOpen(i)),
+    shown=[...asks].sort((a,b)=>far(a)-far(b)).slice(0,3).concat(asks.slice(-1));
   places.forEach((p,i)=>{
-    if(!W.known.includes(i)||isOpen(i))return;
+    if(!W.known.includes(i)||isOpen(i)||asks.includes(i)&&!shown.includes(i))return;
     if(!boxPlace(p))mark(p.x,p.y,p.z,'LIGHT',W.parts.length>W.put.length?'#ffd94a':'#ff9d8a');
     else if(p.gate&&!isFound(i))mark(...p.gate,'?','#ffd94a');
     else mark(p.x,p.y,p.z,isFound(i)?'!':'?','#ffd94a');
@@ -2827,7 +2831,7 @@ Object.assign(LOOT,{
   village:[[PIE,2],[IRON_BAR,2],[SEED,6],[LANTERN,4],[TILES,24]],
   fort:[[ARMOUR,1],[IRON_BAR,4],[105,12],[SBRICK,40]],
   wreck:[[COPPER_BAR,6],[107,2],[LADDER,12],[DARKWOOD,40],[CLOTH,16]],
-  dungeon:[[ARMOUR+1,1],[CRYSTAL,8],[STAR,3],[107,3],[GLOW,8],[MARBLE,40]],
+  dungeon:[[ARMOUR+1,1],[CRYSTAL,3],[IRON_BAR,4],[STAR,2],[107,3],[GLOW,8],[MARBLE,40]],
 });
 const CHEST_LOOT=[                           // [thing, least, most], three levels: near home, further away, far away or dangerous
   [[TORCH,4,10],[COAL,3,8],[BERRY,3,6],[PLANKS,8,16],[SEED,2,4],[COPPER,2,4],[GLASS,4,8],[101,1,2],[LADDER,4,8]],
@@ -3465,8 +3469,14 @@ function buildStructures(r){
 }
 // --- while playing: the chests are filled once, monsters wait in some rooms, small finds are on the compass when they are near
 let strW={filled:false,woken:[],seen:[]},strT=0;
-saveParts.structs={get:()=>strW,set(v){strW=Object.assign({filled:false,woken:[],seen:[]},v);}};
+// A room with living monsters is saved as asleep, or loading the game would empty it.
+saveParts.structs={get:()=>({...strW,woken:strW.woken.filter(i=>!mobs.some(m=>m.room===i&&m.hp>0))}),set(v){strW=Object.assign({filled:false,woken:[],seen:[]},v);}};
 const strOn=()=>STR.of===places;             // false in a world without structures
+// No monster appears inside a village, but they can still walk in.
+let towns=[];
+hooks.reset.push(()=>{towns=strOn()?places.filter(p=>p.kind==='village').flatMap(p=>STR.rects.filter(q=>p.x>=q.x0&&p.x<=q.x1&&p.z>=q.z0&&p.z<=q.z1)):[];});
+const safeBefore=safeFromMobs;
+safeFromMobs=(x,y,z)=>safeBefore(x,y,z)||finalT<0&&towns.some(q=>x>=q.x0&&x<=q.x1&&z>=q.z0&&z<=q.z1&&y>q.f-3);
 hooks.reset.push(()=>{
   strT=0;if(!strOn()||strW.filled)return;
   strW.filled=true;
@@ -3484,7 +3494,7 @@ hooks.update.push(dt=>{
     const free=[];
     for(let z=q.z0;z<=q.z1;z++)for(let x=q.x0;x<=q.x1;x++)if(canStand(x,q.y,z)&&!mobHits(MOBK.boulder,x+.5,q.y,z+.5))free.push([x,z,Math.hypot(x+.5-P.x,z+.5-P.z)]);
     free.sort((a,b)=>b[2]-a[2]);              // as far from the player as the room allows
-    q.mobs.forEach((k,n)=>{const c=free[n*3];if(c&&c[2]>2.5)addMob(k,c[0]+.5,q.y,c[1]+.5).awake=true;});
+    q.mobs.forEach((k,n)=>{const c=free[n*3];if(c&&c[2]>2.5)Object.assign(addMob(k,c[0]+.5,q.y,c[1]+.5),{awake:true,room:i});});
     tone(120,70,.6,.2,0,'sawtooth');say('Something wakes up!',2);
   });
 });
@@ -4303,8 +4313,8 @@ hooks.update.push(dt=>{
   banner(LANDS[l].n,mode==='build'?'':'Hidden here: the '+itemName(LANDS[l].item)+'. Follow the ? on the compass',5);
 });
 hooks.broke.push((x,y,z,b)=>{if(charm.lucky&&ORE[b]&&dropOf(b)&&Math.random()<.5)keep(dropOf(b));});
-GOALS.splice(GOALS.findIndex(g=>g.id==='iron'),0,{id:'lands',t:'Visit all five lands',tip:'Snow, sand, swamp, forest and flowers. Each hides something',need:5,at:()=>W.lands.length,gift:[[107,3],[IRON_BAR,6]],gen:2});
-GOALS.splice(GOALS.findIndex(g=>g.id==='lands')+1,0,{id:'isle',t:'Sail to a small island',tip:'Make a Boat and hold it in your hand in the water',need:1,at:()=>W.isle?1:0,gift:[[GLASS,16],[107,1]],gen:2});
+GOALS.splice(GOALS.findIndex(g=>g.id==='iron')+1,0,{id:'lands',t:'Visit all five lands',tip:'Snow, sand, swamp, forest and flowers. Each hides something',need:5,at:()=>W.lands.length,gift:[[107,3],[IRON_BAR,6]],gen:2});
+GOALS.splice(GOALS.findIndex(g=>g.id==='light'),0,{id:'isle',t:'Sail to a small island',tip:'Make a Boat and hold it in your hand in the water',need:1,at:()=>W.isle?1:0,gift:[[GLASS,16],[107,1]],gen:2});
 
 // --- the boat: no getting in and out. Who holds it in the water, sails ---
 ITEMS[BOAT]={n:'Boat',tip:'Hold it in your hand in the water and you sail, fast',icon:itemPic(['.....aa.....','.....abb....','.....abbb...','.....abbbb..','.....aa.....','wwwwwwwwwwww','.wccccccccw.','..wwwwwwww..'],{a:'#6b4522',b:'#f4f0e0',w:'#a8672d',c:'#c98a4a'})};

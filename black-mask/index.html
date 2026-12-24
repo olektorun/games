@@ -1566,7 +1566,7 @@ function resetWorld(){
   Object.assign(P,{wet:false,swim:0,x:SPOT.start[0],y:SPOT.start[1],a:Math.PI/2,hp:100,...noGuns(),med:1,armor:0,cool:0,reload:0,walk:0,atk:0,hurt:0,turn:0,car:null});
   cops=[]; peds=[]; picks=[]; fx=[]; rockets=[]; money=0; heat=0; stars=0; unseen=0; job=null; brief=null; jobN=0; jobSpot=0; jobWait=0; down=null;
   chase=null; block=null; blockT=BLOCK.first; race=null; raceOff=0; raceWins=0;
-  taxi=null; heli=null; banner=null; air=null; airT=6; for(const c of CONTACTS){c.n=0;c.wait=0;c.skip='';}
+  taxi=null; heli=null; banner=null; air=null; airT=6; for(const c of CONTACTS){c.n=0;c.wait=0;c.skip='';c.easy=false;}
   heliT=15; heliAway=0; airN=0; rideT=0;
   hurtAt=-99;
   prog=newProg(); later=[];
@@ -1634,10 +1634,12 @@ function crime(n,x,y){
 function alertAround(x,y,r){for(const c of cops)if(!c.dead&&Math.hypot(c.x-x,c.y-y)<r)c.alert=true;}
 function scare(x,y,r){for(const p of peds)if(!p.dead&&p.call<=0&&Math.hypot(p.x-x,p.y-y)<r)p.flee=4;}
 // out of health: wake up at the hospital and pay. Caught: wake up at the police station, free, but without any weapon.
+const KOPART=.05, KOMAX=1000;   // the part of my cash that a knock-out costs, and the most. Under $2000 it stays at $100
 function knock(text,spot,fine,loseAmmo){
   if(state!=='play')return;
   if(job)jobFail();
   taxi=null;
+  if(fine)fine=Math.max(fine,Math.min(KOMAX,Math.round(money*KOPART/10)*10));   // the hospital wants more from a rich man
   state='down'; down={t:3,text,spot,fine,loseAmmo};
   save();
 }
@@ -1690,7 +1692,7 @@ function hitMark(kind,head,strong){
 const STREAK=6, STREAKPAY={2:25,3:50,5:100,8:200};
 let streak=0, streakT=-99, prize='', prizeT=-9;   // streakT = the last take-down, prize = the text on the screen
 function streakUp(c){
-  streak=time-streakT<STREAK?streak+1:1; streakT=time;
+  streak=time-streakT<STREAK?streak+1:1; streakT=time; prog.streak=Math.max(prog.streak,streak);
   const v=STREAKPAY[streak]; if(!v)return;
   money+=v; prizeT=time; prize='+$'+v;
   if(streak===3){newPick('ammo',c.x,c.y);prize+=' +AMMO';}
@@ -2464,7 +2466,7 @@ function chaseTick(dt){
   if(c)c.cop=false;   // a police car that I drive myself is no prize
   if(stars===0){
     if(chase&&chase.t>=CHASE.minT&&chase.cash>=10){
-      const n=Math.round(chaseSum()/5)*5; money+=n;
+      const n=Math.round(chaseSum()/5)*5; money+=n; prog.chase=Math.max(prog.chase,n);
       if(!banner)banner={text:'ESCAPED!',sub:'+$'+n,t:3}; else say('Escaped!  +$'+n);
       tone(520,.2,'square',.06,780); tone(780,.4,'square',.05,1040);
     }
@@ -2520,7 +2522,7 @@ const MIS={
   delivery:{name:'PACKAGE RUN',pay:300,how:['Go to the yellow light and pick up a package.','Then bring it to the next yellow light.','There is a time limit. A car helps a lot!']},
   steal:{name:'CAR THIEF',pay:500,how:['A car is waiting under the yellow light.','Get in with E.','Drive it to the garage: the next yellow light.']},
   rush:{name:'SPEED RUN',pay:400,how:['Go through 5 yellow lights, one after another.','Every light gives you more time.','Take a fast car!']},
-  bank:{name:'BANK JOB',pay:1500,how:['Walk into the bank. Open the door with E.','Stand at the yellow light in the back room until the bar is full.','Then get away by car: leave one at the door before!']},
+  bank:{name:'BANK JOB',pay:1500,how:['Walk into the bank. Open the door with E.','Stand at the yellow light in the back room until the bar is full.','Get away by car to the paint shop. Leave a car at the door!']},
   wreck:{name:'BURN IT',pay:600,how:['A car stands under the yellow light.','Shoot it until it blows up (5 hits), or ram it hard with a car.','Stand back: the blast hurts!']},
   getaway:{name:'GETAWAY DRIVER',pay:800,how:['Drive a car to the yellow light and stop: a friend jumps in.','The police come at once.','Bring him to the next yellow light before the time ends.']},
   burglar:{name:'HOUSE JOB',pay:700,how:['Go into the house with the yellow light (E: door).','Stand on the light: you take a bag. Do 3 houses.','After the last bag the alarm rings: get away!']},
@@ -2558,6 +2560,9 @@ function nextHouse(){
   job.seen.push(r); job.h=[c%N+.5,(c/N|0)+.5];
   return true;
 }
+// HARD missions: from level HARDLVL every third one of a contact. Double pay, and the police (or more gangsters) are there from the start.
+const HARDLVL=5, HARDHEAT=6, HARDMEN=2, NOTHARD=['airmail','vip'];   // no helicopter flies me when I am wanted, and a guest hates crashes
+const isHard=c=>!c.story&&!c.easy&&level()>=HARDLVL&&c.n%3===2;
 function startJob(c){
   const st=c.story?storyNow():null;
   let type=st?st.type:pickJob(c); const want=type;
@@ -2577,9 +2582,9 @@ function startJob(c){
   if(type==='gang'){
     // 3 gangsters (one more every time the list comes round, at most 5) stand together on a pavement or square,
     // 20 to 50 away, where I can walk to (flow) but can not see them from here
-    const n=st?st.men:Math.min(5,3+(c.n/c.list.length|0)), ok=k=>!map[k]&&!objAt[k]&&(flr[k]===2||flr[k]===3)&&flow[k]>0;
+    const n=st?st.men:Math.min(5,3+(c.n/c.list.length|0))+(isHard(c)?HARDMEN:0), ok=k=>!map[k]&&!objAt[k]&&(flr[k]===2||flr[k]===3)&&flow[k]>0;
     let cells=[];
-    for(let i=0;i<(st?600:80)&&cells.length<n;i++){
+    for(let i=0;i<(st||isHard(c)?600:80)&&cells.length<n;i++){
       const [x,y]=freeCell(20,true,50), d=Math.hypot(x-P.x,y-P.y), k0=at(x|0,y|0);
       cells=d<20||d>50||los(P.x,P.y,x,y)?[]:[0,1,-1,N,-N,N+1,-N-1,N-1,1-N].map(o=>k0+o).filter(ok);
     }
@@ -2601,7 +2606,9 @@ function startJob(c){
   }
   job.want=want;   // what I was meant to do: it counts as done too, or it would come again and again
   job.st=st; job.pay=st?st.pay:jobPay(type,c);   // when another mission took its place, pay for that one
-  brief={name:MIS[type].name,how:MIS[type].how,pay:job.pay,from:c}; state='brief'; mAtk=false;   // the game waits while I read what to do
+  job.hard=isHard(c)&&!NOTHARD.includes(type);
+  if(job.hard){job.pay*=2;if(type!=='gang')addHeat(HARDHEAT);}
+  brief={name:MIS[type].name+(job.hard?': HARD':''),how:job.hard?[...MIS[type].how,(type==='gang'?'More men than before.':'The police know about it: 3 stars at once.')+' Double pay!']:MIS[type].how,pay:job.pay,from:c}; state='brief'; mAtk=false;   // the game waits while I read what to do
   if(st)storyCard(st,type);
   tone(520,.15,'square',.05,780);
 }
@@ -2614,13 +2621,14 @@ function jobDone(){
   money+=job.pay; banner={text:st?'STORY: '+(NINA.n+1)+' OF '+STORY.length:'MISSION COMPLETE',sub:'+$'+job.pay+'  +'+rep+' REP',t:3.5};
   for(const t of new Set([job.type,job.want]))prog.done[t]=(prog.done[t]||0)+1;
   prog.paid=0; addRep(rep);
+  if(st===STORY[0]&&!GUNS.some(w=>P.own[w]))later.push({text:'BUY A GUN',sub:touchUsed?'GUN SHOP: THE ORANGE LIGHT':'GUN SHOP: LETTER W ON THE MAP. KEY M',t:4.5});   // the next story mission needs one
   tone(520,.2,'square',.06,780); tone(780,.5,'square',.05,1040);
-  job.by.n++; job.by.wait=6; job.by.skip=''; job=null;
+  job.by.n++; job.by.wait=6; job.by.skip=''; job.by.easy=false; if(job.hard)prog.hard++; job=null;
   save();
 }
 const LATE='TIME IS UP';
 const SMASHFAR=24;   // DEMOLITION: how far the next car must be from the last one
-function jobFail(why){gangOut();banner={text:'MISSION FAILED',sub:why||'',t:3,bad:1};tone(300,.4,'sawtooth',.06,120);job.by.wait=6;job.by.skip=job.want;job=null;}   // skip: next time he gives me another mission, not the same one again and again
+function jobFail(why){gangOut();banner={text:'MISSION FAILED',sub:why||'',t:3,bad:1};tone(300,.4,'sawtooth',.06,120);job.by.wait=6;job.by.skip=job.want;job.by.easy=job.hard;job=null;}   // skip: next time he gives me another mission, not the same one again and again
 function updateJob(dt){
   if(!job){
     for(const c of CONTACTS){
@@ -2633,7 +2641,8 @@ function updateJob(dt){
   }
   const j=job;
   if(j.type==='delivery'){
-    if(j.step===0){if(near(j.a.x,j.a.y,1.6)){j.step=1;j.t=Math.hypot(j.b.x-j.a.x,j.b.y-j.a.y)/3.2+20;say('Got the package! Now deliver it');tone(700,.1,'square',.05,1000);}}
+    if(j.step===0){if(near(j.a.x,j.a.y,1.6)){j.step=1;j.t=Math.hypot(j.b.x-j.a.x,j.b.y-j.a.y)/3.2+20;say('Got the package! Now deliver it');tone(700,.1,'square',.05,1000);
+      if(j.st&&j.st.cops){addHeat(2);newTraffic(12,PCK,28);say('It is a trap! The police are coming: GO!');}}}   // the first chase of the game, a small one
     else{j.t-=dt;if(near(j.b.x,j.b.y,1.6))jobDone();else if(j.t<=0)jobFail(LATE);}
   }
   if(j.type==='steal'||j.type==='copcar'){
@@ -2909,7 +2918,7 @@ function jobText(){
   if(j.type==='gang')return (melee()?'Get a gun! Gang':'Beat the gang')+' at the yellow light: '+j.n+' left';
   if(j.type==='wreck')return 'Blow up the car under the yellow light'+(melee()?'  (you need a gun, or ram it)':'');
   if(j.type==='getaway')return j.step?'Bring your friend to the yellow light'+t:'Drive a car to the yellow light and stop there';
-  if(j.type==='bank')return j.step===0?'Go into the bank: yellow light in the back room':j.step===1?'Stay here...':'Lose the police! Paint shop = new colour, no stars ($150)';
+  if(j.type==='bank')return j.step===0?'Go into the bank: yellow light in the back room':j.step===1?'Stay here...':'Lose the police! Drive to the paint shop: free this time';
   return 'Yellow light '+(j.step+1)+' of '+j.cps.length+t;
 }
 const isTarget=k=>k==='job'||k==='job2'||k==='job3'||k==='story'||k==='goal';
@@ -2943,6 +2952,7 @@ function marks(){
   if(prog.garage)m.push({k:'home',x:SPOT.mygar[0],y:SPOT.mygar[1]});
   return m;
 }
+const paintFee=()=>job&&job.type==='bank'&&job.step===2?0:150;   // after the bank it is part of the plan, so nobody is stuck without cash
 function updateShops(dt){
   shopT-=dt; if(shopT>0)return;
   const atShop=!P.car&&SPOT.guns.some(s=>near(s.in[0],s.in[1],1.2));
@@ -2953,9 +2963,9 @@ function updateShops(dt){
     if(!P.car)say('Paint shop: drive in with a car when wanted');
     else if(P.car.k.police)say(P.car.k.army?'We do not paint army cars':'We do not paint police cars');
     else if(stars===0)say('Paint shop: come when you are wanted ($150)');
-    else if(money<150)say('Paint shop: you need $150');
+    else if(money<paintFee())say('Paint shop: you need $150');
     else{   // a new colour: the police do not know the car any more
-      money-=150; P.car.k=CK[(CK.indexOf(P.car.k)+1+(Math.random()*4|0))%CK.length]; heat=0; setStars(); say('New paint  -$150');
+      const fee=paintFee(); money-=fee; P.car.k=CK[(CK.indexOf(P.car.k)+1+(Math.random()*4|0))%CK.length]; heat=0; setStars(); say(fee?'New paint  -$150':'New paint, already paid for');
       save();
     }
   }
@@ -2976,8 +2986,8 @@ const SAVEKEY='black-mask-save', SAVEV=1;
 let hasSave=false, saveInfo='', titleSel=0, askNew=false;
 const num=(v,a,b,d)=>typeof v==='number'&&isFinite(v)?clamp(v,a,b):d;   // a save can be broken: trust no value in it
 // rep = reputation, done = how often I did every mission type, up = upgrades at home, half = see storyNow, garage = 1 when I have it, car = which car it keeps
-// biz = 1 for every business that is mine, payT = seconds until they pay, paid = how often they paid since my last mission, packs = the numbers of the hidden packages I found
-const newProg=()=>({rep:0,done:{},up:{hp:0,ammo:0,med:0},half:0,garage:0,car:3,biz:BIZ.map(()=>0),payT:PAYTIME,paid:0,packs:[],races:0});
+// biz = 1 for every business that is mine, payT = seconds until they pay, paid = how often they paid since my last mission, chase, streak = my records, hard = HARD missions done, goals = see GOALS, packs = the numbers of the hidden packages I found
+const newProg=()=>({rep:0,done:{},up:{hp:0,ammo:0,med:0},half:0,garage:0,car:3,biz:BIZ.map(()=>0),payT:PAYTIME,paid:0,packs:[],races:0,chase:0,streak:0,hard:0,goals:[]});
 let prog=null;   // resetWorld fills it
 const lst=v=>Array.isArray(v)?v:[], obj=v=>v&&typeof v==='object'?v:{};
 function save(){
@@ -3000,7 +3010,8 @@ function loadProg(s){
   prog.half=int(s.half,1); prog.garage=int(s.garage,1); prog.car=int(s.car,GCARS.length-1,3); prog.payT=num(s.payT,0,PAYTIME,PAYTIME); prog.paid=int(s.paid,PAYMAX);
   prog.biz=BIZ.map((b,i)=>int(lst(s.biz)[i],1));
   prog.packs=PACKS.map((q,i)=>i).filter(i=>lst(s.packs).includes(i));
-  raceWins=prog.races=int(s.races,9999);
+  raceWins=prog.races=int(s.races,9999); prog.chase=int(s.chase,9999); prog.streak=int(s.streak,999); prog.hard=int(s.hard,9999);
+  prog.goals=GOALS.map(q=>q.id).filter(i=>lst(s.goals).includes(i));
 }
 function continueGame(){
   const s=readSave(); if(!s){newGame();return;}
@@ -3077,8 +3088,29 @@ function addRep(n){
     later.push({text:'LEVEL '+i+': '+LVLNAME[i-1],sub:'NEW: '+u.slice(0,2).join(', ')+(u.length>2?' + '+(u.length-2)+' MORE':''),t:4,lvl:1});
   }
 }
+// Things to do besides the story, with a prize. now = how far I am. The pause screen (G) shows them, so it also shows my records.
+const GOALS=[
+  {id:'race',text:'win 5 street races',need:5,cash:1500,now:()=>raceWins},
+  {id:'streak',text:'8 take-downs, one after another',need:8,cash:1500,now:()=>prog.streak},
+  {id:'chase',text:'escape with $400 from one chase',need:400,cash:2000,now:()=>prog.chase},
+  {id:'types',text:'finish every kind of mission',need:Object.keys(MIS).length,cash:3000,now:()=>Object.keys(MIS).filter(t=>prog.done[t]).length},
+  {id:'jobs',text:'finish 40 missions',need:40,cash:4000,now:()=>CONTACTS.reduce((n,c)=>n+c.n,0)},
+  {id:'race2',text:'win 15 street races',need:15,cash:5000,now:()=>raceWins},
+  {id:'hard',text:'finish 10 HARD missions (from level '+HARDLVL+')',need:10,cash:6000,now:()=>prog.hard},
+  {id:'own',text:'buy everything for your home, and both places',need:14,cash:8000,now:()=>prog.up.hp+prog.up.ammo+prog.up.med+prog.garage+prog.biz.filter(b=>b).length},
+];
+const isKing=()=>prog.goals.length===GOALS.length;
+let pauseGoals=false;   // the pause screen shows the goals, not my progress
+function checkGoals(){
+  for(const q of GOALS)if(!prog.goals.includes(q.id)&&q.now()>=q.need){
+    prog.goals.push(q.id); money+=q.cash;
+    later.push({text:'GOAL '+prog.goals.length+' OF '+GOALS.length,sub:q.text.toUpperCase()+'  +$'+q.cash,t:4,lvl:1});
+    if(isKing())later.push({text:'KING OF THE CITY',sub:'YOU DID EVERYTHING. THE CITY IS YOURS!',t:6,lvl:1});
+    save();
+  }
+}
 function updateProg(dt){
-  updateHome(dt); updatePacks();
+  updateHome(dt); updatePacks(); checkGoals();
   if(!banner&&later.length){banner=later.shift();if(banner.lvl){tone(520,.2,'square',.06,1040);tone(660,.6,'square',.05,1320);}}
 }
 // what I did so far, for the pause screen: [name, value, how full the bar is]
@@ -3091,13 +3123,14 @@ function hudProg(){
   const l=level(), rows=progRows(), bar=(x,y,w,f)=>{R(h,'#03060a',x-1,y-1,w+2,8);R(h,'#22313f',x,y,w,6);R(h,'#fd4',x,y,w*clamp(f,0,1),6);};
   if(state==='play'&&!banner&&!(streak>1&&time-streakT<STREAK)){   // a small strip under the radar, the take-down streak needs the same place
     hudStrip(760,207,200,touchUsed?25:43); hudBig('LEVEL '+l,767,223,2,'#fd4','left');
-    hudBig(LVLNAME[l-1],953,223,2,'#8ac','right'); bar(767,226,186,rows[0][2]);
+    hudBig(isKing()?'KING':LVLNAME[l-1],953,223,2,'#8ac','right'); bar(767,226,186,rows[0][2]);
     const b=bizNear(), i=BIZ.indexOf(b);
     if(b)hudHint(prog.biz[i]?prog.paid<PAYMAX?'Your '+b.name+' pays $'+b.pay+' every 4 hours':'Do a mission, then your '+b.name+' pays again':(touchUsed?'USE':'E')+': '+b.name+' for sale',468,18,MARKCOL.biz);
     const gl=goals(), pk=packNear(); if(!touchUsed)T(pk?'a package is near!':gl[(time/4|0)%gl.length],860,246,13,pk?'#f9f':'#fff');   // they take turns
   }else if(state==='pause'){
     R(h,'rgba(0,0,0,.5)',0,352,752,146);
-    rows.forEach(([n,v,f],i)=>{const y=377+i*28;T(n,20,y,17,'#fff','left');bar(330,y-10,200,f);T(v,740,y,16,'#6d6','right');});
+    if(pauseGoals)GOALS.forEach((q,i)=>{const y=370+i*17, ok=prog.goals.includes(q.id);T(q.text,20,y,14,ok?'#6d6':'#fff','left');T(q.now()+' / '+q.need,590,y,14,ok?'#6d6':'#fd4','right');T(ok?'done':'$'+q.cash,740,y,14,'#6d6','right');});
+    else rows.forEach(([n,v,f],i)=>{const y=377+i*28;T(n,20,y,17,'#fff','left');bar(330,y-10,200,f);T(v,740,y,16,'#6d6','right');});
   }
 }
 
@@ -3168,10 +3201,10 @@ function updateHome(dt){
 
 // ---------- progress: the story ----------
 // Nina has a red light. Her n in CONTACTS = how many story missions are done. A story mission is a normal mission type with its own words.
-// lvl = the level it needs, men = how many gangsters, boss = the health of the last one, then = a second part that comes right after it
+// lvl = the level it needs, cops = the police come when I have the package, men = how many gangsters, boss = the health of the last one, then = a second part that comes right after it
 const STORY=[
-  {type:'delivery',lvl:1,pay:400,rep:20,name:'THE LETTER',says:'My brother Tomas is in jail. Mr Silver did this.',
-    how:['Pick up my letter at the yellow light.','Bring it to our lawyer: the next yellow light.','There is a time limit. A car helps a lot!']},
+  {type:'delivery',lvl:1,pay:400,rep:20,cops:1,name:'THE LETTER',says:'My brother Tomas is in jail. Mr Silver did this.',
+    how:['Pick up my letter at the yellow light.','Then Silver sends a police car after you. Run or drive!','Bring the letter to the next yellow light in time.']},
   {type:'wreck',lvl:2,pay:1000,rep:20,name:"SILVER'S CAR",says:'Silver laughs at us. Burn the car he loves!',
     how:['His car stands under the yellow light.','Shoot it until it blows up, or ram it hard.','Stand back: the blast hurts!']},
   {type:'burglar',lvl:2,pay:1500,rep:25,name:'THREE HOUSES',says:'Silver hides papers. They can help Tomas.',
@@ -3210,6 +3243,8 @@ function goals(){
   const q=wares(), can=q.filter(a=>a[1]<=money).pop();   // the best thing I can pay, or the next one to save for
   if(can)g.push('buy: '+can[0]); else if(q[0])g.push(q[0][0].slice(0,14)+': $'+q[0][1]);
   if(s)g.push(level()>=s.lvl?'story: red light':'story: from level '+s.lvl);
+  const t=GOALS.filter(q=>!prog.goals.includes(q.id)).sort((a,b)=>b.now()/b.need-a.now()/a.need)[0];   // the goal that is nearest
+  if(t&&level()>1)g.push('goal: '+{race:'win races',streak:'take-downs',chase:'big chase',types:'all missions',jobs:'missions',race2:'win races',hard:'HARD jobs',own:'buy it all'}[t.id]+' '+t.now()+'/'+t.need);
   if(prog.packs.length<PACKS.length)g.push('packages: '+prog.packs.length+' of '+PACKS.length);
   return g;
 }
@@ -3265,6 +3300,7 @@ function act(code){
   if(state==='brief'){if(code==='Enter'||code==='Space'||code==='KeyE'){state='play';brief=null;}return;}
   if(state==='pause'){
     if(code==='Enter'||code==='Space'){state='play';if(mouseOn)grab();}
+    else if(code==='KeyG')pauseGoals=!pauseGoals;
     else if(code==='KeyX'&&job){jobFail('YOU GAVE UP');state='play';if(mouseOn)grab();}
     else if(code==='Escape'&&performance.now()-unlockAt>400){save();state='title';titleSel=0;askNew=false;}   // not the same ESC press that let the mouse go
     return;
@@ -4337,6 +4373,12 @@ function hud(){
       h.drawImage(HUDDISC,350,62); arrow(380,92,Math.atan2(m.y-P.y,m.x-P.x)-P.a,MARKCOL[m.k]);
       T(Math.round(d*2.5)+' m',380,132,18,'#fff');
     }
+    // from 3 stars driving away is not enough: a second arrow shows the paint shop, if it can help me
+    if(P.car&&stars>=3&&state==='play'&&!P.car.k.police&&!P.car.k.army&&money>=paintFee()&&!(m&&m.x===SPOT.paint[0])){
+      const [qx,qy]=SPOT.paint;
+      h.drawImage(HUDDISC,470,62); arrow(500,92,Math.atan2(qy-P.y,qx-P.x)-P.a,MARKCOL.paint);
+      T('paint shop '+(paintFee()?'$'+paintFee():'free'),500,132,15,MARKCOL.paint);
+    }
     if(stars>0&&state==='play'){
       // how to lose the police: nobody sees me = the stars go away
       if(unseen<.3){const t=(stars>=6?'THE ARMY SEES YOU':'THE POLICE SEE YOU')+' - get out of sight';hudStrip(8,45,t.length*10.8+18,26);T(t,16,64,18,'#f55','left');}
@@ -4430,7 +4472,7 @@ function hud(){
       R(h,'rgba(0,0,0,.5)',0,150,752,196); R(h,'#fd4',0,150,752,3); R(h,'#fd4',0,343,752,3);
       hudBig('PAUSED',380,250,12,'#fd4');
       T('Click the game or press ENTER to go on',380,292,22,'#fff');
-      T(job?'X: give up the mission      ESC: title screen (stops the mission)':'ESC: back to the title screen',380,326,18,'#8ac');
+      T('G: '+(pauseGoals?'progress':'goals')+(job?'    X: give up the mission    ESC: title (stops it)':'      ESC: back to the title screen'),380,326,18,'#8ac');
       lightLegend();
     }else{   // the mission card: what to do, in short steps
       // a wide card: a head with the name, who gives the job, numbered steps, the pay

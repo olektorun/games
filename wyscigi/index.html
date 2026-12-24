@@ -361,7 +361,7 @@ const CARS=[
   {name:'SPARK',   desc:'Good at everything',              body:'#d22',dark:'#711',type:'std',   max:12200,acc:1.0, turn:1.0, off:1.0, st:[3,3,3,2]},
   {name:'BULL',    desc:'Very fast, but hard to turn',     body:'#e90',dark:'#850',type:'muscle',max:13200,acc:0.85,turn:0.8, off:0.9, st:[4,2,1,2]},
   {name:'ARROW',   desc:'Quick start and easy turning',    body:'#28d',dark:'#125',type:'sport', max:11900,acc:1.35,turn:1.25,off:0.7, st:[2,4,4,1]},
-  {name:'TITAN',   desc:'Slower, but good off the road',   body:'#3a4',dark:'#152',type:'truck', max:11600,acc:0.95,turn:0.95,off:2.2, st:[2,3,3,5]},
+  {name:'TITAN',   desc:'Strong, and the best off the road',   body:'#3a4',dark:'#152',type:'truck', max:12100,acc:1.0, turn:0.95,off:2.2, st:[3,3,3,5]},
   {name:'FORMULA', desc:'The fastest. Stops off the road', body:'#eee',dark:'#b22',type:'bolid', max:13800,acc:1.2, turn:1.05,off:0.35,st:[5,4,3,0]},
   {name:'FLEA',    desc:'Small and nimble, but slow',      body:'#fd3',dark:'#a80',type:'mini',  max:11200,acc:1.5, turn:1.45,off:1.0, st:[1,5,5,2]},
   {name:'VAN',     desc:'Heavy. Pushes other cars away',   body:'#ccc',dark:'#667',type:'van',   max:11800,acc:0.8, turn:0.85,off:1.4, st:[2,1,2,3],ram:1},
@@ -395,15 +395,29 @@ const CUPS=[
   {name:'FIRE CUP',  prize:3500,hard:1.06,tracks:['AUTUMN PARK','VOLCANO','MOON','CANDY TOWN']},
   {name:'LEGEND CUP',prize:6000,hard:1.11,tracks:['GRAND LOOP','DESERT MARATHON','COAST','NIGHT MARATHON']},
 ];
+// every cup without a trophy makes the rivals of this cup slower the next time, at most so many times
+const CUPEASE=.03, CUPEASEMAX=6;
+const cupEase=c=>1-CUPEASE*clamp(save.tries[c.name]|0,0,CUPEASEMAX);
+// all cups won = the player can start a new season: the same cups, faster rivals, bigger prizes
+const SEASONHARD=.04, SEASONPAY=.5;
+const seasonHard=()=>1+SEASONHARD*(save.season-1);
+const cupPrize=c=>Math.round(c.prize*(1+SEASONPAY*(save.season-1)));
+const allWon=()=>CUPS.every(c=>save.cups[c.name]===1);
+function newSeason(){
+  if(!allWon())return;
+  save.season++; save.cups={}; save.run={}; save.tries={}; csel=0; store(); chime(660,880,1100,1320);
+  note='SEASON '+save.season+'! Faster rivals, bigger prizes';
+}
 // page = career screen on top of the menu: '', 'garage', 'cups' or 'table'
-let page='', psel=0, csel=0, inCup=false, earned=0, news=[], note='', table=null;
+let page='', quitT=0, psel=0, csel=0, inCup=false, earned=0, news=[], note='', table=null;
 const save=loadCareer();
 function loadCareer(){
-  const d={money:250,up:{},cars:{},tracks:{},cups:{},run:{}};
+  const d={money:250,up:{},cars:{},tracks:{},cups:{},run:{},tries:{},season:1};
   try{
     const s=JSON.parse(localStorage.getItem(CKEY));
     if(s.money>=0&&Number.isFinite(s.money))d.money=Math.floor(s.money);
-    for(const k of ['up','cars','tracks','cups','run'])if(s[k]&&typeof s[k]==='object'&&!Array.isArray(s[k]))d[k]=s[k];
+    if(Number.isInteger(s.season)&&s.season>0)d.season=s.season;
+    for(const k of ['up','cars','tracks','cups','run','tries'])if(s[k]&&typeof s[k]==='object'&&!Array.isArray(s[k]))d[k]=s[k];
   }catch(e){}
   return d;
 }
@@ -455,9 +469,9 @@ function payRace(place,bonus=0){
   return earned;
 }
 function careerStart(){
-  car=myCar(); earned=0; news=[]; table=null;
+  car=myCar(); earned=0; news=[]; table=null; quitT=-1;
   // a bit of luck, so the same rival does not win every cup race
-  if(inCup)for(const c of cars)c.top*=CUPS[csel].hard*(.97+Math.random()*.06);
+  if(inCup)for(const c of cars)c.top*=CUPS[csel].hard*cupEase(CUPS[csel])*seasonHard()*(.97+Math.random()*.06);
 }
 function raceDone(old){   // old = the record before this race
   const was=old?medal(tsel,old.time):3, now=medal(tsel,time), next=tsel+1;
@@ -493,10 +507,11 @@ function cupPoints(){
   if(done){
     delete save.run[c.name];
     if(rank<=3){
-      table.prize=Math.round(c.prize/[1,2,4][rank-1]);
+      table.prize=Math.round(cupPrize(c)/[1,2,4][rank-1]);
       save.money+=table.prize;
       save.cups[c.name]=Math.min(rank,save.cups[c.name]||9);
-    }
+      delete save.tries[c.name];
+    }else save.tries[c.name]=(save.tries[c.name]|0)+1;
   }else save.run[c.name]={race,pts};
   store();
 }
@@ -506,9 +521,15 @@ function careerKey(code,go){
   const step=code==='ArrowUp'||code==='KeyW'?-1:code==='ArrowDown'||code==='KeyS'?1:0;
   note='';
   if(state==='finish'&&inCup&&go){toMenu();page='table';return true;}
+  // leaving a cup race costs: it counts as the last place. The first ESC only warns
+  if(state==='race'&&inCup&&code==='Escape'){
+    if(time>quitT){quitT=time+3;modeMsg('ESC AGAIN = LAST PLACE',3);return true;}
+    place=RIVALS+1; cupPoints(); toMenu(); page='table'; return true;
+  }
   if(code==='KeyU'&&(state==='finish'||state==='over')){toMenu();page='garage';inCup=false;return true;}
   if(state!=='menu')return false;
   inCup=false;
+  if(page==='cups'&&code==='KeyN'){newSeason();return true;}
   if(code==='Escape')page='';
   else if(!page){
     if(code==='KeyU')page='garage';
@@ -537,6 +558,7 @@ function careerTap(x,y){
   const row=Math.floor((y-ROWY)/ROWH);
   if(x<192&&y<60)act('Escape');
   else if(page==='table')act('Enter');
+  else if(page==='cups'&&y>462&&y<504)act('KeyN');
   else if(row>=0&&row<4){
     // first tap selects, the next one buys or starts
     const same=row===(page==='garage'?psel:csel);
@@ -559,14 +581,17 @@ function nextMedal(){
 function nextGoal(){
   const p=cheapPart(), cup=CUPS.findIndex((c,i)=>cupOpen(i)&&!(save.cups[c.name]<=3));
   if(p&&save.money>=p.price)return 'You can buy: '+p.name+' for $'+p.price+' in the garage';
-  const car=CARS.map((c,i)=>i).filter(i=>!carOpen(i)).sort((a,b)=>CARPRICE[CARS[a].name]-CARPRICE[CARS[b].name])[0];
+  const top=Math.max(...CARS.filter((c,i)=>carOpen(i)).map(c=>c.max));   // a slower car is no goal
+  const car=CARS.map((c,i)=>i).filter(i=>!carOpen(i)&&CARS[i].max>top).sort((a,b)=>CARPRICE[CARS[a].name]-CARPRICE[CARS[b].name])[0];
   if(car!==undefined&&save.money>=CARPRICE[CARS[car].name])return 'You can buy a new car: '+CARS[car].name;
+  if(save.cups[CUPS[0].name]&&!modesTried())return 'New: other game modes. '+(touchUsed?'Tap GAME MODE':'Press G')+' in the menu';
   if(cup>=0)return 'Goal: a trophy in the '+CUPS[cup].name+' (cups)';
   if(p)return 'Goal: '+p.name+' for $'+p.price+'. You have $'+save.money;
+  if(allWon()&&save.season>1)return 'Goal: SEASON '+(save.season+1)+'. Press N in the cups';
   const cups=CUPS.filter(c=>save.cups[c.name]===1).length;
   if(cups<CUPS.length)return 'Goal: win every cup. Won: '+cups+'/'+CUPS.length;
   const gold=TRACKS.filter((t,i)=>best[i]&&medal(i,best[i].time)===0).length;
-  return gold<TRACKS.length?'Goal: gold on every track. You have '+gold+'/'+TRACKS.length:'You did it all. Champion!';
+  return gold<TRACKS.length?'Goal: gold on every track. You have '+gold+'/'+TRACKS.length:'Champion! Start SEASON '+(save.season+1)+' in the cups';
 }
 // ---- career screens ----
 function menuHint(){
@@ -632,7 +657,7 @@ function drawGarage(){
   T(note||(open?'◄ ► car     ▲ ▼ part     ENTER buy':'LOCKED. ENTER: buy this car for $'+CARPRICE[c.name]),480,488,18,'#fff');
 }
 function drawCups(){
-  T('CUPS',480,44,36,'#fd4');
+  T(save.season>1?'CUPS - SEASON '+save.season:'CUPS',480,44,36,'#fd4');
   T('All races count. Points for every place. Rivals get faster in each cup.',480,96,16,'#8ac');
   T('◄  Your car: '+CARS[sel].name+(carOpen(sel)?'':' (LOCKED)')+'  ►',480,135,22,carOpen(sel)?'#fff':'#f66');
   T('Top 3 in a cup: a trophy, a big prize and the next cup',480,175,16,'#8ac');
@@ -643,9 +668,9 @@ function drawCups(){
     T(c.name,200,y+24,20,!open?'#678':on?'#fd4':'#fff','left');
     T(open?c.tracks.length+' races':'Locked. Get a trophy in the '+CUPS[i-1].name,200,y+43,14,'#8ac','left');
     if(run.race)T('RACE '+(run.race+1)+'/'+c.tracks.length+' NEXT',560,y+33,16,'#3cf');
-    T('$'+c.prize,805,y+33,22,open?'#6f6':'#678','right');
+    T('$'+cupPrize(c),805,y+33,22,open?'#6f6':'#678','right');
   });
-  T(note||'◄ ► car     ▲ ▼ cup     ENTER start',480,488,18,'#fff');
+  T(note||(allWon()?'ALL CUPS WON! [N] NEW SEASON':'◄ ► car     ▲ ▼ cup     ENTER start'),480,488,18,allWon()?'#fd4':'#fff');
 }
 function drawTable(){
   const t=table;
@@ -661,7 +686,7 @@ function drawTable(){
   if(t.done&&t.rank<=3){
     trophy(300,438,t.rank); trophy(628,438,t.rank);
     T(['1st','2nd','3rd'][t.rank-1]+' place! +$'+t.prize,480,462,24,'#6f6');
-  }else T(t.done?'No trophy this time. Try again!':'Next: '+t.c.tracks[t.race],480,462,20,'#fff');
+  }else T(t.done?'No trophy. Next time the rivals are a bit slower!':'Next: '+t.c.tracks[t.race],480,462,20,'#fff');
   T(note||(t.done?'ENTER - cups     ESC - menu':'ENTER - next race     ESC - menu'),480,492,18,'#8ac');
 }
 
@@ -794,6 +819,7 @@ const START_LATE=.2; // and seconds after GO
 const START_PUSH=.3; // extra acceleration for 1.5 s after a perfect start
 const CRASH_KEEP=.45; // part of the speed left after hitting a tree
 const CRASH_MIN=.3; // a crash never goes below this speed
+const BACKHELP=.6; // how fast a slow car rolls back to the road without steering (1 = half a road in a second)
 const CRASH_BACK=.45; // extra acceleration after a crash
 const PACE=1.08; // speed of all rivals
 const SPREAD=.08; // extra speed of the fastest rival, the others get a part of it
@@ -1040,6 +1066,8 @@ function update(dt){
 
   crashStep(dt,gas);
   if(Math.abs(px)>1){
+    // only gas and no steering: the car rolls back to the road by itself, so nobody stands there for long
+    if(gas&&!steer&&speed<car.max*.6)px-=Math.sign(px)*BACKHELP*dt;
     if(speed>Math.min(car.max*.6,car.max/4*car.off))speed-=car.max*.8/car.off*dt;
     for(const s of ps.sprites)
       if(Math.abs(px-s.o)<.13+s.s.w/ROAD*.2){hitScenery();break;}
@@ -1164,6 +1192,8 @@ function loadModeBest(){
 }
 
 const KMPAY=80, GHOSTPAY=200, OUTPAY=500;   // money for a km in the police mode, for a beaten ghost, extra for winning an elimination
+// has the player finished any of the other modes?
+const modesTried=()=>{const m=loadModeBest();return [OUT,POLICE].some(i=>Object.keys(m[i]).length)||TRACKS.some((t,i)=>loadMode('racing-ghost-'+i));};
 // Every race of every mode ends here.
 function endRace(r){
   Object.assign(r,{mode,track:tsel,time,dist:myDist()});
@@ -1195,7 +1225,7 @@ function startMode(){
   if(mode===GHOST){cars=[];place=1;ghostRec=[];ghostLast=0;ghost=loadGhost();}
   if(mode===OUT){
     outT=OUTTIME+10;   // more time at first, everybody starts in front of me
-    for(const c of cars)c.top*=OUTPACE-(tr.diff-1)*OUTEASE;
+    for(const c of cars)c.top*=(OUTPACE-(tr.diff-1)*OUTEASE)*(1+OUTCAR*(myMax()/CARS[0].max-1));
   }
   if(mode===POLICE)startPolice();
 }
@@ -1233,6 +1263,7 @@ function ghostDiff(){
 // ---- elimination: the last car is out, again and again ----
 const OUTTIME=20;      // seconds between two eliminations (the first one has 10 more)
 const OUTPACE=.94;       // speed of the rivals in this mode (1 = as in the race)
+const OUTCAR=.9;        // a faster car of mine makes the rivals faster too: this part of the difference to a SPARK
 const OUTEASE=.5;      // on a hard track (diff) they are this much slower, or nobody could win there
 let outT=0;
 const carsLeft=()=>cars.filter(c=>!c.out).length+1;
@@ -1267,6 +1298,7 @@ const LOST=9000, LOSTTIME=2.5;   // a police car so far behind for so many secon
 const HITMIN=.1;            // a crash that takes this part of my top speed breaks my car
 const HITHURT=6, COPHURT=20; // damage for losing all my speed: on a slow car or a tree, on a police car
 const RAMHURT=7;             // damage when the police hit me from behind (+1 for each level)
+const LATELEVEL=7, LATEHURT=.25;   // from this level every hit hurts more, by this part for each level, so every escape ends
 const REPAIR=4;              // a crashed or lost police car repairs my car
 const BUSTFREE=15;           // seconds at the start when nobody can catch me: one early crash must not end the run
 const BUSTSPEED=.4, BUSTTIME=2.6;   // slower than this near the police for so many seconds = caught
@@ -1281,6 +1313,7 @@ const TRAFIMG=['van','truck','mini','std'].map((t,i)=>{
   const [body,dark]=[['#c96','#864'],['#58a','#246'],['#7b5','#352'],['#999','#555']][i];
   return {col:'#999',img:carSprite({body,dark,type:t},0)};
 });
+const lateHurt=()=>1+LATEHURT*Math.max(0,heat-LATELEVEL+1);
 const meZ=()=>(pos+PZ)%TL;
 const repair=n=>{health=Math.min(100,health+n);};
 const cops=()=>cars.filter(c=>c.cop&&!c.parked);
@@ -1353,7 +1386,7 @@ function copDrive(c,dt){
   c.speed=Math.max(0,c.speed+clamp(target-c.speed,-7000*dt,(4500+2500*(1-sp))*dt));
   moveOn(c,dt);
   // it hits me from behind: my car gets a kick to the side
-  if(c.role==='ram'&&!(c.cool>0)&&d<0&&d>-CARLEN*1.15&&Math.abs(c.o-px)<CARWID){px+=(px>=c.o?1:-1)*.12;c.cool=2.5;health-=RAMHURT+heat;}
+  if(c.role==='ram'&&!(c.cool>0)&&d<0&&d>-CARLEN*1.15&&Math.abs(c.o-px)<CARWID){px+=(px>=c.o?1:-1)*.12;c.cool=2.5;health-=(RAMHURT+heat)*lateHurt();}
   // far behind for some time = it gives up
   c.lost=d<-LOST?c.lost+dt:0;
   if(c.lost>LOSTTIME){c.gone=true;copT=Math.max(copT,4);repair(REPAIR);modeMsg(cops().length>1?'ONE IS GONE!':'YOU LOST THEM!');}
@@ -1397,7 +1430,7 @@ function policeTick(dt){
   if(near&&frame%24===0)modeBeep(frame%48?620:820,.18,.02);
   // a big sudden loss of speed = a crash. It breaks my car, a crashed or lost police car repairs it a little
   const drop=(speedWas-speed)/myMax(); speedWas=speed;
-  if(drop>HITMIN)health-=drop*(cars.some(c=>c.cop&&Math.abs(gap(my,c.z))<CARLEN*1.5&&Math.abs(px-c.o)<CARWID*1.5)?COPHURT:HITHURT);
+  if(drop>HITMIN)health-=drop*(cars.some(c=>c.cop&&Math.abs(gap(my,c.z))<CARLEN*1.5&&Math.abs(px-c.o)<CARWID*1.5)?COPHURT:HITHURT)*lateHurt();
   if(bust>=1||health<=0)endRace({place:1,win:false});
 }
 const km=d=>(d/180000).toFixed(2)+' km';

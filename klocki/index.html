@@ -107,7 +107,7 @@ const TITLE='KLOCKI';
 const WX=256,WZ=256,WY=64,CS=16,SEA=22,NCX=WX/CS,NCZ=WZ/CS;
 const AIR=0,GRASS=1,DIRT=2,STONE=3,WOOD=4,LEAVES=5,SAND=6,GLASS=7,BRICK=8,PLANKS=9,WATER=10,CORE=11;
 const HW=.3,PH=1.8,EYE=1.62,FOV=70*Math.PI/180;
-const FOG0=90,FOG1=165;
+let FOG0=90,FOG1=165;                // the touch section lowers them on a slow phone
 const DAYPART=.65;                 // the sun is up for this part of the day
 const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sm=(a,b,x)=>{x=clamp((x-a)/(b-a),0,1);return x*x*(3-2*x);};
@@ -220,6 +220,75 @@ BL.push({n:'Young bush',t:[T_BUSH,T_BUSH,T_BUSH],kind:1},{n:'Berry bush',t:[T_BU
 const isDoor=b=>b>=DOOR&&b<DOOR+4,isLadder=b=>b>=LADDER&&b<LADDER+4,isBush=b=>b===BUSH||b===RIPE;
 const STICK=64,COAL=65,COPPER=66,IRON=67,CRYSTAL=68,COPPER_BAR=69,IRON_BAR=70;   // items, tools are 72 to 87
 const SEED=88,ARMOUR=89,HSTONE=92,STAR=93,MACHINE=94,PIE=108,BERRY=100;   // ARMOUR: copper, iron, crystal = 89, 90, 91
+// ---------- more blocks to build with ----------
+// Ids 34-58: a lamp, stone bricks, 8 colours, then a half block and stairs of 3 kinds. 59 to 63 are free, 64 to 127 are items.
+const LAMP=34,SBRICK=35,COLOUR=36,HALF=44,STAIRS=47;
+const COLOURS=[['White','#e9e6dc'],['Red','#c23a34'],['Orange','#e58a2c'],['Yellow','#f0cd3e'],['Green','#4f9e45'],['Blue','#3a66c4'],['Pink','#e48bb0'],['Black','#33333c']];
+const HALF_OF=[PLANKS,SBRICK,BRICK];         // stairs of kind k: STAIRS + 4 x k + turn, the high side is in the west, east, north, south
+const SHAPE=[];                              // block id -> its small boxes in the shader. No entry = a full block
+for(let i=DOOR;i<=RIPE;i++)SHAPE[i]=[i-DOOR];
+{
+  const T_LAMP=tile((px,r,pk)=>{fill(px,pk,['#fff0b8','#ffe795','#fff6d2'].map(hx));box16(px,0,0,15,0,'#8a5f33');box16(px,0,15,15,15,'#8a5f33');box16(px,0,0,0,15,'#8a5f33');box16(px,15,0,15,15,'#8a5f33');box16(px,7,1,8,14,'#e0a94a');box16(px,1,7,14,8,'#e0a94a');});
+  const T_SBRICK=tile((px,r,pk)=>{for(let y=0;y<16;y++)for(let x=0;x<16;x++){const u=(x+(y>>3)*8)&15;px(x,y,(y&7)===7||u===15?hx('#5f636a'):(y&7)===0||u===0?hx('#a9adb4'):pk(P_STONE));}});
+  BL.push({n:'Lamp',t:[T_LAMP,T_LAMP,T_LAMP]},{n:'Stone bricks',t:[T_SBRICK,T_SBRICK,T_SBRICK]});
+  for(const [n,c] of COLOURS){
+    const q=hx(c),t=tile((px,r)=>{for(let y=0;y<16;y++)for(let x=0;x<16;x++){const k=(x===15||y===15?.86:x===0||y===0?1.08:1)*(.96+r()*.08);px(x,y,q.map(v=>v*k));}});
+    BL.push({n:n+' block',t:[t,t,t]});
+  }
+  for(const b of HALF_OF){SHAPE[BL.length]=[10];BL.push({n:'Half '+BL[b].n.toLowerCase(),t:BL[b].t,kind:1});}
+  for(const b of HALF_OF)for(let i=0;i<4;i++){SHAPE[BL.length]=[10,11+i];BL.push({n:BL[b].n+' stairs',t:BL[b].t,kind:1});}
+}
+const isStairs=b=>b>=STAIRS&&b<STAIRS+12,isHalf=b=>b>=HALF&&b<STAIRS,isCut=b=>b>=HALF&&b<STAIRS+12;
+// The second row of blocks, ids 128 to 153 (64 to 127 are items). The world holds one byte, so 255 is the end.
+const COBBLE=128,MOSSY=129,POLISHED=130,DARKSTONE=131,MARBLE=132,GRAVEL=133,CLAY=134,TILES=135,ROOF=136,THATCH=137,DARKWOOD=138,LIGHTWOOD=139,
+  CARVED=140,CLOTH=141,BOOKS=142,HEDGE=143,WINDOW=144,ICE=145,SNOW=146,COPPERB=147,IRONB=148,GLOW=149,LANTERN=150,FLOWERS=151,FENCE=152;   // fence: 152 across z, 153 across x
+{
+  const all=f=>px=>{for(let y=0;y<16;y++)for(let x=0;x<16;x++)f(px,x,y);};
+  const plankLike=(cols,gap,knot)=>tile((px,r,pk)=>{const p=cols.map(hx);for(let b=0;b<4;b++){const c=pk(p),j=(b*7+2)&15;for(let y=0;y<4;y++)for(let x=0;x<16;x++)px(x,b*4+y,y===3||x===j?hx(gap):r()<.14?pk(p):c);px(j+2,b*4+1,hx(knot));}});
+  const frame=(px,c)=>{box16(px,0,0,15,0,c);box16(px,0,15,15,15,c);box16(px,0,0,0,15,c);box16(px,15,0,15,15,c);};
+  const cobble=moss=>tile((px,r,pk)=>{        // round stones: each pixel belongs to the nearest middle
+    const m=[[2,2],[8,1],[13,4],[5,7],[11,9],[1,11],[7,13],[14,14]],c=m.map(()=>pk(['#8e9197','#7b7f86','#a0a3a9','#6f737a'].map(hx)));
+    all((px,x,y)=>{
+      const d=m.map(([a,b])=>Math.hypot(Math.min(Math.abs(x-a),16-Math.abs(x-a)),Math.min(Math.abs(y-b),16-Math.abs(y-b)))),s=[...d].sort((a,b)=>a-b);
+      px(x,y,s[1]-s[0]<.9?hx(moss?'#3c5a30':'#4c5057'):moss&&r()<.38?pk(P_LEAF):c[d.indexOf(s[0])]);
+    })(px);
+  });
+  const metal=(a,b,c)=>tile((px,r)=>{const q=hx(a);for(let y=0;y<16;y++)for(let x=0;x<16;x++)px(x,y,q.map(v=>v*(.97+r()*.04)));frame(px,b);box16(px,0,0,15,0,c);box16(px,0,0,0,15,c);box16(px,3,7,12,8,b);for(const [x,y] of [[2,2],[13,2],[2,13],[13,13]]){px(x,y,hx(c));px(x+1,y+1,hx(b));}});
+  const T={
+    cobble:cobble(false),mossy:cobble(true),
+    polished:tile((px,r,pk)=>{fill(px,pk,['#a4a7ad','#a1a4aa'].map(hx));box16(px,0,0,15,0,'#c3c6cb');box16(px,0,0,0,15,'#c3c6cb');box16(px,0,15,15,15,'#74787f');box16(px,15,0,15,15,'#74787f');}),
+    dark:tile((px,r,pk)=>{fill(px,pk,['#3b3d48','#353741','#42444f'].map(hx));for(let i=0;i<6;i++){const x=r()*16|0,y=r()*16|0;px(x,y,hx('#5a5d6b'));px(x+1,y,hx('#5a5d6b'));px(x+1,y+1,hx('#24252d'));}}),
+    marble:tile((px,r,pk)=>{fill(px,pk,['#f0eeea','#eae8e4','#f5f3f0'].map(hx));for(const s of [2,10]){let x=s;for(let y=0;y<16;y++){px(x,y,hx('#b4b2b8'));px(x+1,y,hx('#d3d1d4'));if(r()<.6)x++;}}}),
+    gravel:tile((px,r,pk)=>{fill(px,pk,['#8b8580','#77716c'].map(hx));for(let i=0;i<22;i++){const x=r()*16|0,y=r()*16|0,c=pk(['#a69f97','#64605d','#b8aa98','#8f7f70'].map(hx));px(x,y,c);px(x+1,y,c);if(r()<.5)px(x,y+1,hx('#524e4b'));}}),
+    clay:tile((px,r,pk)=>{fill(px,pk,['#a9b0bf','#a3aab9'].map(hx));for(let i=0;i<4;i++){const x=r()*12|0,y=r()*16|0;for(let k=0;k<4;k++)px(x+k,y,hx('#8f97a8'));}}),
+    tiles:tile((px,r,pk)=>{all((px,x,y)=>{const u=x&7,v=y&7;px(x,y,u===7||v===7?hx('#6e3a22'):u===0||v===0?hx('#e09a66'):((x>>3)+(y>>3))&1?pk(['#c97844','#c4723f'].map(hx)):pk(['#b4632f','#ae5e2c'].map(hx)));})(px);}),
+    roof:tile((px,r,pk)=>{all((px,x,y)=>{const row=y>>2,u=(x+(row&1)*4)&7,v=y&3;px(x,y,v===3&&(u<2||u>5)||v===0&&u>1&&u<6&&row<0?hx('#22303f'):u===0||v===3?hx('#2c4155'):v===0?hx('#6f93ae'):pk(['#48677f','#527389'].map(hx)));})(px);}),
+    thatch:tile((px,r,pk)=>{for(let x=0;x<16;x++){const o=r()*5|0;for(let y=0;y<16;y++)px(x,y,(y+o)%8===7?hx('#8d6c26'):pk(['#d8b551','#c9a441','#e3c468'].map(hx)));}for(let i=0;i<5;i++){const x=r()*14|0,y=r()*16|0;px(x,y,hx('#f3dc8e'));px(x+1,y+1,hx('#f3dc8e'));}}),
+    darkwood:plankLike(['#5b3a24','#53341f','#634029'],'#33200f','#2a190b'),
+    lightwood:plankLike(['#ecd9ac','#e6d19f','#f1e0b8'],'#b99b63','#a98a52'),
+    carved:tile((px,r,pk)=>{fill(px,pk,['#a8703a','#a06a35'].map(hx));frame(px,'#6a4320');all((px,x,y)=>{const d=Math.abs(x-7.5)+Math.abs(y-7.5);if(d===6||d===2)px(x,y,hx('#6a4320'));else if(d===5)px(x,y,hx('#cf9656'));})(px);}),
+    cloth:tile((px,r,pk)=>{all((px,x,y)=>{const a=(x&7)<4,b=(y&7)<4;const c=a&&b?'#b8434f':a||b?'#d98a8a':'#f1e4d3';px(x,y,hx(c).map(v=>v*((x+y)&1?.95:1)));})(px);}),
+    books:tile((px,r,pk)=>{fill(px,pk,P_PLANK);for(const y0 of [1,9]){box16(px,1,y0,14,y0+5,'#3a2614');for(let x=1;x<15;x+=2){const c=['#b8434f','#3a66c4','#4f9e45','#e0b23c','#7a4fd0','#d8d0c0'][r()*6|0],h=r()<.3?1:0;box16(px,x,y0+h,x+1,y0+5,c);px(x+1,y0+2,hx('#1d140b'));px(x,y0+3,hx('#f4e3a0'));}}box16(px,0,7,15,7,'#8c6636');box16(px,0,15,15,15,'#8c6636');}),
+    hedge:tile((px,r,pk)=>{fill(px,pk,['#2c6b2a','#357a30','#24591f','#3f8a37'].map(hx));for(let i=0;i<6;i++){const x=r()*15|0,y=r()*15|0,c=pk(['#ffd9ec','#ff9ac4'].map(hx));px(x,y,c);px(x+1,y,c);px(x,y+1,c);px(x+1,y+1,hx('#ffe27a'));}}),
+    window:tile(px=>{all((px,x,y)=>px(x,y,hx('#cdeeff'),0))(px);frame(px,'#6a4320');box16(px,1,1,14,1,'#a8703a');box16(px,1,1,1,14,'#a8703a');box16(px,7,1,8,14,'#8a5a2c');box16(px,1,7,14,8,'#8a5a2c');for(const [x,y] of [[4,4],[3,5],[12,4],[11,5],[4,11],[12,11]])px(x,y,[255,255,255]);}),
+    ice:tile((px,r,pk)=>{fill(px,pk,['#a5d8f2','#9bd0ee','#b2e0f6'].map(hx));for(let i=0;i<4;i++){let x=r()*16|0,y=r()*16|0;for(let k=0;k<6;k++){px(x,y,hx('#e6f8ff'));x++;if(r()<.6)y++;}}}),
+    snow:tile((px,r,pk)=>{fill(px,pk,['#f6fafd','#eef4fa','#fbfdff'].map(hx));for(let i=0;i<8;i++)px(r()*16|0,r()*16|0,hx('#d3e0ee'));}),
+    copper:metal('#d8783c','#9a4a1c','#ffc08a'),iron:metal('#dcdad8','#8f8b88','#ffffff'),
+    glow:tile((px,r,pk)=>{fill(px,pk,['#2a8f9c','#32a5b0'].map(hx));for(const [x,y,h] of [[2,3,8],[6,1,6],[10,4,9],[13,1,5],[7,9,6],[4,12,3]])for(let k=0;k<h;k++){px(x,y+k,hx('#d8ffff'));px(x+1,y+k,hx('#6ff0f4'));}}),
+    // the shader shows only the middle of it: 5 to 10 across, 7 to 15 down
+    lantern:tile(px=>{all((px,x,y)=>px(x,y,hx('#3a3d46')))(px);box16(px,6,9,9,13,'#ffd25a');box16(px,7,10,8,12,'#fff6c8');}),
+    flowers:tile((px,r)=>{all((px,x,y)=>px(x,y,hx('#4f9e45'),0))(px);[[2,3,'#e5484d'],[6,1,'#ffd94a'],[10,4,'#ffffff'],[13,2,'#7a8cff'],[8,7,'#ff8ac0']].forEach(([x,y,c])=>{box16(px,x,y+2,x,15,'#3f8a37');px(x+1,y+7,hx('#58b13c'));box16(px,x-1,y,x+1,y+2,c);px(x,y+1,hx(c==='#ffd94a'?'#c9762c':'#ffe27a'));});}),
+    fence:tile(px=>{all((px,x,y)=>px(x,y,hx('#a8703a'),0))(px);for(const x of [1,6,11]){box16(px,x,1,x+2,15,'#b98048');box16(px,x+2,1,x+2,15,'#8a5a2c');px(x+1,0,hx('#cf9656'));}box16(px,0,4,15,5,'#a06a35');box16(px,0,11,15,12,'#a06a35');}),
+  };
+  const add=(id,n,t,kind,top=t)=>{BL[id]={n,t:[top,t,top],kind};};
+  add(COBBLE,'Cobble',T.cobble);add(MOSSY,'Mossy cobble',T.mossy);add(POLISHED,'Smooth stone',T.polished);add(DARKSTONE,'Dark stone',T.dark);add(MARBLE,'Marble',T.marble);
+  add(GRAVEL,'Gravel',T.gravel);add(CLAY,'Clay',T.clay);add(TILES,'Clay tiles',T.tiles);add(ROOF,'Roof tiles',T.roof);add(THATCH,'Straw roof',T.thatch);
+  add(DARKWOOD,'Dark planks',T.darkwood);add(LIGHTWOOD,'Light planks',T.lightwood);add(CARVED,'Carved wood',T.carved);add(CLOTH,'Cloth',T.cloth);add(BOOKS,'Bookshelf',T.books,0,T_PLANK);
+  add(HEDGE,'Flower hedge',T.hedge);add(WINDOW,'Window',T.window,1);add(ICE,'Ice',T.ice);add(SNOW,'Snow',T.snow);add(COPPERB,'Copper block',T.copper);add(IRONB,'Iron block',T.iron);
+  add(GLOW,'Glowing crystal',T.glow);add(LANTERN,'Lantern',T.lantern,1);add(FLOWERS,'Flowers',T.flowers,1);add(FENCE,'Fence',T.fence,1);add(FENCE+1,'Fence',T.fence,1);
+  SHAPE[LANTERN]=[15];SHAPE[FLOWERS]=[8];SHAPE[FENCE]=[0];SHAPE[FENCE+1]=[1];
+}
+const isBlock=id=>id<64||id>127,isFence=b=>b===FENCE||b===FENCE+1,isLight=b=>isTorch(b)||b===LAMP||b===GLOW||b===LANTERN;
 // All numbers that set the pace of digging and making things. Change one at a time and play the start again.
 const CRAFT={
   // ores: block, lowest y, highest y, lumps in the world, blocks in a lump
@@ -246,9 +315,9 @@ const CRAFT={
   grow:240,pieHeal:8,                        // seconds until a bush has berries, health from a pie
   torch:10,safe:7,                           // blocks: how far a torch shines, how far it keeps monsters away
 };
-const OPAQUE=new Uint8Array(64),SOLID=new Uint8Array(64),KIND=new Uint8Array(64);
-const isThin=i=>isTorch(i)||i>=DOOR+2;       // one can walk through it, but aim at it
-for(let i=1;i<BL.length;i++){KIND[i]=BL[i].kind||0;OPAQUE[i]=KIND[i]?0:1;SOLID[i]=i===WATER||isThin(i)?0:1;}
+const OPAQUE=new Uint8Array(256),SOLID=new Uint8Array(256),KIND=new Uint8Array(256);
+const isThin=i=>isTorch(i)||i>=DOOR+2&&i<=RIPE||i===LANTERN||i===FLOWERS;       // one can walk through it, but aim at it
+for(let i=1;i<BL.length;i++)if(BL[i]){KIND[i]=BL[i].kind||0;OPAQUE[i]=KIND[i]?0:1;SOLID[i]=i===WATER||isThin(i)?0:1;}
 
 // ---------- WebGL ----------
 const cv=document.getElementById('c');
@@ -269,7 +338,7 @@ function mkProg(vs,fs){
 }
 // Blocks. One vertex is 8 bytes: x,y,z inside the chunk, corner + 4 x torch light (0-63), then tile, shade, sky light, shape.
 // shape: 0 = plain, 1 = water top (lower), 2 and up = a side of a torch, moved in to the thin stick: 2 + face + 6 x wall.
-// 32 and up = a smaller box (door, ladder, bush): 32 + corner bits x,y,z + 8 x (block - DOOR), LO and HI are its two ends.
+// 32 and up = a smaller box (door, ladder, bush, half block, stairs): 32 + corner bits x,y,z + 8 x number of the box (SHAPE), LO and HI are its two ends.
 const blk=mkProg(`#version 300 es
 layout(location=0) in vec4 aPos;
 layout(location=1) in vec4 aDat;
@@ -277,8 +346,8 @@ uniform mat4 uMVP;uniform vec3 uOff,uScale,uCam;
 out vec3 vUV;out float vShade,vSky,vTorch,vDist;
 const vec3 IN[6]=vec3[6](vec3(-.4375,0,0),vec3(.4375,0,0),vec3(0,-.375,0),vec3(0),vec3(0,0,-.4375),vec3(0,0,.4375));
 const vec3 WALL[5]=vec3[5](vec3(0),vec3(-.4,.2,0),vec3(.4,.2,0),vec3(0,.2,-.4),vec3(0,.2,.4));
-const vec3 LO[10]=vec3[10](vec3(0,0,.42),vec3(.42,0,0),vec3(0),vec3(0),vec3(0),vec3(.92,0,0),vec3(0),vec3(0,0,.92),vec3(.2,0,.2),vec3(.08,0,.08));
-const vec3 HI[10]=vec3[10](vec3(1,1,.58),vec3(.58,1,1),vec3(.16,1,1),vec3(1,1,.16),vec3(.08,1,1),vec3(1),vec3(1,1,.08),vec3(1),vec3(.8,.5,.8),vec3(.92,.9,.92));
+const vec3 LO[16]=vec3[16](vec3(0,0,.42),vec3(.42,0,0),vec3(0),vec3(0),vec3(0),vec3(.92,0,0),vec3(0),vec3(0,0,.92),vec3(.2,0,.2),vec3(.08,0,.08),vec3(0),vec3(0,.5,0),vec3(.5,.5,0),vec3(0,.5,0),vec3(0,.5,.5),vec3(.3125,0,.3125));
+const vec3 HI[16]=vec3[16](vec3(1,1,.58),vec3(.58,1,1),vec3(.16,1,1),vec3(1,1,.16),vec3(.08,1,1),vec3(1),vec3(1,1,.08),vec3(1),vec3(.8,.5,.8),vec3(.92,.9,.92),vec3(1,.5,1),vec3(.5,1,1),vec3(1),vec3(1,1,.5),vec3(1),vec3(.6875,.5625,.6875));
 void main(){
   vec3 p=aPos.xyz*uScale+uOff;
   int c=int(aPos.w)&3,s=int(aDat.w);
@@ -287,6 +356,7 @@ void main(){
   if(s>31){int k=(s-32)>>3;vec3 q=vec3(float(s&1),float((s>>1)&1),float((s>>2)&1));p+=mix(LO[k],HI[k],q)-q;}
   else if(s>1)p+=IN[(s-2)%6]+WALL[(s-2)/6];
   vUV=vec3(float(c&1),float(c>>1),aDat.x);
+  if(s>111){int k=(s-32)>>3,f=int(aDat.y);vec3 w=mix(LO[k],HI[k],vec3(float(s&1),float((s>>1)&1),float((s>>2)&1)));vUV.xy=f==178?vec2(w.z,1.-w.y):f==216?vec2(w.x,1.-w.y):w.xz;}   // half blocks: cut the picture, do not squeeze it
   vShade=aDat.y/255.;vSky=aDat.z/255.;
   vDist=distance(p,uCam);
   gl_Position=uMVP*vec4(p,1.);
@@ -456,7 +526,7 @@ function generate(){
   }
   buildPlaces();
 }
-function colTop(x,z){const b=(z*WX+x)*WY;let y=WY-1;while(y>0&&!OPAQUE[world[b+y]])y--;topY[z*WX+x]=y;}
+function colTop(x,z){const b=(z*WX+x)*WY;let y=WY-1;while(y>0&&!OPAQUE[world[b+y]]&&!isCut(world[b+y]))y--;topY[z*WX+x]=y;}
 
 // ---------- chunk meshes ----------
 // each face: direction, shade, then 4 corners (bottom-left, bottom-right, top-right, top-left seen from outside)
@@ -488,19 +558,19 @@ function torchLight(x,y,z,list){             // 0 to 63
 const torchNear=(x,y,z,r=CRAFT.safe)=>{for(const t of torches.values())if(Math.hypot(t[0]+.5-x,t[1]+.5-y,t[2]+.5-z)<r)return true;return false;};
 function findTorches(){
   torches.clear();
-  for(let i=0;i<world.length;i++)if(isTorch(world[i])){const c=i/WY|0;torches.set(i,[c%WX,i%WY,c/WX|0]);}
+  for(let i=0;i<world.length;i++)if(isLight(world[i])){const c=i/WY|0;torches.set(i,[c%WX,i%WY,c/WX|0]);}
 }
 function meshChunk(c){
   ml[0]=ml[1]=ml[2]=0;
   const bx=c.cx*CS,bz=c.cz*CS;
-  const near=[...torches.values()].filter(t=>t[0]>bx-TORCH_R-1&&t[0]<bx+CS+TORCH_R&&t[2]>bz-TORCH_R-1&&t[2]<bz+CS+TORCH_R);
+  const near=fewLights([...torches.values()].filter(t=>t[0]>bx-TORCH_R-1&&t[0]<bx+CS+TORCH_R&&t[2]>bz-TORCH_R-1&&t[2]<bz+CS+TORCH_R));
   for(let lz=0;lz<CS;lz++)for(let lx=0;lx<CS;lx++){
     const x=bx+lx,z=bz+lz,base=(z*WX+x)*WY;
     for(let y=0;y<WY;y++){
       const b=world[base+y];if(!b)continue;
-      const k=KIND[b],tl=BL[b].t,low=b===WATER&&get(x,y+1,z)!==WATER,tb=isTorch(b),box=b>=DOOR;
-      for(let f=0;f<6;f++){
-        const F=FACES[f],ax=x+F[0],ay=y+F[1],az=z+F[2],n=get(ax,ay,az);
+      const k=KIND[b],tl=BL[b].t,low=b===WATER&&get(x,y+1,z)!==WATER,tb=isTorch(b),box=SHAPE[b];
+      for(let g=0,all=box?box.length*6:6;g<all;g++){
+        const f=g%6,F=FACES[f],ax=x+F[0],ay=y+F[1],az=z+F[2],n=get(ax,ay,az);
         if((OPAQUE[n]||n===b)&&!tb&&!box)continue;
         if(ml[k]+48>mb[k].length){const nb=new Uint8Array(mb[k].length*2);nb.set(mb[k]);mb[k]=nb;}
         const a=mb[k],C=F[4],t=f===2?tl[0]:f===3?tl[2]:tl[1],sk=skyAt(ax,ay,az);
@@ -509,7 +579,7 @@ function meshChunk(c){
         for(let i=0;i<6;i++){
           const v=ORDER[i],q=v*3;
           a[o]=lx+C[q];a[o+1]=y+C[q+1];a[o+2]=lz+C[q+2];a[o+3]=CORN[v]|tq<<2;
-          a[o+4]=t;a[o+5]=F[3];a[o+6]=sk;a[o+7]=tb?2+f+6*(b-TORCH):box?32+C[q]+2*C[q+1]+4*C[q+2]+8*(b-DOOR):low&&C[q+1]?1:0;o+=8;
+          a[o+4]=t;a[o+5]=F[3];a[o+6]=sk;a[o+7]=tb?2+f+6*(b-TORCH):box?32+C[q]+2*C[q+1]+4*C[q+2]+8*box[g/6|0]:low&&C[q+1]?1:0;o+=8;
         }
         ml[k]=o;
       }
@@ -534,14 +604,14 @@ const FAR=1500,OCEAN=[[-FAR,-FAR,FAR,WZ+2*FAR],[WX,-FAR,FAR,WZ+2*FAR],[0,-FAR,WX
 const changes=new Map();                     // world index -> block, only what differs from generate()
 function meshAround(x,z,r=3){                // skyAt looks 2 columns away and faces 1 more, so the next chunks can change too
   const a=clamp((x-r)>>4,0,NCX-1),b=clamp((x+r)>>4,0,NCX-1),c=clamp((z-r)>>4,0,NCZ-1),d=clamp((z+r)>>4,0,NCZ-1);
-  for(let j=c;j<=d;j++)for(let i=a;i<=b;i++)meshChunk(chunks[j*NCX+i]);
+  for(let j=c;j<=d;j++)for(let i=a;i<=b;i++){const k=chunks[j*NCX+i];if(torches.size>500&&mode==='build')dirty.add(k);else meshChunk(k);}   // so many lights are slow: over some frames
 }
 function setBlock(x,y,z,b){
   if(x<0||z<0||x>=WX||z>=WZ||y<1||y>=WY)return false;
   const i=(z*WX+x)*WY+y;
-  const lamp=isTorch(b)||isTorch(world[i]);
-  if(isTorch(b))torches.set(i,[x,y,z]);else torches.delete(i);
-  world[i]=b;changes.set(i,b);colTop(x,z);meshAround(x,z,lamp?TORCH_R+1:3);
+  const lamp=isLight(b)||isLight(world[i]);
+  if(isLight(b))torches.set(i,[x,y,z]);else torches.delete(i);
+  note(i);world[i]=b;changes.set(i,b);colTop(x,z);meshAround(x,z,lamp?TORCH_R+1:3);
   return true;
 }
 // the first block the ray meets (water does not count), with the side it came in through; null = nothing in reach
@@ -551,7 +621,8 @@ function castBlock(ox,oy,oz,dx,dy,dz,reach,thin=true){   // thin=false: look thr
   let tx=(dx>0?x+1-ox:ox-x)*ix,ty=(dy>0?y+1-oy:oy-y)*iy,tz=(dz>0?z+1-oz:oz-z)*iz;
   while(t<=reach){
     const b=get(x,y,z);
-    if(SOLID[b]||thin&&t>0&&isThin(b))return {x,y,z,b,nx,ny,nz,t};   // t>0: not the thin block around the eyes
+    if(isCut(b)){const r=rayHalf(b,ox-x,oy-y,oz-z,dx,dy,dz);if(r&&r.t<=reach)return {x,y,z,b,...r};}
+    else if(SOLID[b]||thin&&t>0&&isThin(b))return {x,y,z,b,nx,ny,nz,t};   // t>0: not the thin block around the eyes
     if(tx<ty&&tx<tz){t=tx;tx+=ix;x+=sx;nx=-sx;ny=nz=0;}
     else if(ty<tz){t=ty;ty+=iy;y+=sy;ny=-sy;nx=nz=0;}
     else{t=tz;tz+=iz;z+=sz;nz=-sz;nx=ny=0;}
@@ -560,12 +631,12 @@ function castBlock(ox,oy,oz,dx,dy,dz,reach,thin=true){   // thin=false: look thr
 }
 
 // ---------- things the player carries ----------
-// Slots 0-8 are the bar, 9-35 the bag. A slot is null or {id,n}. Ids below 64 are blocks, from 64 on other items.
+// Slots 0-8 are the bar, 9-35 the bag. A slot is null or {id,n}. Ids 64 to 127 are other items, the rest are blocks.
 let mode='survival';                         // 'survival' or 'build' (no limits, no danger)
 let inv=new Array(36).fill(null),cur=0;
 const STACK=99;
 const ITEMS={};                              // id:{n:name,icon:canvas} for items that are not blocks
-const itemName=id=>id<64?BL[id].n:ITEMS[id].n;
+const itemName=id=>isBlock(id)?BL[id].n:ITEMS[id].n;
 const itemTip=id=>ITEMS[id]&&ITEMS[id].tip?' - '+ITEMS[id].tip:'';   // what a thing is good for, shown in the bag
 function give(id,n=1){                       // returns how many did not fit
   const max=maxOf(id);
@@ -589,19 +660,21 @@ let dropOf=b=>b===GRASS?DIRT:b===GLASS?0:b;               // what I get, 0 = not
 let taps=0;                                  // clicks in a row that broke nothing: a new player may not know to hold the button
 let tapL=false,tapR=false;                   // a click shorter than one frame still counts
 let mouseL=false,mouseR=false,digT=0,digAt=null,useT=0,target=null;
-const lookDir=()=>{const c=Math.cos(P.pitch);return [Math.sin(P.yaw)*c,Math.sin(P.pitch),-Math.cos(P.yaw)*c];};
-const aimBlock=()=>castBlock(P.x,P.y+EYE,P.z,...lookDir(),REACH);
+const lookDir=()=>{if(finger)return fingerDir();const c=Math.cos(P.pitch);return [Math.sin(P.yaw)*c,Math.sin(P.pitch),-Math.cos(P.yaw)*c];};
+const aimBlock=()=>castBlock(P.x,P.y+EYE,P.z,...lookDir(),mode==='build'?BUILD.reach:REACH);
 function digOut(h){
   const b=h.b;
   if(b===CORE||!canDig(h))return;
+  undoStep();
   setBlock(h.x,h.y,h.z,AIR);taps=0;
   if(mode!=='build'){const d=dropOf(b);if(d)keep(d);}
   run('broke',h.x,h.y,h.z,b);
 }
 function useAt(h){
+  undoStep();
   if(run('use',h))return;
   const s=inv[cur];
-  if(!h||!s||s.id>=64)return;
+  if(!h||!s||!isBlock(s.id))return;
   const lamp=isTorch(h.b)&&SOLID[s.id],k=lamp?0:1;   // a block takes the place of a torch, so a torch cannot stop the way up
   const x=h.x+h.nx*k,y=h.y+h.ny*k,z=h.z+h.nz*k,b=get(x,y,z);
   if(y>=WY-1){say('This is the top of the world');return;}
@@ -622,10 +695,10 @@ function handUpdate(dt){
   if(mouseL&&h){
     if(!digAt||digAt.x!==h.x||digAt.y!==h.y||digAt.z!==h.z){digT=0;digAt=h;}
     digT+=dt;
-    if(digT>=(mode==='build'?.18:breakTime(h.b))){digOut(h);digT=0;digAt=null;}
+    if(digT>=(mode==='build'?BUILD.dig:breakTime(h.b))){digOut(h);digT=0;digAt=null;}
   }else{digT=0;digAt=null;}
   useT-=dt;
-  if((mouseR||tapR)&&useT<=0){useT=.22;tapR=false;useAt(h);}
+  if((mouseR||tapR)&&useT<=0){useT=mode==='build'&&!tapR?BUILD.place:.22;tapR=false;useAt(h);}
 }
 
 // ---------- player ----------
@@ -635,8 +708,35 @@ const DAYLEN=600;                            // seconds in one day and night
 const isNight=()=>dayT>DAYPART+.02&&dayT<.98;
 function hits(x,y,z){
   const x0=Math.floor(x-HW),x1=Math.floor(x+HW),y0=Math.floor(y),y1=Math.floor(y+PH),z0=Math.floor(z-HW),z1=Math.floor(z+HW);
-  for(let yy=y0;yy<=y1;yy++)for(let zz=z0;zz<=z1;zz++)for(let xx=x0;xx<=x1;xx++)if(SOLID[get(xx,yy,zz)])return true;
+  for(let yy=y0;yy<=y1;yy++)for(let zz=z0;zz<=z1;zz++)for(let xx=x0;xx<=x1;xx++){const b=get(xx,yy,zz);if(SOLID[b]&&(!isCut(b)||inHalf(b,x-xx,y-yy,z-zz)))return true;}
   return false;
+}
+// Half blocks and stairs. x,y,z = the player's feet, seen from the corner of the block.
+function inHalf(b,x,y,z){
+  if(y<.5)return true;                       // the low half fills the whole square
+  if(isHalf(b)||y>=1)return false;
+  const s=(b-STAIRS)%4;return s===0?x-HW<.5:s===1?x+HW>.5:s===2?z-HW<.5:z+HW>.5;
+}
+// the ray against the real shape, so a look over a half block goes on to what is behind it. o = the eye seen from the corner of the block
+function rayHalf(b,ox,oy,oz,dx,dy,dz){
+  let best=null;
+  const s=(b-STAIRS)%4,boxes=[[0,0,0,1,.5,1]];
+  if(!isHalf(b))boxes.push([s===1?.5:0,.5,s===3?.5:0,s===0?.5:1,1,s===2?.5:1]);
+  for(const q of boxes){
+    let t0=0,t1=1e9,n=[0,0,0];
+    [[ox,dx],[oy,dy],[oz,dz]].forEach(([o,d],i)=>{
+      const a=(q[i]-o)/d,c=(q[i+3]-o)/d;
+      if(Math.min(a,c)>t0){t0=Math.min(a,c);n=[0,0,0];n[i]=d>0?-1:1;}
+      t1=Math.min(t1,Math.max(a,c));
+    });
+    if(t0<=t1&&(!best||t0<best.t))best={t:t0,nx:n[0],ny:n[1],nz:n[2]};
+  }
+  return best;
+}
+let eyeLow=0;                                // after a step up the eyes follow smoothly
+function stepUp(x,z){                        // half a block is climbed without a jump
+  if(airT||fly||hits(x,P.y+.501,z)||hits(P.x,P.y+.501,P.z))return false;
+  P.y+=.501;eyeLow=Math.min(.6,eyeLow+.5);return true;
 }
 function findSpawn(){
   for(let r=0;r<120;r++)for(let i=0,n=Math.max(1,r*6);i<n;i++){
@@ -649,14 +749,15 @@ function findSpawn(){
 }
 let jumpT=0,airT=0;                          // time left of an early jump press, time since the feet left the ground
 function step(dt){
-  const f=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0),s=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0);
-  const wet=get(Math.floor(P.x),Math.floor(P.y+.5),Math.floor(P.z))===WATER;
-  let sp=keys.ShiftLeft||keys.ShiftRight?6.5:4.3;if(wet)sp*=.55;
-  const sneak=keys.KeyC&&P.ground&&!wet;if(sneak)sp=EXPLORE.sneak;
+  const f=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0)+walkF,s=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0)+walkS;
+  const wet=!fly&&get(Math.floor(P.x),Math.floor(P.y+.5),Math.floor(P.z))===WATER;
+  let sp=fly?(keys.ShiftLeft||keys.ShiftRight?BUILD.fast:BUILD.fly):keys.ShiftLeft||keys.ShiftRight?6.5:4.3;if(wet)sp*=.55;
+  const sneak=keys.KeyC&&P.ground&&!wet&&!fly;if(sneak)sp=EXPLORE.sneak;
   const len=Math.hypot(f,s)||1,sy=Math.sin(P.yaw),cy=Math.cos(P.yaw);
-  const k=Math.min(1,dt*(P.ground||wet?14:5));
+  const k=Math.min(1,dt*(P.ground||wet||fly?14:5));
   P.vx+=((f*sy+s*cy)/len*sp-P.vx)*k;P.vz+=((-f*cy+s*sy)/len*sp-P.vz)*k;
-  if(wet){
+  if(fly)P.vy+=(((keys.Space&&P.y<WY+20?1:0)-(keys.KeyC?1:0))*BUILD.rise-P.vy)*Math.min(1,dt*14);
+  else if(wet){
     P.vy-=7*dt;if(keys.Space)P.vy+=24*dt;
     P.vy-=P.vy*3*dt;
     if(keys.Space&&P.wall&&P.vy<6.5)P.vy=6.5;           // hop out of the water onto the shore
@@ -664,19 +765,19 @@ function step(dt){
     P.vy=keys.Space||f>0&&P.wall?3.4:keys.KeyC?0:Math.max(-2.8,P.vy-27*dt);
   }else P.vy=Math.max(-50,P.vy-27*dt);
   airT=P.ground?0:airT+dt;jumpT-=dt;
-  if((keys.Space||jumpT>0)&&(P.ground||(airT<EXPLORE.jumpLate&&!wet))){P.vy=8.4;airT=9;jumpT=0;}
+  if((keys.Space||jumpT>0)&&!fly&&(P.ground||(airT<EXPLORE.jumpLate&&!wet))){P.vy=8.4;airT=9;jumpT=0;}
   P.wall=false;P.ground=false;
   let n=P.x+P.vx*dt;
-  if(hits(n,P.y,P.z)){n=P.vx>0?Math.floor(n+HW)-HW-1e-4:Math.floor(n-HW)+1+HW+1e-4;P.vx=0;P.wall=true;}
+  if(hits(n,P.y,P.z)&&!stepUp(n,P.z)){n=P.vx>0?Math.floor(n+HW)-HW-1e-4:Math.floor(n-HW)+1+HW+1e-4;if(Math.abs(n-P.x)>.4)n=P.x;P.vx=0;P.wall=true;}
   else if(sneak&&!hits(n,P.y-.05,P.z)){n=P.x;P.vx=0;}   // no ground there: stay on the edge
   P.x=clamp(n,HW+.01,WX-HW-.01);
   n=P.z+P.vz*dt;
-  if(hits(P.x,P.y,n)){n=P.vz>0?Math.floor(n+HW)-HW-1e-4:Math.floor(n-HW)+1+HW+1e-4;P.vz=0;P.wall=true;}
+  if(hits(P.x,P.y,n)&&!stepUp(P.x,n)){n=P.vz>0?Math.floor(n+HW)-HW-1e-4:Math.floor(n-HW)+1+HW+1e-4;if(Math.abs(n-P.z)>.4)n=P.z;P.vz=0;P.wall=true;}
   else if(sneak&&!hits(P.x,P.y-.05,n)){n=P.z;P.vz=0;}
   P.z=clamp(n,HW+.01,WZ-HW-.01);
   n=P.y+P.vy*dt;
   if(hits(P.x,n,P.z)){
-    if(P.vy<0){n=Math.floor(n)+1;P.ground=true;}else n=Math.floor(n+PH)-PH-1e-4;
+    if(P.vy<0){n=Math.floor(n)+(hits(P.x,Math.floor(n)+.5,P.z)?1:.5);P.ground=true;}else n=Math.floor(n+PH)-PH-1e-4;
     P.vy=0;
   }
   P.y=n;
@@ -718,14 +819,14 @@ const boxVao=gl.createVertexArray();
 // Only inside a draw hook. The box gets darker in caves and at night, bright=true keeps its colour.
 function drawBox(x,y,z,sx,sy,sz,yaw,col,bright,lines){
   let l=[1,1,1];
-  if(!bright){const k=skyAt(Math.floor(x),Math.floor(y+.5),Math.floor(z))/255,q=torchLight(Math.floor(x),Math.floor(y+.5),Math.floor(z))/63;l=curS.light.map(v=>Math.max(v*k,q,.15));}
+  if(!bright){const k=skyAt(Math.floor(x),Math.floor(y+.5),Math.floor(z))/255,q=torchLight(Math.floor(x),Math.floor(y+.5),Math.floor(z),boxLights)/63;l=curS.light.map(v=>Math.max(v*k,q,.15));}
   gl.uniform3f(boxP.u.uPos,x,y,z);gl.uniform3f(boxP.u.uSize,sx,sy,sz);
   gl.uniform2f(boxP.u.uRot,Math.cos(yaw),Math.sin(yaw));
   gl.uniform4f(boxP.u.uCol,col[0]*l[0],col[1]*l[1],col[2]*l[2],1);
   if(lines)gl.drawArrays(gl.LINES,36,24);else gl.drawArrays(gl.TRIANGLES,0,36);
 }
-let curS=null;
-hooks.draw.push(()=>{if(target&&playing)drawBox(target.x+.5,target.y-.003,target.z+.5,1.006,1.006,1.006,0,[.05,.05,.05],true,true);});
+let curS=null,boxLights;
+hooks.draw.push(()=>{if(target&&playing)drawBox(target.x+.5,target.y-.003,target.z+.5,1.006,isHalf(target.b)?.506:1.006,1.006,0,[.05,.05,.05],true,true);});
 
 // ---------- health, food, air and the lost bag (survival mode only) ----------
 // Other code may call hurtPlayer(), listen on hooks.mob and replace wakeAt.
@@ -1301,7 +1402,7 @@ function skyState(){
   };
 }
 function resize(){
-  const s=Math.min(window.devicePixelRatio||1,1.5),w=Math.max(1,Math.round(innerWidth*s)),h=Math.max(1,Math.round(innerHeight*s));
+  const s=Math.min(window.devicePixelRatio||1,1.5)*sharp,w=Math.max(1,Math.round(innerWidth*s)),h=Math.max(1,Math.round(innerHeight*s));
   if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;}
 }
 const wetEl=document.getElementById('wet');
@@ -1309,7 +1410,7 @@ let vis=[];
 function draw(){
   resize();
   gl.viewport(0,0,cv.width,cv.height);
-  const S=curS=skyState(),ex=P.x,ey=P.y+EYE,ez=P.z;
+  const S=curS=skyState(),ex=P.x,ey=P.y+EYE-eyeLow,ez=P.z;
   const cp=Math.cos(P.pitch),sp=Math.sin(P.pitch),cy=Math.cos(P.yaw),sy=Math.sin(P.yaw);
   const fx=sy*cp,fy=sp,fz=-cy*cp,rx=cy,rz=sy,ux=-sy*sp,uy=cp,uz=cy*sp;
   const tf=Math.tan(FOV/2),asp=cv.width/cv.height,nr=.08,fr=600;
@@ -1378,7 +1479,7 @@ function say(t,sec=2.5){msgEl.textContent=t;msgT=sec;}
 const tileIcon=t=>{const c=document.createElement('canvas');c.width=c.height=TS;c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(tiles[t]),TS,TS),0,0);return c;};
 const icons={};
 function iconOf(id){                         // a new canvas each time, because one canvas can only be in one place
-  const src=icons[id]||(icons[id]=id<64?tileIcon(BL[id].t[1]):ITEMS[id].icon);
+  const src=icons[id]||(icons[id]=isBlock(id)?tileIcon(BL[id].t[1]):ITEMS[id].icon);
   const c=document.createElement('canvas');c.width=c.height=TS;c.getContext('2d').drawImage(src,0,0);return c;
 }
 function slotEl(s,on){
@@ -1409,7 +1510,8 @@ const saveKey=m=>m==='build'?SAVE+'-build':SAVE;   // each mode has its own worl
 let saveT=15,saveBad=false;
 function save(){
   if(!ready)return;
-  const o={seed,mode,dayT,cur,inv,p:[P.x,P.y,P.z,P.yaw,P.pitch],ch:[...changes].flat(),parts:{}};
+  const o={seed,mode,dayT,cur,inv,p:[P.x,P.y,P.z,P.yaw,P.pitch],ch:[],parts:{}};
+  if(changes.size>BUILD.pack)o.runs=packChanges();else o.ch=[...changes].flat();
   for(const k in saveParts)o.parts[k]=saveParts[k].get();
   try{localStorage.setItem(saveKey(mode),JSON.stringify(o));localStorage.setItem(LAST,mode);saveBad=false;}
   catch(e){if(!saveBad)say('Could not save the world',4);saveBad=true;}
@@ -1747,7 +1849,7 @@ function drawSide(){
   const g=$('sideG');
   if(mode==='build'){
     $('sideT').textContent='ALL BLOCKS';g.className='grid';
-    g.replaceChildren(...BL.map((b,id)=>{if(!b||id===CORE||id>TORCH&&id!==DOOR&&id!==LADDER)return null;const d=slotEl({id,n:1});d.dataset.a='all';d.dataset.i=id;return d;}).filter(d=>d));
+    const top=g.scrollTop;g.replaceChildren(...blockList());g.scrollTop=top;
   }else drawRecipes();
 }
 function openBag(chest=null){chestAt=chest;$('bagN').textContent='';sortRecipes();drawBag();openUi(bagEl);}
@@ -2068,7 +2170,7 @@ hooks.reset.push(()=>{goalShown='';goalT=1;bannerT=banners.length=0;$('wBanner')
 // A place: {kind, n: name, x,y,z: where its box stands, part: number of the lighthouse part in the box or -1, loot}.
 // The index in this list is the id in the save (W.found, W.open, W.known), so keep the order.
 let places=[],home=[0,0,0];
-const real=list=>list.filter(([id])=>id<64?BL[id]:ITEMS[id]);   // only things that are in the game
+const real=list=>list.filter(([id])=>isBlock(id)?BL[id]:ITEMS[id]);   // only things that are in the game
 const LOOT={                                 // 100 berries, 104 spring jelly, 107 moon drop
   ruin:[[TORCH,8],[COAL,8],[100,4],[PLANKS,16],[GLASS,8]],
   tower:[[toolId(3,3),1],[IRON_BAR,4],[104,2],[BRICK,32],[GLASS,24]],
@@ -2370,7 +2472,7 @@ digThing=dt=>{
   if(no){say(no);digT=0;digAt=null;return true;}
   if(!digAt||digAt.place!==i){digT=0;digAt={place:i,b:box?CHEST:WORKBENCH,x:p.x,y:boxY(p),z:p.z,nx:0,ny:1,nz:0};}
   digT+=dt;
-  if(digT<(mode==='build'?.18:breakTime(digAt.b))&&!(tapL&&mode==='build'))return true;
+  if(digT<(mode==='build'?BUILD.dig:breakTime(digAt.b))&&!(tapL&&mode==='build'))return true;
   blockSound(digAt.b,.35);addBits(p.x+.5,digAt.y+.4,p.z+.5,12,bitColor(digAt.b));
   mouseL=false;digT=0;digAt=null;            // one box at a time, so the floor under it stays
   if(box){W.gone.push(i);if(mode!=='build')say('+4 Planks',1.5);reward([[PLANKS,4]]);}
@@ -2424,7 +2526,7 @@ function usePlace(h){
     return true;
   }
   // no building in the spot where a box or the machine stands
-  if(!h||!inv[cur]||inv[cur].id>=64||!places.some((p,i)=>stands(i)&&p.x===h.x+h.nx&&p.z===h.z+h.nz&&boxY(p)===h.y+h.ny))return;
+  if(!h||!inv[cur]||!isBlock(inv[cur].id)||!places.some((p,i)=>stands(i)&&p.x===h.x+h.nx&&p.z===h.z+h.nz&&boxY(p)===h.y+h.ny))return;
   say('Something stands here. Build next to it.');
   return true;
 }
@@ -2565,7 +2667,7 @@ const wetChunks=new Set();
 function pour(x,y,z,left){
   if(x<0||z<0||x>=WX||z>=WZ||y<1)return;
   const i=(z*WX+x)*WY+y;
-  world[i]=WATER;changes.set(i,WATER);W.flow.push([x,y,z,left]);
+  note(i);world[i]=WATER;changes.set(i,WATER);W.flow.push([x,y,z,left]);
   for(const [a,b] of [[0,0],...AROUND]){const cx=(x+a)>>4,cz=(z+b)>>4;if(cx>=0&&cz>=0&&cx<NCX&&cz<NCZ)wetChunks.add(cz*NCX+cx);}
 }
 function wakeWater(x,y,z){                   // call it when the block at x,y,z is gone
@@ -2586,6 +2688,473 @@ hooks.update.push(dt=>{
   noise(.25,800,.05);
 });
 
+// ---------- building mode: flying, picking, tools, challenges ----------
+// All of it works only in the building mode. Speeds in blocks per second, times in seconds.
+const BUILD={fly:11,fast:22,rise:9,double:.3,reach:7,dig:.1,place:.1,
+  far:60,side:64,max:40000,                  // box tool: how far it reaches, longest side, most blocks in one go
+  undo:100,undoMin:20,undoCells:800000,      // actions to take back. Very big ones push out old ones, but 20 always stay
+  meshMs:7,pack:20000};                      // ms per frame for drawing big changes again, changed blocks from which the save is packed
+let fly=false,spaceT=-9;                     // spaceT: when SPACE went down last
+const baseOf=b=>isTorch(b)?TORCH:isDoor(b)?DOOR:isLadder(b)?LADDER:isBush(b)?0:isStairs(b)?b-(b-STAIRS)%4:isFence(b)?FENCE:b;   // the block in the bag for each turned form
+// All blocks for the bag window, in groups. A block that is in no group comes at the end, so none is forgotten.
+const GROUPS=[
+  ['STONE AND BRICK',[STONE,COBBLE,MOSSY,POLISHED,DARKSTONE,MARBLE,SBRICK,BRICK,TILES,ROOF]],
+  ['WOOD AND CLOTH',[WOOD,PLANKS,LIGHTWOOD,DARKWOOD,CARVED,BOOKS,CLOTH,THATCH]],
+  ['HALF BLOCKS AND STAIRS',[0,1,2].flatMap(i=>[HALF+i,STAIRS+4*i])],
+  ['COLOURS',COLOURS.map((c,i)=>COLOUR+i)],
+  ['LIGHT AND GLASS',[TORCH,LANTERN,LAMP,GLOW,GLASS,WINDOW]],
+  ['GARDEN',[GRASS,DIRT,LEAVES,HEDGE,FLOWERS,FENCE]],
+  ['LAND AND WATER',[SAND,GRAVEL,CLAY,SNOW,ICE,WATER]],
+  ['ORE AND METAL',[COAL_ORE,COPPER_ORE,IRON_ORE,CRYSTAL_ORE,COPPERB,IRONB]],
+  ['THINGS',[DOOR,LADDER,CHEST,WORKBENCH,FURNACE]],
+];
+function toggleFly(){fly=!fly;spaceT=-9;jumpT=0;say(fly?'FLYING   SPACE - up   C - down   SHIFT - fast':'Flying is off',2);}
+function blockList(){
+  const known=new Set(GROUPS.flatMap(g=>g[1])),rest=[];
+  BL.forEach((b,id)=>{if(b&&id!==CORE&&!known.has(id)&&(id<=TORCH||baseOf(id)===id))rest.push(id);});
+  return [...GROUPS,...(rest.length?[['MORE',rest]]:[])].flatMap(([n,ids])=>{
+    const t=document.createElement('p');t.textContent=n;
+    return [t,...ids.map(id=>{const d=slotEl({id,n:1});d.dataset.a='all';d.dataset.i=id;return d;})];
+  });
+}
+function pickBlock(){                        // the block I look at comes into the hand
+  const h=castBlock(P.x,P.y+EYE,P.z,...lookDir(),60),id=h&&baseOf(h.b);
+  if(!id||id===CORE)return;
+  let i=inv.findIndex((s,j)=>j<9&&s&&s.id===id);
+  if(i<0){i=inv[cur]?inv.findIndex((s,j)=>j<9&&!s):cur;if(i<0)i=cur;inv[i]={id,n:1};}
+  choose(i);
+}
+hooks.key.push(c=>{
+  if(mode!=='build'||!playing)return;
+  if(c==='Space'){
+    if(clock-spaceT<BUILD.double)toggleFly();
+    else spaceT=clock;
+  }
+  if(c==='KeyQ'){pickBlock();return true;}
+});
+cv.addEventListener('mousedown',e=>{if(e.button===1){e.preventDefault();if(playing&&mode==='build')pickBlock();}});   // preventDefault: no scroll sign
+// --- undo: in the building mode every change is written down ---
+const undo=[];                               // an action = [world index, old block, world index, old block, ...]
+let undoNew=true,undoing=false;              // one press of a button is one action, also when it stays down
+function undoStep(){
+  if(mode!=='build'||!undoNew)return;
+  undoNew=false;
+  if(!undo.length||undo[undo.length-1].length)undo.push([]);
+  let cells=undo.reduce((a,u)=>a+u.length/2,0);
+  while(undo.length>BUILD.undo||undo.length>BUILD.undoMin+1&&cells>BUILD.undoCells)cells-=undo.shift().length/2;
+}
+// water and doors come later by themselves, they belong to the last action. Taken back in order, the world is always the same as before.
+function note(i){if(mode==='build'&&!undoing&&undo.length)undo[undo.length-1].push(i,world[i]);}
+function undoLast(){
+  while(undo.length&&!undo[undo.length-1].length)undo.pop();
+  const u=undo.pop();
+  if(!u){say('Nothing to undo',1.5);return;}
+  undoing=true;
+  for(let k=u.length-2;k>=0;k-=2){const c=u[k]/WY|0;editBlock(c%WX,u[k]%WY,c/WX|0,u[k+1]);}
+  undoing=false;W.flow.length=0;undoNew=true;editDone();
+  say('Undo: '+(u.length>2?u.length/2+' blocks':'1 block'),1.5);blockSound(DIRT,.25);
+}
+// --- many blocks at once: change them all, then draw the chunks again over some frames ---
+const dirty=new Set();
+let area=null;                               // what the running big change has touched: [x0,z0,x1,z1,light changed]
+function editBlock(x,y,z,b){
+  if(x<0||z<0||x>=WX||z>=WZ||y<1||y>=WY-1)return 0;
+  const i=(z*WX+x)*WY+y,old=world[i];
+  if(old===b)return 0;
+  note(i);
+  if(isLight(b))torches.set(i,[x,y,z]);else torches.delete(i);
+  if(old===CHEST)chests.delete(i);
+  world[i]=b;changes.set(i,b);
+  if(!area)area=[x,z,x,z,false];
+  area[0]=Math.min(area[0],x);area[1]=Math.min(area[1],z);area[2]=Math.max(area[2],x);area[3]=Math.max(area[3],z);
+  if(isLight(b)||isLight(old))area[4]=true;
+  return 1;
+}
+function editDone(){
+  if(!area)return;
+  const [x0,z0,x1,z1,l]=area,r=l?TORCH_R+1:3;area=null;
+  for(let z=z0;z<=z1;z++)for(let x=x0;x<=x1;x++)colTop(x,z);
+  for(let z=Math.max(0,z0-r)>>4;z<=Math.min(WZ-1,z1+r)>>4;z++)for(let x=Math.max(0,x0-r)>>4;x<=Math.min(WX-1,x1+r)>>4;x++)dirty.add(chunks[z*NCX+x]);
+  for(let i=0;i<WY&&hits(P.x,P.y,P.z);i++)P.y=Math.floor(P.y)+1;   // never leave the player inside a wall
+}
+hooks.update.push(()=>{
+  if(!mouseL&&!mouseR)undoNew=true;
+  if(!dirty.size)return;
+  const t=performance.now(),d=c=>Math.hypot(c.cx*CS+8-P.x,c.cz*CS+8-P.z);
+  for(const c of [...dirty].sort((a,b)=>d(a)-d(b))){meshChunk(c);dirty.delete(c);if(performance.now()-t>BUILD.meshMs)break;}
+});
+// A wall of lamps has hundreds of lights near one chunk. Then one of each 4 x 4 x 4 is enough.
+function fewLights(a){
+  if(a.length<150)return a;
+  const m=new Map();for(const t of a)m.set((t[0]>>2)*4096+(t[2]>>2)*32+(t[1]>>2),t);
+  return [...m.values()];
+}
+let lightT=0;                                // the same for creatures and other loose boxes, looked up again from time to time
+hooks.update.push(dt=>{
+  if((lightT-=dt)>0)return;
+  lightT=.5;boxLights=torches.size<150?undefined:fewLights([...torches.values()].filter(t=>Math.abs(t[0]-P.x)<90&&Math.abs(t[2]-P.z)<90));
+});
+// Big worlds are saved as runs: [free places before it, how many, block], going up the columns.
+function packChanges(){
+  const k=Int32Array.from(changes.keys()).sort(),o=[];
+  for(let i=0,at=0;i<k.length;){
+    const b=world[k[i]];let n=1;
+    while(i+n<k.length&&k[i+n]===k[i]+n&&world[k[i+n]]===b)n++;
+    o.push(k[i]-at,n,b);at=k[i]+n;i+=n;
+  }
+  return o;
+}
+function unpackChanges(o){for(let i=0,at=0;i<o.length;i+=3){at+=o[i];for(let n=o[i+1];n>0;n--,at++){world[at]=o[i+2];changes.set(at,o[i+2]);}}}
+
+// --- the box tool: two corners, then fill, walls, clear or copy ---
+let tool='',boxA=null,boxB=null,clip=null;   // tool: '' | 'box' | 'paste'.  clip = {w,h,d,b: blocks, solid: [x,y,z,colour] for the picture}
+const farHit=()=>castBlock(P.x,P.y+EYE,P.z,...lookDir(),BUILD.far);
+const corner=(h,free)=>h&&(free?[h.x+h.nx,h.y+h.ny,h.z+h.nz]:[h.x,h.y,h.z]);
+function boxOf(a,b){const lo=a.map((v,i)=>Math.min(v,b[i]));return {lo,n:a.map((v,i)=>Math.abs(v-b[i])+1)};}
+const boxText=n=>n.join(' x ')+' = '+n[0]*n[1]*n[2];
+function setTool(t){tool=t;boxA=boxB=null;mouseL=mouseR=false;}
+function boxClick(free){
+  const c=corner(farHit(),free);
+  if(!c){say('Look at a block',1.5);return;}
+  if(!boxA||boxB){boxA=c;boxB=null;}else boxB=c;
+  tone(boxB?880:660,boxB?880:660,.06,.12);
+}
+const fullBlock=id=>id&&isBlock(id)&&(id<TORCH||id>=LAMP)&&!isThin(id);
+// Runs f(x,y,z) for each place in the box as one action. f gives the new block, or -1 for no change.
+function boxEdit(lo,n,f,word){
+  if(n.some(v=>v>BUILD.side)||n[0]*n[1]*n[2]>BUILD.max){say('Too big. The most is '+BUILD.side+' long and '+BUILD.max+' blocks',3);return;}
+  const keep=new Set(places.filter((p,i)=>stands(i)).map(p=>((p.z*WX)+p.x)*WY+boxY(p)));   // treasure boxes stay free
+  let k=0;undoNew=true;undoStep();
+  for(let z=lo[2];z<lo[2]+n[2];z++)for(let x=lo[0];x<lo[0]+n[0];x++)for(let y=lo[1];y<lo[1]+n[1];y++){
+    const b=f(x-lo[0],y-lo[1],z-lo[2]);if(b>=0&&!keep.has((z*WX+x)*WY+y))k+=editBlock(x,y,z,b);
+  }
+  undoNew=true;W.stat.placed+=k;editDone();
+  say(word+': '+k+' blocks   (Z - undo)',2.5);blockSound(STONE,.35);
+}
+function boxKey(c){
+  if(!boxA||!boxB){say('First mark 2 corners with the mouse',2);return;}
+  const {lo,n}=boxOf(boxA,boxB),s=inv[cur];
+  if(c==='KeyX'){boxEdit(lo,n,()=>AIR,'Cleared');return;}
+  if(c==='KeyV'){copyBox(lo,n);return;}
+  if(!s||!fullBlock(s.id)){say('Choose a block for it with 1-9',2);return;}
+  const b=turnedBlock(s.id);
+  if(c==='KeyR')boxEdit(lo,n,()=>b,'Filled');
+  else boxEdit(lo,n,(x,y,z)=>x===0||z===0||x===n[0]-1||z===n[2]-1?b:-1,'Walls');
+}
+function copyBox(lo,n){
+  if(n.some(v=>v>BUILD.side)||n[0]*n[1]*n[2]>BUILD.max){say('Too big to copy',2);return;}
+  // only the part with blocks in it, so it stands right on the ground later
+  const a=[1e9,1e9,1e9],e=[-1,-1,-1];
+  for(let z=0;z<n[2];z++)for(let x=0;x<n[0];x++)for(let y=0;y<n[1];y++)if(get(lo[0]+x,lo[1]+y,lo[2]+z))[x,y,z].forEach((v,i)=>{a[i]=Math.min(a[i],v);e[i]=Math.max(e[i],v);});
+  if(e[0]<0){say('The box is empty',2);return;}
+  const [w,h,d]=a.map((v,i)=>e[i]-v+1),b=new Uint8Array(w*h*d);
+  for(let y=0;y<h;y++)for(let z=0;z<d;z++)for(let x=0;x<w;x++){const q=get(lo[0]+a[0]+x,lo[1]+a[1]+y,lo[2]+a[2]+z);b[(y*d+z)*w+x]=q===CORE?AIR:q;}
+  clip={w,h,d,b};ghost();setTool('paste');say('Copied. Now choose a place',2.5);
+}
+const TURN=[2,3,1,0];                        // a quarter turn for things on a wall in the west, east, north, south
+const turnBlock=b=>b>TORCH&&b<TORCH+5?TORCH+1+TURN[b-TORCH-1]:isLadder(b)?LADDER+TURN[b-LADDER]:isStairs(b)?baseOf(b)+TURN[(b-STAIRS)%4]:isDoor(b)?DOOR+(b-DOOR^1):isFence(b)?FENCE+(b-FENCE^1):b;
+function turnClip(){
+  const {w,h,d,b}=clip,o=new Uint8Array(b.length);
+  for(let y=0;y<h;y++)for(let z=0;z<d;z++)for(let x=0;x<w;x++)o[(y*w+x)*d+d-1-z]=turnBlock(b[(y*d+z)*w+x]);
+  clip={w:d,h,d:w,b:o};ghost();
+}
+const midColor=b=>{const t=tiles[BL[b].t[1]],c=[0,0,0];for(let i=0;i<t.length;i+=4)for(let k=0;k<3;k++)c[k]+=t[i+k]/65280;return c;};
+function ghost(){                            // the picture of the copy: only blocks that can be seen, and not too many
+  const {w,h,d,b}=clip,at=(x,y,z)=>x<0||y<0||z<0||x>=w||y>=h||z>=d?0:b[(y*d+z)*w+x],col={},o=[];
+  for(let y=0;y<h;y++)for(let z=0;z<d;z++)for(let x=0;x<w;x++){
+    const q=at(x,y,z);
+    if(q&&!(OPAQUE[at(x+1,y,z)]&&OPAQUE[at(x-1,y,z)]&&OPAQUE[at(x,y+1,z)]&&OPAQUE[at(x,y-1,z)]&&OPAQUE[at(x,y,z+1)]&&OPAQUE[at(x,y,z-1)]))o.push([x,y,z,col[q]=col[q]||midColor(q)]);
+  }
+  clip.solid=o.length>1500?[]:o;
+}
+const pasteAt=c=>[c[0]-(clip.w>>1),c[1],c[2]-(clip.d>>1)];
+function paste(){
+  const c=corner(farHit(),true);
+  if(!c){say('Look at a block',1.5);return;}
+  const {w,h,d,b}=clip;
+  boxEdit(pasteAt(c),[w,h,d],(x,y,z)=>b[(y*d+z)*w+x]||-1,'Pasted');
+}
+hooks.hit.unshift(()=>{
+  if(!tool)return;
+  if(tool==='box')boxClick(false);else setTool('');
+  return true;
+});
+hooks.use.unshift(()=>{
+  if(!tool)return;
+  mouseR=false;                              // one press = one corner or one copy
+  if(tool==='box')boxClick(true);else paste();
+  return true;
+});
+function boxHigher(d){const i=boxB[1]>=boxA[1]?boxB:boxA;i[1]=clamp(i[1]+d,1,WY-2);}
+addEventListener('wheel',e=>{                // in the box tool the wheel makes the box higher or lower
+  if(!playing||tool!=='box'||!boxB)return;
+  e.stopImmediatePropagation();boxHigher(e.deltaY<0?1:-1);
+},{capture:true,passive:true});
+hooks.key.push(c=>{
+  if(mode!=='build'||!playing)return;
+  if(c==='KeyZ'){undoLast();return true;}
+  if(c==='KeyB'){setTool(tool?'':'box');return true;}
+  if(c==='KeyV'&&tool!=='box'){if(clip)setTool(tool?'':'paste');else say('First copy something: B, 2 corners, V',2.5);return true;}
+  if(tool==='box'&&['KeyR','KeyT','KeyX','KeyV'].includes(c)){boxKey(c);return true;}
+  if(tool==='paste'&&c==='KeyR'){turnClip();return true;}
+});
+function lineBox(lo,n,col){for(const g of [.02,.05])drawBox(lo[0]+n[0]/2,lo[1]-g,lo[2]+n[2]/2,n[0]+2*g,n[1]+2*g,n[2]+2*g,0,col,true,true);}
+hooks.draw.push(()=>{
+  if(!tool||!playing)return;
+  const h=touchOn&&!finger&&tool==='box'?null:farHit();   // without a finger on the screen there is no aim, only the copy shows in the middle
+  if(tool==='box'){
+    if(boxA){const c=boxB||h&&corner(h,true)||boxA,{lo,n}=boxOf(boxA,c);lineBox(lo,n,boxB?[1,.85,.2]:[1,1,1]);lineBox(boxA,[1,1,1],[.3,1,.4]);if(boxB)lineBox(boxB,[1,1,1],[.3,1,.4]);}
+    else if(h)lineBox([h.x,h.y,h.z],[1,1,1],[.3,1,.4]);
+  }else if(h){
+    const p=pasteAt(corner(h,true)),k=.8+.15*Math.sin(clock*5);
+    lineBox(p,[clip.w,clip.h,clip.d],[.4,.8,1]);
+    for(const [x,y,z,c] of clip.solid)drawBox(p[0]+x+.5,p[1]+y+.05,p[2]+z+.5,.9,.9,.9,0,c.map(v=>v*k),true);
+  }
+});
+$('left').insertAdjacentHTML('beforeend','<div id="bTool" style="font-size:14px;line-height:1.5;text-shadow:2px 2px #000;background:rgba(8,12,24,.6);border-left:4px solid #6ab8ff;padding:6px 12px;white-space:pre-line"></div>');
+let toolShown=null;
+hooks.hud.push(()=>{
+  let t='';
+  if(mode==='build'){
+    const n=boxA&&boxB&&boxOf(boxA,boxB).n;
+    t=touchOn?n?'BOX '+boxText(n):tool==='box'?'BOX: '+(boxA?'the other':'a')+' corner\nTAP - the free place\nHOLD - the block':tool?'COPY '+boxText([clip.w,clip.h,clip.d])+'\nLook at a place, then PUT':'':
+      n?'BOX '+boxText(n)+'\nR - fill   T - walls   X - clear\nV - copy   WHEEL - height\nB - close':
+      tool==='box'?'BOX TOOL: mark '+(boxA?'the other':'a')+' corner\nLEFT BUTTON - this block\nRIGHT BUTTON - the place next to it\nB - close':
+      tool==='paste'?'COPY '+boxText([clip.w,clip.h,clip.d])+'\nRIGHT BUTTON - put it here\nR - turn   B - close':
+      'Q - take block   B - box tool\nZ - undo'+(clip?'   V - paste':'')+'   E - all blocks';
+  }
+  if(t===toolShown)return;
+  toolShown=t;$('bTool').textContent=t;$('bTool').style.display=t?'':'none';
+});
+// --- building challenges: a check once a second looks at the room or the building where the player stands ---
+const CH={done:{},houses:[],pin:'',t:1,left:[]};   // done: id -> {at: where the player stood, pic: photo}.  pin = chosen in the window.  left = what is still missing
+const SIX=[[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
+const own=(x,y,z)=>y>0&&y<WY&&changes.has(cellOf(x,y,z));
+function grow(from,inside,max){              // all places joined to "from" where inside() is true, and the blocks around them. null = more than max
+  const seen=new Set([cellOf(...from)]),list=[from],edge=[];
+  for(const [x,y,z] of list)for(const [i,j,k] of SIX){
+    const q=[x+i,y+j,z+k],n=cellOf(...q);
+    if(q[0]<0||q[2]<0||q[0]>=WX||q[2]>=WZ||q[1]<0||q[1]>=WY)return null;
+    if(seen.has(n))continue;
+    seen.add(n);
+    if(inside(...q))list.push(q);else edge.push(q);
+    if(list.length>max)return null;
+  }
+  return {list,edge};
+}
+function bounds(l){const a=[1e9,1e9,1e9],b=[-1,-1,-1];for(const q of l)q.forEach((v,i)=>{a[i]=Math.min(a[i],v);b[i]=Math.max(b[i],v);});return [a,b];}
+function lookAround(){                       // what the challenges need to know, counted one time for all of them
+  const h=here(),o={};
+  if(!SOLID[get(...h)]&&get(...h)!==WATER){
+    const r=grow(h,(x,y,z)=>!SOLID[get(x,y,z)],1500);
+    if(r&&r.list.length>7){
+      const all=[...r.list,...r.edge].map(q=>get(...q)),up=r.edge.filter(q=>q[1]>h[1]+1);
+      o.room={at:h,cells:r.edge,door:all.some(isDoor),light:all.some(isLight),glass:all.filter(b=>b===GLASS||b===WINDOW).length,
+        roof:up.length>3&&up.filter(q=>own(...q)).length>up.length*.6};
+    }
+  }
+  if(get(...h)===WATER&&own(...h)){
+    const r=grow(h,(x,y,z)=>get(x,y,z)===WATER&&own(x,y,z),3000);
+    if(r)o.pool={cells:r.list,n:r.list.length,lamp:r.edge.some(q=>isLight(get(...q)))};
+  }
+  const f=[h[0],Math.floor(P.y-.1),h[2]];
+  if(P.ground&&f[1]>0&&mine(...f)){
+    const r=grow(f,(x,y,z)=>y>0&&mine(x,y,z),8000);
+    if(r){
+      const [a,b]=bounds(r.list),n=new Array(256).fill(0),low=new Map();let wet=0;
+      for(const [x,y,z] of r.list){n[get(x,y,z)]++;const c=z*WX+x;if(!(low.get(c)<y))low.set(c,y);}
+      for(const [c,y] of low){let k=y-1;while(k>0&&get(c%WX,k,c/WX|0)===AIR)k--;if(get(c%WX,k,c/WX|0)===WATER)wet++;}
+      const [s,e]=bounds(r.edge.filter(q=>SOLID[get(...q)]));   // where it touches land
+      o.house={cells:r.list,n,wet,high:b[1]-a[1]+1,top:f[1]>=b[1]-3,land:Math.max(e[0]-s[0],e[2]-s[2])};
+    }
+  }
+  return o;
+}
+// need(o) gives a list of what is missing, an empty list = done. o.room, o.pool and o.house come from lookAround().
+const miss=(...a)=>a.filter(q=>!q[0]).map(q=>q[1]);
+const goodHouse=r=>r?miss([r.door,'a door'],[r.light,'a torch or a lamp'],[r.roof,'your own roof']):['stand in a closed room'];
+const CHALLENGES=[
+  {id:'house',n:'A house',t:'Walls, a roof, a door and a light. Go in and close the door.',cells:o=>o.room.cells,need:o=>goodHouse(o.room)},
+  {id:'tower',n:'A tall tower',t:'20 blocks high. Stand on the top.',cells:o=>o.house.cells,
+    need:o=>o.house?miss([o.house.high>19,20-o.house.high+' more blocks up'],[o.house.top,'stand on the top']):['stand on your tower']},
+  {id:'bridge',n:'A bridge',t:'12 blocks over water, with land on both ends. Stand on it.',cells:o=>o.house.cells,
+    need:o=>o.house?miss([o.house.wet>11,12-o.house.wet+' more blocks over water'],[o.house.land>11,'land on both ends']):['stand on your bridge']},
+  {id:'rainbow',n:'A rainbow',t:'One building with all 8 colours. Stand on it.',cells:o=>o.house.cells,
+    need:o=>o.house?COLOURS.filter((c,i)=>!o.house.n[COLOUR+i]).map(c=>c[0].toLowerCase()):['stand on your rainbow']},
+  {id:'pool',n:'A pool with a light',t:'12 blocks of your own water and a lamp in the wall or floor. Jump in!',cells:o=>o.pool.cells,
+    need:o=>o.pool?miss([o.pool.n>11,12-o.pool.n+' more water'],[o.pool.lamp,'a lamp']):['swim in your pool']},
+  {id:'glass',n:'A glass house',t:'A closed room with 30 blocks of glass. Stand in it.',cells:o=>o.room.cells,
+    need:o=>o.room?miss([o.room.glass>29,30-o.room.glass+' more glass']):['stand in a closed room']},
+  {id:'village',n:'A village',t:'3 good houses. Go into each one. Tip: copy a house with B and V.',cells:()=>CH.houses.flatMap(h=>[h.map(v=>v-4),h.map(v=>v+4)]),
+    need:()=>CH.houses.length>2?[]:[3-CH.houses.length+' more houses to visit']},
+  {id:'castle',n:'A castle',t:'200 stone bricks, 10 stairs, a door and 8 blocks high. Stand on it.',cells:o=>o.house.cells,
+    need:o=>{
+      if(!o.house)return ['stand on your castle'];
+      const n=o.house.n,s=n.slice(STAIRS,STAIRS+12).reduce((a,b)=>a+b,0),d=n.slice(DOOR,DOOR+2).reduce((a,b)=>a+b,0);
+      return miss([n[SBRICK]>199,200-n[SBRICK]+' more stone bricks'],[s>9,10-s+' more stairs'],[d,'a closed door'],[o.house.high>7,8-o.house.high+' more blocks up']);
+    }},
+];
+function photo(cells){                       // looks at the building from outside, on the side with the best view
+  const [a,b]=bounds(cells),m=a.map((v,i)=>(v+b[i]+1)/2),r=Math.hypot(...a.map((v,i)=>b[i]-v+1))/2,far=r*1.6+2;
+  let best=null;
+  for(let i=0;i<8;i++){
+    const w=i*Math.PI/4+.4,d=[Math.sin(w)*.88,-.47,-Math.cos(w)*.88],e=m.map((v,k)=>v-d[k]*far);
+    if(SOLID[get(...e.map(Math.floor))])continue;
+    const h=castBlock(...e,...d,far),t=h?h.t:far;
+    if(!best||t>best.t+.5)best={t,e,w};
+  }
+  if(!best)return '';
+  const old={...P},st=[target,tool,dayT,eyeLow],c=document.createElement('canvas'),g=c.getContext('2d');
+  P.x=best.e[0];P.y=best.e[1]-EYE;P.z=best.e[2];P.yaw=best.w;P.pitch=-Math.asin(.47);
+  target=null;tool='';dayT=.3;eyeLow=0;
+  for(const k of [...dirty]){meshChunk(k);dirty.delete(k);}
+  draw();                                    // the picture must be copied at once, the browser clears it later
+  c.width=240;c.height=150;
+  const k=Math.min(cv.width/240,cv.height/150);
+  g.drawImage(cv,(cv.width-240*k)/2,(cv.height-150*k)/2,240*k,150*k,0,0,240,150);
+  Object.assign(P,old);[target,tool,dayT,eyeLow]=st;
+  return c.toDataURL('image/jpeg',.75);
+}
+const nextChallenge=()=>CHALLENGES.find(c=>c.id===CH.pin&&!CH.done[c.id])||CHALLENGES.find(c=>!CH.done[c.id]);
+hooks.update.push(dt=>{
+  if(mode!=='build'||(CH.t-=dt)>0)return;
+  CH.t=1;
+  const next=nextChallenge();if(!next)return;
+  const o=lookAround();
+  if(o.room&&!goodHouse(o.room).length&&!CH.houses.some(h=>Math.hypot(...h.map((v,i)=>v-o.room.at[i]))<8))CH.houses.push(o.room.at);
+  for(const c of CHALLENGES){
+    if(CH.done[c.id])continue;
+    const l=c.need(o);
+    if(c===next)CH.left=l;
+    if(l.length)continue;
+    CH.done[c.id]={at:[P.x,P.y,P.z,P.yaw,P.pitch],pic:photo(c.cells(o))};
+    winSound();addBits(P.x,P.y+2.2,P.z,40,()=>hx(COLOURS[Math.random()*8|0][1]).map(v=>v/255),4,true);
+    banner('CHALLENGE DONE!',c.n+'   '+Object.keys(CH.done).length+' / '+CHALLENGES.length+'   J - your photos',5);
+    CH.t=.1;save();return;                   // one at a time, so each one gets its news
+  }
+});
+document.body.insertAdjacentHTML('beforeend',`<style>
+#bag #sideG.grid{grid-template-columns:repeat(auto-fill,54px);max-height:430px;overflow-y:auto;color-scheme:dark}   /* all blocks, also in a narrow window */
+#sideG.grid p{grid-column:1/-1;margin:4px 0 0;font-size:13px;color:#c8d4ec}
+#gal{position:absolute;inset:0;z-index:5;background:rgba(8,12,24,.6);display:none;overflow:auto}
+#gal .win{margin:auto;background:#27304a;border:4px solid #fff;padding:14px 20px;box-shadow:6px 6px 0 rgba(0,0,0,.6);max-width:1080px}
+#gal h3{margin:0 0 10px;font-size:20px;color:#ffd94a}
+#gal h3 small{font-size:14px;font-weight:normal;color:#c8d4ec}
+#galX{float:right;width:44px;height:36px;font:bold 18px "Courier New",monospace;color:#fff;background:#a93a2c;border:3px solid #fff;cursor:pointer}
+#galG{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}
+.card{width:240px;border:3px solid #556;background:#1d2438;cursor:pointer;font-size:13px;line-height:1.4;color:#c8d4ec}
+.card:hover{border-color:#fff}
+.card.pin{border-color:#ffd94a}
+.card.done{border-color:#4fb341}
+.card img,.card i{display:block;width:240px;height:150px;background:#141a2b;font:bold 60px/150px "Courier New",monospace;text-align:center;color:#3a4462}
+.card p{margin:6px 8px}
+.card b{display:block;font-size:16px;color:#fff}
+</style><div id="gal"><div class="win"><button id="galX">X</button><h3></h3><div id="galG"></div></div></div>`);
+const galEl=$('gal');
+function drawGallery(){
+  const next=nextChallenge();
+  galEl.querySelector('h3').innerHTML='BUILDING CHALLENGES '+Object.keys(CH.done).length+' / '+CHALLENGES.length+' <small>(J - close)</small>';
+  $('galG').replaceChildren(...CHALLENGES.map(c=>{
+    const d=document.createElement('div'),e=CH.done[c.id],p=document.createElement('p'),b=document.createElement('b'),pic=document.createElement(e&&e.pic?'img':'i');
+    if(e&&e.pic)pic.src=e.pic;else pic.textContent=e?'OK':'?';
+    d.className='card'+(e?' done':c===next?' pin':'');d.dataset.c=c.id;
+    b.textContent=c.n;p.append(b,e?'Done! Click to go there.':c.t);d.append(pic,p);return d;
+  }));
+}
+galEl.addEventListener('click',e=>{
+  if(e.target.id==='galX'){closeUi();return;}
+  const d=e.target.closest('[data-c]');if(!d)return;
+  const q=CH.done[d.dataset.c];
+  if(!q){CH.pin=d.dataset.c;CH.t=0;drawGallery();return;}
+  [P.x,P.y,P.z,P.yaw,P.pitch]=q.at;P.vx=P.vy=P.vz=0;
+  for(let i=0;i<WY&&hits(P.x,P.y,P.z);i++)P.y=Math.floor(P.y)+1;
+  closeUi();
+});
+hooks.key.push(c=>{
+  if(uiEl===galEl){if(c==='KeyJ'||c==='Escape')closeUi();return true;}
+  if(mode==='build'&&playing&&c==='KeyJ'){setTool('');drawGallery();openUi(galEl);return true;}
+});
+$('bTool').insertAdjacentHTML('beforebegin','<div id="bGoal" style="font-size:14px;line-height:1.4;text-shadow:2px 2px #000;background:rgba(8,12,24,.6);border-left:4px solid #e48bb0;padding:6px 12px;white-space:pre-line"></div>');
+let chShown=null;
+hooks.hud.push(()=>{
+  const c=nextChallenge(),t=mode!=='build'||touchOn&&tool?'':c?c.t+'\nMissing: '+CH.left.join(', '):'All done! What will you build now?',key=t+(c&&c.id);
+  if(key===chShown)return;
+  chShown=key;$('bGoal').style.display=t?'':'none';
+  const b=document.createElement('b');b.style.color='#ffb0d0';b.textContent=(c?'CHALLENGE: '+c.n.toUpperCase():'CHALLENGES')+'  (J - all)';
+  $('bGoal').replaceChildren(b,'\n'+t);
+});
+hooks.reset.push(()=>{CH.t=.3;CH.left=[];});
+hooks.reset.push(()=>{setTool('');clip=null;undo.length=0;undoNew=true;dirty.clear();area=null;});
+hooks.update.push(()=>{if(fly&&P.ground&&keys.KeyC)fly=false;});   // C down to the ground = landing
+saveParts.build={get:()=>({fly,done:CH.done,houses:CH.houses,pin:CH.pin}),set(v){
+  v=v||{};fly=mode==='build'&&!!v.fly;spaceT=-9;CH.done=v.done||{};CH.houses=v.houses||[];CH.pin=v.pin||'';
+}};
+// --- the new blocks: how to put them down, dig them and make them (both modes) ---
+hooks.update.push(dt=>{eyeLow=Math.max(0,eyeLow-dt*5);});
+hooks.reset.push(()=>{eyeLow=0;});
+function turnedBlock(id){                         // stairs go up away from the player
+  const a=Math.sin(P.yaw),c=Math.cos(P.yaw);
+  if(id===FENCE)return Math.abs(a)>Math.abs(c)?FENCE+1:FENCE;
+  if(!isStairs(id))return id;
+  return id+(Math.abs(a)>Math.abs(c)?a>0?1:0:c>0?2:3);
+}
+function useHalf(h){                         // a half block on a half block makes a full one
+  const s=inv[cur],id=s&&s.id;
+  if(!h||!(isHalf(id)||isStairs(id)||id===FENCE))return;
+  let x=h.x+h.nx,y=h.y+h.ny,z=h.z+h.nz,b=turnedBlock(id);
+  if(isHalf(id)&&h.b===id&&(h.ny>0||h.t===0)){x=h.x;y=h.y;z=h.z;b=HALF_OF[id-HALF];}
+  else if(get(x,y,z)!==AIR&&get(x,y,z)!==WATER||y>=WY-1)return true;
+  const old=get(x,y,z);
+  world[(z*WX+x)*WY+y]=b;const bad=hits(P.x,P.y,P.z);world[(z*WX+x)*WY+y]=old;
+  if(bad){say('Step back first',1);return true;}
+  if(setBlock(x,y,z,b)){useOne(cur);run('placed',x,y,z,b);}
+  return true;
+}
+function useFlowers(h){
+  const s=inv[cur];if(!h||!s||s.id!==FLOWERS)return;
+  const x=h.x+h.nx,y=h.y+h.ny,z=h.z+h.nz,g=get(x,y-1,z);
+  if(get(x,y,z)!==AIR||!OPAQUE[g]){say('Flowers need a full block to stand on');return true;}
+  if(setBlock(x,y,z,FLOWERS)){useOne(cur);run('placed',x,y,z,FLOWERS);}
+  return true;
+}
+hooks.use.push(useHalf,useFlowers);
+hooks.broke.push((x,y,z)=>{if(get(x,y+1,z)===FLOWERS){setBlock(x,y+1,z,AIR);if(mode!=='build')keep(FLOWERS);}});   // nothing left to stand on
+hooks.use.unshift(h=>{                       // they would hang in the air above it
+  const s=inv[cur];if(tool||!h||!s||!(isHalf(h.b)||isStairs(h.b))||h.ny<1||s.id!==TORCH&&s.id!==DOOR)return;
+  say('It needs a full block to stand on');return true;
+});
+{const c=icons[LANTERN]=document.createElement('canvas');c.width=c.height=TS;const g=c.getContext('2d');g.imageSmoothingEnabled=false;g.drawImage(tileIcon(BL[LANTERN].t[1]),5,7,6,9,3,1,10,15);}
+for(let id=HALF;id<STAIRS+12;id++){          // pictures for the bar: the real shape from the side
+  const c=icons[id]=tileIcon(BL[id].t[1]),g=c.getContext('2d');g.clearRect(0,0,isHalf(id)?16:8,8);
+}
+{
+  const oldDrop=dropOf;dropOf=b=>isStairs(b)||isFence(b)?baseOf(b):oldDrop(b);
+  KINDS[0].digs.push(SBRICK,HALF+1,HALF+2);KINDS[1].digs.push(HALF);
+  for(let i=0;i<12;i++)KINDS[i<4?1:0].digs.push(STAIRS+i);
+  HARD[LAMP]=.4;HARD[SBRICK]=1.6;
+  addRecipes([[LAMP,2,[GLASS,2,TORCH,2],WORKBENCH],[SBRICK,4,[STONE,4],WORKBENCH],[COLOUR,8,[SAND,4,STONE,4],WORKBENCH]]);
+  // a colour is white blocks and something to paint them with
+  [BERRY,COPPER,SAND,LEAVES,CRYSTAL,BERRY,COAL].forEach((d,i)=>addRecipes([[COLOUR+1+i,8,[COLOUR,8,d,[2,1,4,4,1,1,1][i]],WORKBENCH]]));
+  // second row: [block, seconds to dig, tool (0 pickaxe, 1 axe, 2 shovel), sound, recipes from easy to rare]
+  const P0=0,AXE=1,SPADE=2;
+  for(const [id,sec,tool,snd,n,need,at] of [
+    [COBBLE,1.8,P0,0,4,[STONE,4],0],[GRAVEL,.6,SPADE,S_SAND,4,[STONE,2,DIRT,2],0],[CLAY,.6,SPADE,S_SOFT,4,[DIRT,2,SAND,2],0],
+    [THATCH,.4,AXE,S_LEAF,4,[LEAVES,4,STICK,2],0],[HEDGE,.4,AXE,S_LEAF,4,[LEAVES,6,DIRT,1],0],[FLOWERS,.05,AXE,S_LEAF,2,[LEAVES,3],0],[FENCE,.7,AXE,S_WOOD,4,[PLANKS,2,STICK,4],0],
+    [LIGHTWOOD,1,AXE,S_WOOD,4,[PLANKS,4,SAND,1],WORKBENCH],[CARVED,1,AXE,S_WOOD,4,[WOOD,2],WORKBENCH],[CLOTH,.3,AXE,S_LEAF,4,[LEAVES,8,STICK,1],WORKBENCH],
+    [WINDOW,.4,AXE,S_GLASS,2,[GLASS,2,PLANKS,1],WORKBENCH],[BOOKS,1,AXE,S_WOOD,2,[PLANKS,4,CLOTH,2],WORKBENCH],[MOSSY,1.8,P0,0,4,[COBBLE,4,LEAVES,2],WORKBENCH],
+    [DARKWOOD,1,AXE,S_WOOD,8,[PLANKS,8,COAL,1],WORKBENCH],[DARKSTONE,1.8,P0,0,8,[STONE,8,COAL,1],WORKBENCH],
+    [POLISHED,1.6,P0,0,8,[STONE,8,COAL,1],FURNACE],[TILES,1.4,P0,0,4,[CLAY,4,COAL,1],FURNACE],[ROOF,1.4,P0,0,8,[CLAY,4,STONE,4,COAL,1],FURNACE],[MARBLE,1.8,P0,0,8,[POLISHED,8,GLASS,2,COAL,1],FURNACE],
+    [COPPERB,2.5,P0,0,1,[COPPER_BAR,4],WORKBENCH],[LANTERN,.2,P0,S_GLASS,4,[IRON_BAR,1,TORCH,4],WORKBENCH],[IRONB,3,P0,0,1,[IRON_BAR,4],WORKBENCH],
+    [ICE,.8,P0,S_GLASS,8,[GLASS,8,CRYSTAL,1],WORKBENCH],[SNOW,.4,SPADE,S_SAND,4,[ICE,1],0],[GLOW,1,P0,S_GLASS,2,[CRYSTAL,1,GLASS,2],WORKBENCH],
+  ]){
+    HARD[id]=sec;KINDS[tool].digs.push(id);if(snd)SOUNDS[id]=snd;addRecipes([[id,n,need,at]]);
+  }
+  HARD[FENCE+1]=HARD[FENCE];SOUNDS[FENCE+1]=S_WOOD;KINDS[1].digs.push(FENCE+1);
+  HALF_OF.forEach((b,i)=>addRecipes([[HALF+i,6,[b,3],WORKBENCH],[STAIRS+4*i,4,[b,6],WORKBENCH]]));
+}
+hooks.reset.push(()=>{if(mode==='build'&&!fly)say('Press SPACE two times to fly',6);});
+$('help').innerHTML+='<br>BUILDING WORLD: SPACE SPACE - fly &nbsp; Q - take the block you look at<br>B - box tool: fill, walls, clear, copy &nbsp; Z - undo &nbsp; J - challenges';
+
 // ---------- input ----------
 const menu=$('menu');
 let uiEl=null;                               // an open window (bag, crafting): the game waits, but the pause menu stays away
@@ -2596,7 +3165,7 @@ function setPlaying(on){
   $('hud').style.display=on||uiEl?'block':'none';
   if(!on&&ready)menuText(saveBad?'Paused. The world could not be saved!':'Paused. Your world is saved.');
 }
-function grab(){const p=cv.requestPointerLock();if(p&&p.catch)p.catch(()=>setPlaying(false));}
+function grab(){if(touchOn){touchPlay();return;}const p=cv.requestPointerLock();if(p&&p.catch)p.catch(()=>setPlaying(false));}
 function openUi(el){uiEl=el;el.style.display='flex';document.exitPointerLock();setPlaying(false);}
 // the game goes on at once, so a key pressed before the mouse is caught again is not lost
 function closeUi(){if(uiEl){uiEl.style.display='none';uiEl=null;setPlaying(true);grab();}}
@@ -2637,6 +3206,403 @@ addEventListener('keyup',e=>{keys[e.code]=false;});
 addEventListener('blur',()=>{keys={};mouseL=mouseR=false;});
 addEventListener('contextmenu',e=>e.preventDefault());
 
+// ---------- touch: phones and tablets ----------
+// touchOn is true only while fingers are used: a touch turns it on, a mouse click or a real key turns it off.
+// So mouse and keyboard play stays the same, also on a laptop with a touch screen.
+// The buttons send normal key events, so a feature that listens to a key works here too.
+const TOUCH={
+  look:4.6,                                  // how far the view turns when a finger goes across the whole screen
+  move:10,hold:280,                          // pixels until a tap becomes a look, milliseconds until it becomes digging
+  near:24,                                   // a tap this close to a creature still hits it
+  stick:46,run:1.05,                         // size of the stick in pixels, how far to push it for running
+  bagHold:350,twice:320,                     // bag: hold for half a stack, two taps in this time move a stack
+  // when frames are slow: sharpness, start and end of the fog
+  levels:[[1,90,165],[.75,90,165],[.65,60,110],[.5,40,75]],slow:40,
+};
+const noLock=!cv.requestPointerLock,phone=noLock||matchMedia('(hover:none) and (pointer:coarse)').matches;
+if(!document.exitPointerLock)document.exitPointerLock=()=>{};   // iPhones do not have it, openUi calls it
+$('hud').insertAdjacentHTML('afterbegin',`<style>
+#touch,#tClose,#tSound,#tHelp,#turn{display:none}
+.touch{overscroll-behavior:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+.touch #touch{display:block}
+.touch #cross,.touch #help,.touch #wMute,.touch #bag h3 small{display:none}
+.touch #c,.touch #touch *,.touch #bar,.touch #bag [data-a]{touch-action:none}
+.touch #bag,.touch #mk,.touch #menu{touch-action:pan-y}
+.touch #bar{pointer-events:auto}
+#tZone{position:absolute;left:0;bottom:0;width:min(32vw,250px);height:min(54%,270px);pointer-events:auto}
+#tBase{position:absolute;left:78px;bottom:78px;width:110px;height:110px;margin:0 0 -55px -55px;box-sizing:border-box;border:3px solid rgba(255,255,255,.45);border-radius:50%;background:rgba(20,24,36,.3)}
+#tBase i{position:absolute;left:28px;top:28px;width:48px;height:48px;border-radius:50%;background:rgba(255,255,255,.55)}
+#tBase.run i{background:rgba(255,217,74,.85)}
+.tb{position:absolute;display:flex;align-items:center;justify-content:center;box-sizing:border-box;border:3px solid rgba(255,255,255,.6);background:rgba(20,24,36,.5);font-weight:bold;font-size:14px;text-shadow:1px 1px #000;pointer-events:auto}
+.tb.on{border-color:#ffd94a;color:#ffd94a}
+#tJump{right:18px;bottom:18px;width:80px;height:80px;border-radius:50%}
+#tSneak,#tSleep{right:18px;width:80px;height:42px}
+#tSneak{bottom:108px}
+#tSleep{bottom:158px;color:#b9c8ff}
+#tPause,#tBag{top:12px;width:56px;height:50px}
+#tPause{right:12px}
+#tBag{right:76px}
+.touch #dig{height:9px;width:80px;margin-left:-40px}
+.touch #bag{--s:min(54px,4.9vw,calc((var(--h,100vh) - 112px)/7 - 2px))}
+.touch #bag .win{gap:4px 14px;padding:6px 10px;border-width:3px;flex-wrap:nowrap;position:relative;padding-bottom:26px}
+.touch #bag .grid{grid-template-columns:repeat(9,var(--s));gap:2px;margin-bottom:6px}
+.touch #bag .grid .slot{box-sizing:border-box;width:var(--s);height:var(--s);border-width:2px}
+.touch #bag .grid .slot canvas{left:7%;top:7%;width:86%;height:86%}
+.touch #bag .wear{transform:scaleX(.75);transform-origin:left}
+.touch #bag h3{font-size:clamp(13px,1.9vw,20px);margin-bottom:3px}
+.touch #side{width:min(510px,calc(100vw - 9*var(--s) - 90px))}
+.touch #side .grid{grid-template-columns:repeat(auto-fill,var(--s))}
+.touch #mk{max-height:min(480px,calc(var(--h,100vh) - 88px))}
+.touch #bagN{position:absolute;left:0;bottom:3px;width:100%;margin:0;font-size:14px;height:20px}
+.touch #tClose{display:flex;right:8px;top:6px;width:52px;height:44px;z-index:1;background:#a93a2c;border-color:#fff;font-size:20px}
+.touch #tHelp{display:block;font-size:15px;line-height:1.6}
+.touch #tSound{display:block}
+.touch #menu{overflow:auto}
+#turn{position:absolute;inset:0;z-index:9;background:#0c1220;flex-direction:column;align-items:center;justify-content:center;gap:26px;font-size:22px;font-weight:bold;text-align:center}
+#turn i{width:64px;height:110px;border:5px solid #ffd94a;border-radius:12px;animation:turn 2.4s infinite}
+@keyframes turn{0%,25%{transform:rotate(0)}65%,100%{transform:rotate(-90deg)}}
+.turn #turn{display:flex}
+@media(max-width:1020px),(max-height:500px){
+.touch #bar{bottom:4px;gap:2px;padding:3px}
+.touch #bar .slot{width:32px;height:32px}
+.touch #bar .slot canvas{left:3px;top:3px;width:26px;height:26px}
+.touch #bar .slot b{font-size:12px}
+.touch #bar .wear{left:3px;transform:scaleX(.72);transform-origin:left}
+.touch #life{bottom:52px;width:160px;height:42px;margin-left:-80px}
+.touch #name{bottom:52px;font-size:13px}
+.touch .surv #name,.touch.surv #name,.touch #hud.surv #name{bottom:95px}
+.touch #msg,.touch #hud.surv #msg{left:150px;right:110px;bottom:113px;font-size:15px}
+.touch #left{left:8px;top:8px;width:min(230px,calc(50vw - 136px));max-width:none;gap:4px}
+.touch #wGoal,.touch #goal,.touch #wParts{font-size:11px;line-height:1.25;padding:4px 7px}
+.touch #wGoal b{font-size:12px;margin:1px 0}
+.touch #wGoal div{height:4px;margin-top:4px}
+.touch #wCompass{left:50%;right:auto;top:8px;width:240px;height:43px;margin:0 0 0 -120px}
+.touch #boss{left:50%;right:auto;top:54px;width:220px;margin:0 0 0 -110px;font-size:12px}
+.touch #boss div{height:6px;margin-top:1px}
+.touch #wBanner{left:calc(50vw - 125px);right:125px;top:86px}
+.touch #wBig{font-size:20px}
+.touch #wSmall{font-size:13px;margin-top:2px}
+.touch #wHint{top:calc(50% + 12px);font-size:13px}
+.touch #tPause,.touch #tBag{top:8px;width:48px;height:44px;font-size:13px}
+.touch #tPause{right:8px}
+.touch #tBag{right:62px}
+.touch .rec{gap:6px;padding:1px 5px 1px 1px;margin-bottom:3px;border-width:2px}
+.touch .rec .slot{width:32px;height:32px;margin:0}
+.touch .rec .slot canvas{left:3px;top:3px;width:28px;height:28px}
+.touch .rec .slot b{font-size:12px}
+.touch .rec .what{font-size:13px}
+.touch .rec .what small{font-size:11px}
+.touch .rec .need{font-size:12px}
+.touch .rec .need canvas{width:18px;height:18px;margin-right:1px}
+.touch #menu{flex-flow:row wrap;align-content:center;gap:9px 12px}
+.touch #menu h1,.touch #menu p{flex:0 0 100%}
+.touch #menu h1{font-size:44px}
+.touch #menu p{font-size:14px;line-height:1.5}
+.touch #menu #play{margin:0 calc(50% - 130px);width:260px;padding:8px 0}
+.touch #menu button.small{font-size:13px;padding:10px 12px;border-width:3px}
+}
+</style>
+<div id="touch"><div id="tZone"><div id="tBase"><i></i></div></div>
+<div id="tPause" class="tb">II</div><div id="tBag" class="tb">BAG</div>
+<div id="tJump" class="tb">JUMP</div><div id="tSneak" class="tb">SNEAK</div><div id="tSleep" class="tb">SLEEP</div></div>`);
+bagEl.insertAdjacentHTML('beforeend','<div id="tClose" class="tb">X</div>');
+menu.insertAdjacentHTML('beforeend','<button id="tSound" class="small"></button><p id="tHelp">LEFT STICK - walk, push it far - run &nbsp; DRAG - look<br>TAP - build, use, hit &nbsp; HOLD - dig<br>IN THE BAG: tap or pull things, hold - half, tap twice - move</p>');
+document.body.insertAdjacentHTML('beforeend','<div id="turn"><i></i>TURN YOUR PHONE</div>');
+
+let touchOn=false,sharp=1;
+let finger=null;                             // where a finger aims on the screen, null = the middle, as with a mouse
+let walkF=0,walkS=0,runs=false,sneakOn=false,sleepOn=false;
+let look=null,stick=null,pull=null;          // the fingers: on the world, on the stick, in the bag
+// Texts of the game speak of keys. They are changed when they come on the screen, so the other sections need not know about fingers.
+const WORDS=[
+  [/Press SPACE two times/,'Press FLY'],[/FLYING .*/,'FLYING'],[/ *\((Z - undo|J - all)\)/,''],[/J - your photos/,'TASKS - your photos'],
+  [/Choose a block for it with 1-9/,'Tap a block in the bar'],[/corners with the mouse/,'corners with your finger'],[/with B and V/,'with BOX and COPY'],
+  [/first \(right button\)/,'first (tap it)'],[/HOLD (THE )?LEFT BUTTON/,'HOLD YOUR FINGER'],[/^Right button\./,'Tap the ground.'],[/press the right button/,'tap'],
+  [/Click your (.*), then click/,'Tap your $1, then tap'],
+  [/W A S D - walk, mouse - look, SPACE - jump/,'Left stick - walk, drag - look'],
+  [/Hold the left button/,'Hold your finger'],[/Hold the button down/,'Hold your finger'],[/Press E\b/,'Press BAG'],
+  [/Choose a block with 1-9, then the right button/,'Tap a block in the bar, then tap the ground'],
+  [/Look at it and use the right button/,'Walk up to it and tap it'],[/\(right button\)/,'(tap the ground)'],
+  [/hold F\b/i,'press SLEEP'],[/press SLEEP - SLEEP/,'PRESS SLEEP'],[/RIGHT BUTTON - /,'TAP IT - '],
+  [/right button/i,'a tap'],[/left button/i,'your finger'],[/Click to/,'Tap to'],[/SHIFT \+ click/,'hold'],
+];
+function fingerText(n){
+  if(n.nodeType!==3){n.childNodes.forEach(fingerText);return;}
+  let t=n.data;for(const [a,b] of WORDS)t=t.replace(a,b);
+  if(t!==n.data)n.data=t;
+}
+const TEXTS=['left','msg','wHint','wBanner','bagN','sideG'].map($);
+{
+  const o=new MutationObserver(l=>{if(touchOn)for(const m of l)fingerText(m.target);});
+  for(const e of TEXTS)o.observe(e,{childList:true,characterData:true,subtree:true});
+}
+function setTouch(on){
+  if(on===touchOn)return;
+  touchOn=on;document.body.classList.toggle('touch',on);
+  fingersUp();sneakOn=turned=takeOn=false;setLevel(0);chShown=toolShown=null;
+  goalShown='';makeT=0;                      // the goals are written again, for keys or for fingers
+  if(on)TEXTS.forEach(fingerText);
+}
+function fingersUp(){look=finger=null;sleepOn=false;stickUp();}
+function stickUp(){
+  stick=null;walkF=walkS=0;runs=false;
+  $('tBase').className=$('tBase').style.cssText=$('tBase').firstElementChild.style.cssText='';
+}
+function touchPlay(){
+  // Android: full screen and turned to the side. Where the screen can not be turned by a page, full screen is no help.
+  const o=screen.orientation;
+  if(!playing&&phone&&o&&o.lock&&!document.fullscreenElement&&document.documentElement.requestFullscreen)
+    document.documentElement.requestFullscreen({navigationUI:'hide'}).then(()=>o.lock('landscape')).catch(()=>{});
+  setPlaying(true);
+}
+const sendKey=(type,code)=>window.dispatchEvent(new KeyboardEvent(type,{code,cancelable:true}));
+addEventListener('pointerdown',e=>{
+  if(document.pointerLockElement)return;
+  const t=e.pointerType!=='mouse'||noLock;
+  if(t!==touchOn){setTouch(t);if(!t&&playing)grab();}
+},true);
+addEventListener('keydown',e=>{
+  if(!e.isTrusted||!touchOn)return;
+  if(!phone)setTouch(false);
+  if(playing){if(e.code==='Escape')setPlaying(false);else if(!phone)grab();}
+},true);
+// after a touch the browser also sends mouse events, they would do everything twice
+for(const t of ['mousedown','mouseup','mousemove','mouseover'])addEventListener(t,e=>{if(touchOn)e.stopPropagation();},true);
+addEventListener('touchend',()=>{if(touchOn){audioStart();if(AC&&AC.state!=='running')AC.resume();}});
+document.addEventListener('visibilitychange',()=>{if(touchOn&&document.hidden){if(playing)setPlaying(false);else save();}});
+cv.addEventListener('webglcontextlost',()=>{if(performance.now()>20000){save();location.reload();}});   // a phone may take the graphics away from a page in the background
+
+// --- the world: tap, hold, drag ---
+function fingerDir(){                        // from the eye through the finger
+  const t=Math.tan(FOV/2),w=cv.clientWidth,h=cv.clientHeight,u=(finger.x/w*2-1)*t*w/h,v=(1-finger.y/h*2)*t;
+  const cp=Math.cos(P.pitch),sp=Math.sin(P.pitch),cy=Math.cos(P.yaw),sy=Math.sin(P.yaw);
+  const d=[sy*cp+cy*u-sy*sp*v,sp+cp*v,-cy*cp+sy*u+cy*sp*v],l=Math.hypot(...d);
+  return d.map(q=>q/l);
+}
+function aimAt(x,y){finger={x,y};target=aimBlock();}
+function hitAt(x,y){                         // a finger is not exact, so look around it too
+  for(const [i,j] of [[0,0],[1,0],[-1,0],[0,1],[0,-1]]){
+    aimAt(x+i*TOUCH.near,y+j*TOUCH.near);
+    if(aimMob(target?target.t:99))return run('hit',target);
+  }
+  aimAt(x,y);return run('hit',target);
+}
+let idleTaps=0;
+function tapAt(x,y){
+  if(takeOn||tool){                          // building tools: the finger marks a corner, puts a copy or takes a block
+    aimAt(x,y);if(takeOn){takeOn=false;pickBlock();}else useAt(target);
+    finger=null;return;
+  }
+  const s=inv[cur],throws=s&&s.id===105;     // thorns are thrown at a creature, all other things hit it
+  if(throws)aimAt(x,y);
+  if(throws||!hitAt(x,y)){
+    const h=target;useAt(h);
+    if(h&&playing&&mode!=='build'&&(!s||TOOLS[s.id])&&!isDoor(h.b)&&++idleTaps%3===0)say('Hold your finger on a block to dig',3);
+  }
+  finger=null;
+}
+cv.addEventListener('pointerdown',e=>{
+  if(touchOn&&playing&&!look)look={id:e.pointerId,x:e.clientX,y:e.clientY,t:performance.now(),kind:'tap'};
+});
+function lookMove(e){
+  const dx=e.clientX-look.x,dy=e.clientY-look.y;
+  if(look.kind==='tap'){if(Math.hypot(dx,dy)<TOUCH.move)return;look.kind='look';}
+  else if(look.kind==='look'){
+    const k=TOUCH.look/Math.max(innerWidth,innerHeight);
+    P.yaw+=dx*k;P.pitch=clamp(P.pitch-dy*k,-1.55,1.55);
+  }else if(look.kind==='dig')finger={x:e.clientX,y:e.clientY};   // the finger goes from block to block
+  look.x=e.clientX;look.y=e.clientY;
+}
+function lookEnd(e){
+  const l=look;look=null;
+  if(l.kind==='tap'&&e.type==='pointerup'&&playing)tapAt(l.x,l.y);
+  finger=null;mouseL=false;
+}
+// --- the stick and the buttons ---
+$('tZone').addEventListener('pointerdown',e=>{
+  if(!playing||stick)return;
+  const far=Math.hypot(e.clientX-78,cv.clientHeight-78-e.clientY)>62;
+  stick={id:e.pointerId,x:e.clientX,y:e.clientY,t:performance.now(),tap:far};   // a short tap next to the stick is meant for the world
+  const b=$('tBase').style;b.left=e.clientX+'px';b.bottom=cv.clientHeight-e.clientY+'px';
+});
+function stickMove(e){
+  const dx=e.clientX-stick.x,dy=e.clientY-stick.y,d=Math.hypot(dx,dy)||1,far=d/TOUCH.stick,k=Math.min(1,1/far);
+  if(d>TOUCH.move)stick.tap=false;
+  walkF=far<.25?0:-dy/d;walkS=far<.25?0:dx/d;runs=far>TOUCH.run;
+  $('tBase').className=runs?'run':'';
+  $('tBase').firstElementChild.style.transform=`translate(${dx*k}px,${dy*k}px)`;
+}
+function stickEnd(e){
+  const s=stick;stickUp();
+  if(s.tap&&!look&&playing&&e.type==='pointerup'&&performance.now()-s.t<TOUCH.hold)tapAt(s.x,s.y);
+}
+addEventListener('pointermove',e=>{
+  if(look&&e.pointerId===look.id)lookMove(e);
+  if(stick&&e.pointerId===stick.id)stickMove(e);
+  if(pull&&e.pointerId===pull.id)pullMove(e);
+});
+for(const t of ['pointerup','pointercancel'])addEventListener(t,e=>{
+  if(look&&e.pointerId===look.id)lookEnd(e);
+  if(stick&&e.pointerId===stick.id)stickEnd(e);
+  if(pull&&e.pointerId===pull.id)pullEnd(e);
+  if(e.pointerId===jumpId){jumpId=null;sendKey('keyup','Space');$('tJump').classList.remove('on');}
+});
+let jumpId=null;
+$('tJump').addEventListener('pointerdown',e=>{jumpId=e.pointerId;sendKey('keydown','Space');$('tJump').classList.add('on');});
+$('tBag').addEventListener('pointerdown',()=>{sendKey('keydown','KeyE');sendKey('keyup','KeyE');});
+$('tPause').addEventListener('pointerdown',()=>setPlaying(false));
+$('tSneak').addEventListener('pointerdown',()=>{sneakOn=fly||!sneakOn;});   // flying: down as long as the finger stays
+for(const t of ['pointerup','pointercancel','pointerleave'])$('tSneak').addEventListener(t,()=>{if($('tSneak').textContent==='DOWN')sneakOn=false;});
+// --- building mode: one row of buttons, it changes with the tool ---
+let takeOn=false,toolRow='';                 // takeOn: the next tap takes that block into the hand
+$('touch').insertAdjacentHTML('beforeend',`<style>
+#tFly{right:18px;bottom:158px;width:80px;height:42px}
+#tTools{position:absolute;right:12px;top:70px;width:216px;display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end}
+#tTools .tb{position:static;width:51px;height:40px;font-size:12px;border-width:2px}
+.touch #bag #sideG.grid{grid-template-columns:repeat(auto-fill,var(--s));max-height:calc(var(--h,100vh) - 88px)}
+.touch #bag #sideG.grid [data-a]{touch-action:pan-y}
+.touch #gal{touch-action:pan-y}
+@media(max-width:1020px),(max-height:500px){
+.touch #tTools{right:8px;top:58px}
+.touch #bGoal,.touch #bTool{font-size:11px!important;line-height:1.25!important;padding:4px 7px!important}
+.touch .card,.touch .card img,.touch .card i{width:170px}
+.touch .card img,.touch .card i{height:106px;line-height:106px}
+}
+</style><div id="tFly" class="tb">FLY</div><div id="tTools"></div>`);
+$('tFly').addEventListener('pointerdown',()=>{toggleFly();sneakOn=false;});
+$('tTools').addEventListener('pointerdown',e=>{
+  const k=e.target.dataset.k;if(!k||!playing)return;
+  if(k==='take'){takeOn=!takeOn;if(takeOn)say('Tap the block you want');}
+  else if(k==='up'||k==='low')boxHigher(k==='up'?1:-1);
+  else if(k==='put')paste();
+  else{sendKey('keydown',k);sendKey('keyup',k);}
+});
+hooks.hud.push(()=>{
+  if(!touchOn)return;
+  const b=mode==='build',row=!b?[]:tool==='paste'?[['PUT','put'],['TURN','KeyR'],['UNDO','KeyZ'],['CLOSE','KeyB']]:
+    tool==='box'&&boxB?[['FILL','KeyR'],['WALLS','KeyT'],['CLEAR','KeyX'],['COPY','KeyV'],['HIGH','up'],['LOW','low'],['UNDO','KeyZ'],['CLOSE','KeyB']]:
+    tool?[['UNDO','KeyZ'],['CLOSE','KeyB']]:[['TAKE','take'],['BOX','KeyB'],...(clip?[['PASTE','KeyV']]:[]),['UNDO','KeyZ'],['TASKS','KeyJ']];
+  if(!b||tool)takeOn=false;
+  const key=row.join()+takeOn;
+  if(key!==toolRow){toolRow=key;$('tTools').innerHTML=row.map(([t,k])=>`<div class="tb${k==='take'&&takeOn?' on':''}" data-k="${k}">${t}</div>`).join('');}
+  $('tFly').style.display=b?'':'none';$('tFly').classList.toggle('on',fly);
+  $('tJump').textContent=fly?'UP':'JUMP';$('tSneak').textContent=fly?'DOWN':'SNEAK';
+});
+$('tSleep').addEventListener('pointerdown',()=>{
+  if(isWild()||finalT>=0)say('Nobody can sleep in a wild night');
+  else if(!closed)say('You can only sleep in a closed room');
+  else sleepOn=!sleepOn;
+});
+$('bar').addEventListener('pointerdown',e=>{
+  const i=[...$('bar').children].indexOf(e.target.closest('.slot'));
+  if(touchOn&&playing&&i>=0)choose(i);
+});
+$('tSound').onclick=()=>{mute=!mute;showMute();if(sndOut)sndOut.gain.value=mute?0:.7;save();};
+const heldKeys={};
+function holdKey(k,on){if(on)keys[k]=true;else if(heldKeys[k])keys[k]=false;heldKeys[k]=on;}   // a real keyboard on a tablet still works
+hooks.update.push(()=>{
+  if(!touchOn)return;
+  if(!isNight()||!closed||LIFE.flash>0)sleepOn=false;
+  holdKey('ShiftLeft',runs);holdKey('KeyC',sneakOn);holdKey('KeyF',sleepOn);
+  // one block high steps are climbed without the button, but not a chest or a workbench
+  if((walkF||walkS)&&P.wall&&P.ground&&!sneakOn&&!hits(P.x,P.y+1,P.z)){
+    const sy=Math.sin(P.yaw),cy=Math.cos(P.yaw),dx=walkF*sy+walkS*cy,dz=walkS*sy-walkF*cy,y=Math.floor(P.y+.01);
+    const low=(i,j)=>{const x=Math.floor(P.x+i*.6),z=Math.floor(P.z+j*.6),b=get(x,y,z);return SOLID[b]&&(b<WORKBENCH||b>CHEST)&&!isFence(b)&&!SOLID[get(x,y+1,z)]&&!SOLID[get(x,y+2,z)];};
+    if(Math.abs(dx)>.4&&low(Math.sign(dx),0)||Math.abs(dz)>.4&&low(0,Math.sign(dz)))jumpT=.1;
+  }
+});
+hooks.draw.unshift(()=>{if(touchOn&&!finger)target=null;});    // the frame around a block only shows where a finger digs
+
+// --- the bag: tap = take or put down, pull = move, hold = half (or make many), two taps = move to the other side ---
+let lastTap={};
+const atSlot=d=>d&&{a:d.dataset.a,i:+d.dataset.i};
+const showHeld=e=>moveHeld({clientX:e.clientX,clientY:e.clientY-34});   // above the finger, so one can see it
+function takeOrPut(a,i){
+  const had=held;
+  if(a==='all'){held=had&&had.id===i?null:{id:i,n:1};return;}
+  clickSlot(a,i,false,false);
+  if(had&&mode==='build')held=null;          // blocks cost nothing there, so the old one need not hang on the finger
+}
+bagEl.addEventListener('pointerdown',e=>{
+  if(!touchOn||pull)return;
+  if(e.target.closest('#tClose')){closeBag();return;}
+  const s=atSlot(slotUnder(e)),r=e.target.closest('[data-r]');
+  pull={id:e.pointerId,x:e.clientX,y:e.clientY,t:performance.now(),slot:s,rec:r&&RECIPES[r.dataset.r],took:!held,moved:false,done:false};
+  const q=s&&(s.a==='all'?{id:s.i}:areaOf(s.a)[s.i]);
+  if(q)$('bagN').textContent=itemName(q.id)+itemTip(q.id);
+  else if(r)$('bagN').textContent=needs(pull.rec).map(q=>q.n+' '+itemName(q.id)).join(' + ')+(maxOf(pull.rec.out)>1&&canMake(pull.rec)?'   (hold: make many)':'');
+});
+function pullMove(e){
+  const p=pull;
+  if(!p.moved&&Math.hypot(e.clientX-p.x,e.clientY-p.y)>TOUCH.move){
+    p.moved=true;
+    if(p.slot&&!p.done&&(!held||p.slot.a==='all')){held=null;takeOrPut(p.slot.a,p.slot.i);drawBag();}
+  }
+  if(held)showHeld(e);
+}
+function pullHold(){
+  const p=pull;p.done=true;
+  if(p.rec)make(p.rec,true);
+  else if(p.slot&&p.slot.a!=='all')clickSlot(p.slot.a,p.slot.i,true,false);
+  showHeld({clientX:p.x,clientY:p.y});drawBag();
+}
+function pullEnd(e){
+  const p=pull;pull=null;
+  if(e.type!=='pointerup'&&p.slot&&p.slot.a==='all'){held=null;drawBag();}   // the finger scrolled the list
+  if(e.type!=='pointerup'||uiEl!==bagEl)return;
+  if(p.moved){                               // let go over another slot
+    const el=document.elementFromPoint(e.clientX,e.clientY),d=atSlot(el&&el.closest('[data-a]'));
+    if(held&&d){if(d.a==='all')held=null;else takeOrPut(d.a,d.i);}
+  }else if(!p.done){
+    if(p.rec)make(p.rec,false);
+    else if(p.slot){
+      const {a,i}=p.slot,key=a+i;
+      if(lastTap.key===key&&performance.now()-lastTap.t<TOUCH.twice){
+        if(a==='all')held=null;else if(held)clickSlot(a,i,false,false);
+        clickSlot(a,i,false,true);lastTap={};
+      }else{takeOrPut(a,i);lastTap=p.took?{key,t:performance.now()}:{};}
+    }
+  }
+  showHeld(e);drawBag();
+}
+
+// --- every frame: holding, the small signs, a phone held upright, slow frames ---
+const upright=matchMedia('(orientation:portrait) and (max-width:600px)');
+let turned=false;                            // the game waits until the phone is turned
+let level=0,firstFps=0,levelOk=false,fpsN=0,fpsT=0,frameAt=0;
+function setLevel(n){level=n;[sharp,FOG0,FOG1]=TOUCH.levels[n];if(!n)levelOk=false;}
+function checkSpeed(fps){
+  if(levelOk||fps>TOUCH.slow)return;
+  if(level<TOUCH.levels.length-1){if(!level)firstFps=fps;setLevel(level+1);return;}
+  if(fps<firstFps*1.15)setLevel(1);          // it did not help: a phone that saves its battery only draws 30 frames
+  levelOk=true;
+}
+hooks.hud.push(()=>{
+  if(!touchOn)return;
+  const now=performance.now(),d=now-frameAt;frameAt=now;
+  if(!playing){fpsN=0;fpsT=-2000;}
+  else if(d<1000){
+    fpsN+=fpsT>=0?1:0;fpsT+=d;
+    if(fpsT>2500){checkSpeed(fpsN/fpsT*1000);fpsN=fpsT=0;}
+  }
+  if(!playing&&(look||stick||walkF||walkS))fingersUp();
+  if(look&&look.kind==='tap'&&now-look.t>TOUCH.hold){
+    look.kind=hitAt(look.x,look.y)?'hit':'dig';
+    if(look.kind==='dig'){mouseL=true;tapL=mode==='build';}else finger=null;
+  }
+  if(pull&&!pull.moved&&!pull.done&&(pull.rec||pull.slot)&&now-pull.t>TOUCH.bagHold)pullHold();
+  const s=$('dig').style;s.left=finger?finger.x+'px':'';s.top=finger?Math.max(20,finger.y-64)+'px':'';
+  $('tSneak').classList.toggle('on',sneakOn);
+  $('tSleep').style.display=mode!=='build'&&isNight()?'':'none';
+  $('tSleep').classList.toggle('on',sleepOn);$('tSleep').style.opacity=closed?1:.5;
+  $('tSound').textContent='SOUND: '+(mute?'OFF':'ON');
+  document.body.style.setProperty('--h',innerHeight+'px');
+  if(upright.matches&&playing){setPlaying(false);turned=true;}
+  else if(!upright.matches&&turned){turned=false;setPlaying(true);}
+  document.body.classList.toggle('turn',upright.matches&&(turned||!!uiEl));
+});
+setTouch(phone);
+
 // ---------- start ----------
 let last=performance.now();
 function frame(now){
@@ -2652,6 +3618,7 @@ function startWorld(o,m){
   seed=o?o.seed:(Math.random()*2147483647)|0;mode=o?o.mode:m;
   generate();changes.clear();
   if(o)for(let i=0;i<o.ch.length;i+=2){world[o.ch[i]]=o.ch[i+1];changes.set(o.ch[i],o.ch[i+1]);}
+  if(o&&o.runs)unpackChanges(o.runs);
   for(let z=0;z<WZ;z++)for(let x=0;x<WX;x++)colTop(x,z);
   findTorches();
   for(const c of chunks)meshChunk(c);

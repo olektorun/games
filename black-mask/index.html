@@ -742,7 +742,8 @@ const people=k=>{
 const COPS=[{body:'#2a5cc0',dark:'#1e428a',legs:'#1a2a50',skin:'#e8b890',hat:'#1a2a50'},
             {body:'#3a3f48',dark:'#22262c',legs:'#22262c',skin:'#e8b890',hat:'#22262c',helmet:1},
             {body:'#5a7038',dark:'#3c4c26',legs:'#46582c',skin:'#e8b890',hat:'#3c4c26',helmet:1,army:1},
-            {body:'#7a1a1a',dark:'#4c0e0e',legs:'#1c1c22',skin:'#e8b890',hair:'#111',gun:1}].map(people);
+            {body:'#7a1a1a',dark:'#4c0e0e',legs:'#1c1c22',skin:'#e8b890',hair:'#111',gun:1},
+            {body:'#d8dde4',dark:'#9aa3ae',legs:'#d8dde4',skin:'#e8b890',hair:'#c9ced6',top:'suit',gun:1}].map(people);   // the last one is Mr Silver
 const UNIT=[{hp:3,dmg:8,aim:.5,sp:2.6,acc:1.2},{hp:4,dmg:8,aim:.4,sp:2.9,acc:1.2},{hp:6,dmg:11,aim:.3,sp:3,acc:1.3},{hp:4,dmg:5,aim:.6,sp:2.4,acc:1}];
 const PEDS=[{body:'#c44',dark:'#922',legs:'#345',skin:'#e8b890',hair:'#421'},{body:'#4a4',dark:'#272',legs:'#543',skin:'#b07848',hair:'#111',top:'tee'},
             {body:'#fc3',dark:'#b82',legs:'#234',skin:'#e8b890',hair:'#c93',top:'open'},{body:'#a5c',dark:'#638',legs:'#222',skin:'#8a5a38',hair:'#111',cut:'afro',top:'hood'},
@@ -1497,7 +1498,7 @@ const TUNE={
   grab1:2.2, grab2:1.5, held:.45,   // seconds to an arrest with one officer, with more, and my speed when they hold me
   weak:40,                      // with this health or less anybody next to me can take me
   calm:6,                       // seconds without new officers after a take-down, at 1 to 3 stars
-  heatHit:.5, heatDown:2, heatShot:.4, burst:1.5,   // heat for a hurt officer, a take-down, a shot; shots in this many seconds count once
+  heatHit:.5, heatDown:2, heatShot:.4, starGap:12, burst:1.5,   // heat for a hurt officer, a take-down, a shot; shots in this many seconds count once
 };
 // on foot: sta = stamina 0 to 1, tired = it ran out, I must rest a bit, run = I sprint now,
 // roll = seconds of the dodge that are left (it goes on below 0, so I know how long ago it was), rx,ry = where I jump
@@ -1563,13 +1564,15 @@ function newTraffic(minD,police,maxD){
 }
 function resetWorld(){
   clock=10;
-  Object.assign(P,{wet:false,swim:0,x:SPOT.start[0],y:SPOT.start[1],a:Math.PI/2,hp:100,...noGuns(),med:1,armor:0,cool:0,reload:0,walk:0,atk:0,hurt:0,turn:0,car:null});
+  Object.assign(P,{wet:false,swim:0,x:SPOT.start[0],y:SPOT.start[1],a:Math.PI/2,hp:100,...noGuns(),med:1,armor:0,cool:0,reload:0,walk:0,atk:0,hurt:0,turn:0,sta:1,tired:false,car:null});
   cops=[]; peds=[]; picks=[]; fx=[]; rockets=[]; money=0; heat=0; stars=0; unseen=0; job=null; brief=null; jobN=0; jobSpot=0; jobWait=0; down=null;
   chase=null; block=null; blockT=BLOCK.first; race=null; raceOff=0; raceWins=0;
-  taxi=null; heli=null; banner=null; air=null; airT=6; for(const c of CONTACTS){c.n=0;c.wait=0;c.skip='';c.easy=false;}
+  taxi=null; heli=null; banner=null; air=null; airT=6; for(const c of CONTACTS){c.n=0;c.wait=0;c.no=false;c.skip='';c.easy=false;}
   heliT=15; heliAway=0; airN=0; rideT=0;
   hurtAt=-99;
   prog=newProg(); later=[];
+  gig=null; gigOff=0;
+  fitGuns();
   msgT=0; spawnT=1; flowT=0; pickT=10; camK=1; lastX=P.x; lastY=P.y; pcarT=0; tankT=0;
   for(const o of objs){o.broken=false;if(o.k.r)objAt[at(o.x|0,o.y|0)]=o;}   // put back what cars knocked over
   for(const d of doors){d.want=0;door[d.i]=0;}
@@ -1607,6 +1610,7 @@ const STARS=[]; for(let i=0;i<90;i++)STARS.push({a:rnd()*Math.PI*2,y:rnd()*56|0,
 function setStars(){
   const s=heat<=0?0:heat<3?1:heat<6?2:heat<10?3:heat<14?4:heat<18?5:6;   // 6 stars = the army
   if(s>stars){
+    starT=time;
     say(s===6?'WANTED LEVEL 6 - THE ARMY IS COMING!':'WANTED LEVEL '+s);tone(660,.5,'square',.05,990);
     if(s===6)tankT=10;   // the first tank needs a moment to get here
   }
@@ -1618,7 +1622,12 @@ function setStars(){
   }
   stars=s;
 }
-function addHeat(n){heat=Math.min(22,heat+n);unseen=0;lastX=P.x;lastY=P.y;setStars();}
+// The police need time to bring more men: small crimes give at most one new star in TUNE.starGap seconds. A big alarm (3 and more) comes at once.
+const STARTOP=[2.9,2.9,5.9,9.9,13.9,17.9,22];   // the most heat with 0, 1, 2 .. stars
+let starT=-99;
+function addHeat(n){
+  const top=n>=3||!stars?22:STARTOP[time-starT<TUNE.starGap?stars:Math.min(6,stars+1)];
+  heat=Math.max(heat,Math.min(top,heat+n));unseen=0;lastX=P.x;lastY=P.y;setStars();}
 // a crime at x,y only counts when somebody saw it: an officer (at once) or a person who then calls the police
 function crime(n,x,y){
   if(x===undefined){x=P.x;y=P.y;}
@@ -1637,10 +1646,10 @@ function scare(x,y,r){for(const p of peds)if(!p.dead&&p.call<=0&&Math.hypot(p.x-
 const KOPART=.05, KOMAX=1000;   // the part of my cash that a knock-out costs, and the most. Under $2000 it stays at $100
 function knock(text,spot,fine,loseAmmo){
   if(state!=='play')return;
-  if(job)jobFail();
+  if(job)jobFail({ARRESTED:'THE POLICE GOT YOU',DROWNED:'YOU DROWNED'}[text]||'YOU WERE '+text);
   taxi=null;
   if(fine)fine=Math.max(fine,Math.min(KOMAX,Math.round(money*KOPART/10)*10));   // the hospital wants more from a rich man
-  state='down'; down={t:3,text,spot,fine,loseAmmo};
+  state='down'; down={t:3,text,spot,fine,loseAmmo,why:text==='KNOCKED OUT'?hurtBy:''};
   save();
 }
 // look along the street, not at a wall
@@ -1652,6 +1661,7 @@ function wakeUp(){
   money-=pay; P.car=null; P.swim=0; P.wet=false; P.x=down.spot[0]; P.y=down.spot[1]; lookOut(); P.hp=maxHp(); heat=0; setStars();
   for(const c of cops)c.alert=false;
   if(down.loseAmmo)Object.assign(P,noGuns());
+  if(down.loseAmmo)partsKept();
   state='play'; say(down.loseAmmo?'You are free. The police kept your weapons':pay?'You paid $'+pay:'You are free to go'); down=null;
   save();
 }
@@ -1659,9 +1669,10 @@ const inTank=()=>!!(P.car&&P.car.k.tank);
 const gunRange=()=>inTank()?40:WP[P.weapon].range;   // in a tank I fire its gun, not the weapon in my hand
 let hurtAt=-99;   // the time of the last hit I took
 const inFight=()=>time-hurtAt<8;
-function hurtPlayer(d){
-  hurtAt=time;
-  d=P.car?d*(P.car.k.tank?.2:.5):d;   // a car takes half of a hit, the armour of a tank most of it
+let hurtBy='';   // what hit me last: the screen says it when I am down
+function hurtPlayer(d,by){
+  hurtAt=time; hurtBy=by;
+  d=P.car?d*(P.car.k.tank?.2:.5*(P.car.k.arm||1)):d;   // a car takes half of a hit, the armour of a tank most of it
   if(P.armor>0){const a=Math.min(P.armor,d*.7);P.armor-=a;d-=a;}   // the vest takes most of a hit
   P.hp-=d; P.hurt=.25; tone(120,.15,'sawtooth',.1,60);
   if(P.hp<=0){P.hp=0;knock('KNOCKED OUT',SPOT.hospital,100,false);}
@@ -1710,6 +1721,7 @@ function pushBack(c,far,stun){
 const fromBehind=c=>!(c.alert&&c.see)&&c.hx*(c.x-P.x)+c.hy*(c.y-P.y)>0;
 // all living enemies in front of me: nearer than far, and not more than w + distance * w2 beside the middle
 function inFront(far,w,w2){
+  if(gig&&gig.t)return[];   // on the range only the targets
   return cops.filter(c=>{
     const x=c.x-P.x, y=c.y-P.y, d=x*dirX+y*dirY;
     return!c.dead&&d>0&&Math.hypot(x,y)<far&&Math.abs(x*rightX+y*rightY)<w+d*w2&&los(P.x,P.y,c.x,c.y);
@@ -1735,6 +1747,7 @@ function land(k){
 }
 // my weapon k lands on somebody. head = I hit the head: double damage
 function strike(e,k,dmg,head){
+  if(e.tgt){hitTarget(e,head);return;}
   if(e.ped){hitPed(e);hitMark(1);return;}
   if(e.down>0)dmg*=TUNE.downHit;                       // who lies on the ground can not protect himself
   else if(k.down){e.down=k.down*(e.kind===1||e.kind===2?TUNE.tough:1);e.state='walk';e.t=.5;}
@@ -1762,7 +1775,7 @@ let aimHead=false;   // the crosshair is right on the head
 function findShot(){
   const k=WP[P.weapon], wide=k.wide?2:1;
   let bestE=null, bd=gunRange();
-  for(const list of [cops,peds])for(const c of list){
+  for(const list of gig&&gig.t?[gig.t]:[cops,peds])for(const c of list){
     if(c.dead)continue;
     const rx=c.x-camX, ry=c.y-camY, d=rx*dirX+ry*dirY;
     if(d<.6||d>=bd||Math.abs(rx*rightX+ry*rightY)>(.28+d*.05)*wide)continue;
@@ -1787,9 +1800,10 @@ function findStab(){
   return bestE;
 }
 function attack(){
+  if(gigShot())return;
   const w=P.weapon, k=WP[w];
   if(inTank()){   // the gun of the tank: a shell, no ammo needed, whatever I hold in my hand
-    P.cool=1.5; bang(.4,.35); tone(70,.4,'sawtooth',.1,35);
+    P.cool+=1.5; bang(.4,.35); tone(70,.4,'sawtooth',.1,35);
     scare(P.x,P.y,14); crime(.4);
     if(stars>0)alertAround(P.x,P.y,15);
     const d=castDist(camX,camY,dirX,dirY)-.05, to=aimCar||aim||{x:camX+dirX*d,y:camY+dirY*d};
@@ -1798,7 +1812,7 @@ function attack(){
   }
   if(k.melee){
     if(P.car)return;
-    P.cool=k.cool; P.atk=.2; tone(k.snd[0],.08,'triangle',.06,k.snd[1]);
+    P.cool+=k.cool; P.atk=.2; tone(k.snd[0],.08,'triangle',.06,k.snd[1]);
     if(aim)land(k);
     return;
   }
@@ -1806,7 +1820,8 @@ function attack(){
     if(P.res[w]>0)reload(); else{P.cool=.3;say('No ammo for the '+k.name.toLowerCase());swap();}
     return;
   }
-  P.mags[w]--; P.cool=k.cool; P.atk=.08; bang(k.cool<.15?.1:.2,k.loud);   // fast guns make short bangs
+  P.mags[w]--; P.cool+=k.cool; P.atk=.08;   // += keeps the rest of the last step, or a gun is faster with more frames
+  bang(k.cool<.15?.1:.2,k.loud);   // fast guns make short bangs
   if(k.low)tone(k.low,.1,'square',.05,k.low/2);
   if(k.rocket)tone(420,.5,'sawtooth',.05,70);   // the rocket hisses away
   scare(P.x,P.y,12); if(time-shotAt>TUNE.burst){shotAt=time;crime(TUNE.heatShot);}   // one burst is one crime, or a fast gun gives 6 stars at once. A shot is loud: people run, and a witness may report it
@@ -1880,6 +1895,7 @@ function shopRows(){
     else if(k.melee)rows.push({text:k.name,right:'you have it'});
     else rows.push({text:k.name+' ammo x'+k.pack,right:P.res[w]>=full?'full':'$'+k.ammo$,on:money>=k.ammo$&&P.res[w]<full,fn:()=>{money-=k.ammo$;P.res[w]=Math.min(full,P.res[w]+k.pack);}});
   }
+  rows.push(...partRow());
   rows.push({text:'ARMOR VEST',right:P.armor>=100?'you wear it':'$300',on:money>=300&&P.armor<100,fn:()=>{money-=300;P.armor=100;}});
   rows.push({text:'MEDKIT',right:P.med>=medMax()?'bag is full':'$80',on:money>=80&&P.med<medMax(),fn:()=>{money-=80;P.med++;}});
   return rows;
@@ -1924,16 +1940,18 @@ function crash(v){if(bumpT<=0){bumpT=.3;bang(.2,v||.2);}}
 function nearestCar(){let bc=null,bd=1.6;for(const c of cars){if(c.wreck)continue;const d=Math.hypot(c.x-P.x,c.y-P.y);if(d<bd){bd=d;bc=c;}}return bc;}
 // the E key: a door in front of me, or a car
 function useKey(){
+  if(gigKey())return;
   if(heliRide())return;   // a helicopter on a pad comes before doors and cars
   if(P.car){
     const c=P.car;
     if(Math.abs(c.v)>4&&!P.wet){say('Slow down first');return;}
     seaOK=true;
-    for(const s of [1,-1]){   // step out on the left, or on the right if a wall is there
-      const out=(c.k.rad||.5)+.45, x=c.x+Math.sin(c.a)*s*out, y=c.y-Math.cos(c.a)*s*out;
+    for(const s of [-1,1,2,0]){   // step out on the left, or on the right if a wall is there, or behind or in front
+      const out=(c.k.rad||.5)+.45, x=c.x+Math.cos(c.a+s*Math.PI/2)*out, y=c.y+Math.sin(c.a+s*Math.PI/2)*out;
       if(!inWall(x,y,.25)){P.x=x;P.y=y;P.car=null;c.v=0;c.s=0;break;}
     }
     seaOK=false;
+    if(P.car)say('No room to get out: move the car');
     return;
   }
   const di=doorAhead();
@@ -1985,10 +2003,10 @@ const FEEL={
   van:{acc:5.5,turn:1.9,grip:6,mass:1.8}, pickup:{acc:7.5,turn:2.1,grip:6,mass:1.4},
   police:{acc:11,turn:2.7,grip:9,mass:1.1}, jeep:{acc:9,turn:2.3,grip:7,mass:1.5}, tank:{acc:7,turn:2,grip:60,mass:6},
 };
-const feel=k=>FEEL[k.tank?'tank':k.shape==='jeep'?'jeep':k.police?'police':k.shape]||FEEL.car;
+const feel=k=>k.feel||FEEL[k.tank?'tank':k.shape==='jeep'?'jeep':k.police?'police':k.shape]||FEEL.car;
 const angTo=(a,b)=>{const t=b-a;return t-Math.round(t/(Math.PI*2))*Math.PI*2;};   // the short way to turn from a to b
-// SHIFT, or the ATTACK button on a touch screen when I hold no gun
-const handbrake=()=>!!(keys.ShiftLeft||keys.ShiftRight||(tAtk&&melee()&&!inTank()));
+// SHIFT, or the SLIDE button on a touch screen
+const handbrake=()=>!!(keys.ShiftLeft||keys.ShiftRight||tSlide);
 // Gas, brake, steering, and bumping into things: my car, and every car that is not on the lanes.
 // c.v = the speed forward, c.s = the speed to the side (a slide). hb = the handbrake is on.
 function drive(c,dt,gas,steer,hb){
@@ -1996,7 +2014,7 @@ function drive(c,dt,gas,steer,hb){
   const me=c===P.car, F=feel(c.k), f=flr[at(c.x|0,c.y|0)];
   const top=(me?c.k.max:c.top||c.k.max)*(f===0||f===SAND?.6:1);   // slower on grass and sand
   if(hb&&!c.k.tank){c.v-=Math.sign(c.v)*Math.min(Math.abs(c.v),SLIDE.brake*dt);}
-  else if(gas>0)c.v+=(c.v<0?18:F.acc*(1.25-.75*clamp(c.v/top,0,1)))*dt;   // strong at the start, weaker near the top speed
+  else if(gas>0)c.v+=(c.v<0?18:c.v>top?0:F.acc*(1.25-.75*clamp(c.v/top,0,1)))*dt;   // strong at the start, weaker near the top speed
   else if(gas<0)c.v-=(c.v>0?18:6)*dt; else c.v-=Math.sign(c.v)*Math.min(Math.abs(c.v),3*dt);
   if(c.v>top)c.v=Math.max(top,c.v-10*dt);
   c.v=Math.max(c.v,-4.5);
@@ -2016,7 +2034,7 @@ function drive(c,dt,gas,steer,hb){
   if(bx||by){
     const hit=Math.max(bx?Math.abs(vx):0,by?Math.abs(vy):0);
     if(hit>3)thud(c);
-    if(hit>7){if(me){c.hp-=WALL;if(c.hp<=0)explode(c);}else ram(c,WALL,true);}   // a hard hit breaks the car a bit
+    if(hit>7){if(me){c.hp-=WALL*(c.k.arm||1);if(c.hp<=0)explode(c);}else ram(c,WALL,true);}   // a hard hit breaks the car a bit
     if(c.wreck)return;
     // along the wall it goes on, and the nose turns away from the wall, so I never stick to a house
     if(bx!==by&&hit<6&&Math.abs(c.v)>1){const w=bx?(fy0>0?1:-1)*Math.PI/2:fx0>0?0:Math.PI;c.a+=clamp(angTo(c.a,w),-2*dt,2*dt);}
@@ -2083,13 +2101,14 @@ function bump(c,o,nx,ny){
     }else if(o!==P.car&&c.ai===2&&!c.k.tank){ram(o,.5,true);ram(c,.4,true);}
     if(c.wreck)return;
   }
-  if(o===P.car&&hit>2&&c.ramT<=0&&c.ai===2){c.ramT=HUNT.rest;hurtPlayer(hit>6?HUNT.hurtHard:HUNT.hurt);}
+  if(o===P.car&&hit>2&&c.ramT<=0&&c.ai===2){c.ramT=HUNT.rest;hurtPlayer(hit>6?HUNT.hurtHard:HUNT.hurt,'a police car hit you');}
   const j=1.25*hit/(1/mc+1/mo);
   setVel(c,ax+nx*j/mc,ay+ny*j/mc);
   if(o.ai===0||o.free)setVel(o,bx-nx*j/mo,by-ny*j/mo);
 }
 // the car in the line of fire, not further away than maxD
 function findCarShot(maxD){
+  if(gig&&gig.t)return null;
   let bc=null, bd=maxD;
   for(const c of cars){
     if(c===P.car||c.wreck)continue;
@@ -2128,6 +2147,7 @@ function wreckOf(k){
 function shootCar(c,dmg,army){
   if(c.wreck)return;
   if(c.k.tank)dmg=dmg<5?dmg*.01:1.5;   // armour: bullets do next to nothing, the middle of a blast takes 1.5 of its 5. So 4 rockets.
+  if(c.k.arm)dmg*=c.k.arm;   // the armour of my garage car
   c.hp-=dmg;
   if(c.ai===1){c.ai=0;c.v=0;newPed(c.x+Math.sin(c.a)*.9,c.y-Math.cos(c.a)*.9,6);}   // the driver jumps out and runs
   if(c.hp<=0)explode(c,army);
@@ -2148,7 +2168,7 @@ function blast(x,y,r,army){
   fx.push({boom:1,x,y,t:.7,army:!!army}); bang(.5,.4); tone(90,.5,'sawtooth',.12,40);
   const far=e=>Math.hypot(e.x-x,e.y-y), inIt=e=>far(e)<r&&los(x,y,e.x,e.y);
   // at most 60, and explosions that set each other off in the same moment hurt me only once: one blast never takes all my health
-  if(inIt(P)&&time>blastT){blastT=time;const d=20+40*(1-far(P)/r);hurtPlayer(P.car&&!inTank()?d*2:d);}
+  if(inIt(P)&&time>blastT){blastT=time;const d=20+40*(1-far(P)/r);hurtPlayer(P.car&&!inTank()?d*2:d,'an explosion next to you');}
   for(const p of cops)if(!p.dead&&inIt(p))hitCop(p,9,army);
   for(const p of peds)if(!p.dead&&inIt(p))hitPed(p,army);
   scare(x,y,16); if(!army)crime(3,x,y);
@@ -2193,6 +2213,7 @@ function plan(c,rc){
 }
 function rail(c,dt){
   const horiz=c.d%2===0, s=c.d<2?1:-1, pos=horiz?c.x:c.y, np=pos+s*c.v*dt;
+  if(c.nd<0&&(s>0?pos>ROADS[RL]:pos<ROADS[0]+3))plan(c,s>0?ROADS[RL]:ROADS[0]);   // it stands on the last crossing and looks out of the city
   if(c.nd<0)for(const rc of ROADS){const edge=s>0?rc:rc+3;if((pos-edge)*s<0&&(np-edge)*s>=0){plan(c,rc);break;}}
   if(c.nd>=0&&(np-c.turnAt)*s>=0){
     if(horiz)c.x=c.turnAt; else c.y=c.turnAt;
@@ -2360,7 +2381,7 @@ function dodgeTick(dt){
 // step = my next checkpoint, cps = the crossings to drive through, wait = the countdown, cars = the 4 others, place = how many of them are done
 const RACE={x:39.5+8,y:ROADS[4]+2.5};   // on the lane to the east, between two crossings in the middle of the city
 let race=null, raceWins=0, raceOff=0;
-const racePrize=()=>Math.min(PRIZE.max,PRIZE.first+PRIZE.win*raceWins);
+const racePrize=()=>Math.min(PRIZE.max,PRIZE.first+PRIZE.win*raceWins)+tunePrize();
 function raceStart(){
   const c=P.car;
   c.x=RACE.x; c.y=RACE.y; c.a=0; c.v=c.s=c.view=0;
@@ -2382,6 +2403,7 @@ function raceStart(){
     cars.push(q); return q;
   });
   race={cps,step:0,wait:3.5,t:0,out:0,cars:list,place:0,car:c};
+  tuneRace();
   say('RACE! 5 cars, '+n+' lights. First place: $'+racePrize());
 }
 function raceEnd(text,cash){
@@ -2534,10 +2556,10 @@ const MIS={
   airmail:{name:'SKY MAIL',pay:700,how:['A package lies at the yellow light on the helipad.','Take it and wait there: a red helicopter lands (E).','The flight is free. Then run to the next yellow light!']},
 };
 const CONTACTS=[
-  {name:'MAMA ROSA',says:'I have work for somebody who keeps quiet.',k:'job',spot:0,list:['delivery','bank','burglar','gang','getaway','jail'],n:0,wait:0},
-  {name:'VIC THE MECHANIC',says:'I need wheels. You bring them, I pay.',k:'job2',spot:3,list:['steal','rush','copcar','wreck','vip'],n:0,wait:0},
-  {name:'LUCKY LENA',says:'Loud jobs, quiet jobs. I pay well for both.',k:'job3',spot:1,list:['smash','gang','airmail','burglar','vip','jail'],n:0,wait:0},
-  {name:'NINA',k:'story',spot:2,list:[],n:0,wait:0,story:1},   // her missions are in STORY
+  {name:'MAMA ROSA',says:'I have work for somebody who keeps quiet.',k:'job',who:8,spot:0,list:['delivery','bank','burglar','gang','getaway','jail'],n:0,wait:0},
+  {name:'VIC THE MECHANIC',says:'I need wheels. You bring them, I pay.',k:'job2',who:4,spot:3,list:['steal','rush','copcar','wreck','vip'],n:0,wait:0},
+  {name:'LUCKY LENA',says:'Loud jobs, quiet jobs. I pay well for both.',k:'job3',who:5,spot:1,list:['smash','gang','airmail','burglar','vip','jail'],n:0,wait:0},
+  {name:'NINA',k:'story',who:9,spot:2,list:[],n:0,wait:0,story:1},   // her missions are in STORY
 ];
 // the free cells of a room that I can walk to from the door. The first one is the cell just inside the door.
 function roomCells(r){
@@ -2589,7 +2611,7 @@ function startJob(c){
       cells=d<20||d>50||los(P.x,P.y,x,y)?[]:[0,1,-1,N,-N,N+1,-N-1,N-1,1-N].map(o=>k0+o).filter(ok);
     }
     if(cells.length<n)type=job.type='delivery';
-    else{for(const k of cells.slice(0,n))newCop(3,false,0,k%N+.5,(k/N|0)+.5);job.n=n;job.g=cops[cops.length-1];if(st&&st.boss)job.g.hp=st.boss;}
+    else{for(const k of cells.slice(0,n))newCop(3,false,0,k%N+.5,(k/N|0)+.5);job.n=n;job.g=cops[cops.length-1];if(st&&st.boss){job.g.hp=st.boss;job.g.boss=1;}}
   }
   if(type==='vip'){job.a=roadSpot(14,P.x,P.y,40);job.b=roadSpot(35,job.a.x,job.a.y,70);}
   if(type==='smash'){job.n=0;job.t=120;job.old=new Set(cars.filter(q=>q.wreck));}   // old = the wrecks that do not count
@@ -2607,9 +2629,10 @@ function startJob(c){
   job.want=want;   // what I was meant to do: it counts as done too, or it would come again and again
   job.st=st; job.pay=st?st.pay:jobPay(type,c);   // when another mission took its place, pay for that one
   job.hard=isHard(c)&&!NOTHARD.includes(type);
-  if(job.hard){job.pay*=2;if(type!=='gang')addHeat(HARDHEAT);}
+  if(job.hard){job.pay*=2;}
   brief={name:MIS[type].name+(job.hard?': HARD':''),how:job.hard?[...MIS[type].how,(type==='gang'?'More men than before.':'The police know about it: 3 stars at once.')+' Double pay!']:MIS[type].how,pay:job.pay,from:c}; state='brief'; mAtk=false;   // the game waits while I read what to do
   if(st)storyCard(st,type);
+  job.how=brief.how;   // the pause screen shows it again
   tone(520,.15,'square',.05,780);
 }
 // the gangsters of a mission leave with it (the ones on the ground go away by themselves)
@@ -2621,7 +2644,8 @@ function jobDone(){
   money+=job.pay; banner={text:st?'STORY: '+(NINA.n+1)+' OF '+STORY.length:'MISSION COMPLETE',sub:'+$'+job.pay+'  +'+rep+' REP',t:3.5};
   for(const t of new Set([job.type,job.want]))prog.done[t]=(prog.done[t]||0)+1;
   prog.paid=0; addRep(rep);
-  if(st===STORY[0]&&!GUNS.some(w=>P.own[w]))later.push({text:'BUY A GUN',sub:touchUsed?'GUN SHOP: THE ORANGE LIGHT':'GUN SHOP: LETTER W ON THE MAP. KEY M',t:4.5});   // the next story mission needs one
+  if(st===STORY[0]){heat=0;setStars();for(const c of cops)c.alert=false;}   // the first chase ends here: a new player reads the banner and stands still
+  if(st===STORY[0]&&!GUNS.some(w=>P.own[w]))later.push({text:'BUY A GUN',sub:'FOLLOW THE ARROW',t:4.5});   // the next story mission needs one
   tone(520,.2,'square',.06,780); tone(780,.5,'square',.05,1040);
   job.by.n++; job.by.wait=6; job.by.skip=''; job.by.easy=false; if(job.hard)prog.hard++; job=null;
   save();
@@ -2635,6 +2659,7 @@ function updateJob(dt){
       if(c.wait>0){c.wait-=dt;continue;}
       if(!works(c))continue;
       const q=JOBSPOTS[c.spot];
+      if(c.no){if(!near(q[0],q[1],4))c.no=false;continue;}   // I said no: first I have to go away from the light
       if(!taxi&&!race&&near(q[0],q[1],1.4)){startJob(c);return;}
     }
     return;
@@ -2716,10 +2741,15 @@ function updateJob(dt){
         j.t-=dt;
         if(j.t<=0){   // the friend is out: b = the hideout, far away on a road
           j.step=2; j.b=roadSpot(45,P.x,P.y,80); j.t=Math.hypot(j.b.x-P.x,j.b.y-P.y)/4+45;
+          j.pal={x:P.x,y:P.y,w:0};
           addHeat(9); alertAround(P.x,P.y,30); banner={text:'ALARM!',sub:'Run to the hideout!',t:2.5,bad:1};
         }
       }
-    }else{j.t-=dt;if(near(j.b.x,j.b.y,2))jobDone();else if(j.t<=0)jobFail(LATE);}
+    }else{
+      const q=j.pal, d=Math.hypot(P.x-q.x,P.y-q.y);   // the friend runs behind me. Nobody shoots at him, and he gets into my car.
+      if(P.car||d>6){q.x=P.x;q.y=P.y;}else if(d>1.1){move(q,(P.x-q.x)/d*Math.min(6,d*3)*dt,(P.y-q.y)/d*Math.min(6,d*3)*dt,.2);q.w+=dt*9;}
+      j.t-=dt;if(near(j.b.x,j.b.y,2))jobDone();else if(j.t<=0)jobFail(LATE);
+    }
   }
   if(j.type==='airmail'){   // step 0 = take the package on pad p, 1 = get to the other pad (the helicopter is free now), 2 = bring it to b
     const a=PADS[j.p], q=PADS[1-j.p];
@@ -2902,8 +2932,10 @@ function updateAir(dt){
 }
 // the one line at the top of the screen: what to do right now
 function jobText(){
+  if(gig)return gigText();
   if(race)return race.wait>0?'STREET RACE: get ready!':'RACE: drive through the yellow lights';
   if(taxi)return taxi.step?'TAXI: drive to the yellow light and stop  (fare $'+taxi.fare+')':'TAXI: stop next to the passenger (yellow light)';
+  if(!job&&needGun())return'Buy a gun: follow the arrow to the gun shop';
   if(!job&&works(NINA))return'STORY: Nina waits at the red light';
   if(!job)return CONTACTS.some(works)?'Follow the arrow to a blue, pink or white light':'';
   const j=job, t='  ('+Math.ceil(j.t)+' s left)';
@@ -2921,6 +2953,9 @@ function jobText(){
   if(j.type==='bank')return j.step===0?'Go into the bank: yellow light in the back room':j.step===1?'Stay here...':'Lose the police! Drive to the paint shop: free this time';
   return 'Yellow light '+(j.step+1)+' of '+j.cps.length+t;
 }
+// after the first story mission I should buy a gun, when I can pay the cheapest one
+const needGun=()=>NINA.n===1&&money>=200&&!GUNS.some(w=>P.own[w]);
+const near2=l=>l.sort((a,b)=>Math.hypot(a.x-P.x,a.y-P.y)-Math.hypot(b.x-P.x,b.y-P.y))[0];
 const isTarget=k=>k==='job'||k==='job2'||k==='job3'||k==='story'||k==='goal';
 // places to show with a light and on the radar. The first one is where the arrow points.
 function marks(){
@@ -2931,6 +2966,7 @@ function marks(){
     cs.sort((p,q)=>Math.hypot(p.x-P.x,p.y-P.y)-Math.hypot(q.x-P.x,q.y-P.y));
     cs.sort((p,q)=>(q.k==='story')-(p.k==='story'));   // the story comes first
     m.push(...cs);
+    if(needGun())m.unshift({k:'guns',...near2(SPOT.guns.map(q=>({x:q.out[0],y:q.out[1]})))});   // the arrow shows the nearest shop
   }
   else if(j.type==='delivery'||j.type==='getaway'||j.type==='vip')m.push({k:'goal',x:j.step?j.b.x:j.a.x,y:j.step?j.b.y:j.a.y});
   else if(j.type==='steal'||j.type==='copcar')m.push(j.step?{k:'goal',x:SPOT.garage[0],y:SPOT.garage[1]}:{k:'goal',x:j.car.x,y:j.car.y});
@@ -2943,29 +2979,31 @@ function marks(){
   else if(j.type==='smash'){}   // any car will do: no light
   else m.push({k:'goal',x:j.cps[j.step].x,y:j.cps[j.step].y});
   for(const q of SPOT.guns)m.push({k:'guns',x:q.out[0],y:q.out[1]},{k:'guns',x:q.in[0],y:q.in[1],hide:1});
-  m.push({k:'paint',x:SPOT.paint[0],y:SPOT.paint[1]},{k:'home',x:SPOT.start[0]+1,y:SPOT.start[1]});
+  m.push({k:'paint',x:SPOT.paint[0],y:SPOT.paint[1]},...(NINA.n?[{k:'home',x:SPOT.start[0]+1,y:SPOT.start[1]}]:[]));   // no green light at my door before I know the red one
   // a race: the arrow shows the next checkpoint, the dark blue light the one after it
   if(race){m.unshift({k:'goal',...race.cps[race.step]});if(race.cps[race.step+1])m.push({k:'race',...race.cps[race.step+1]});}
   else m.push({k:'race',x:RACE.x,y:RACE.y});
   m.push({k:'home',x:SPOT.bed[0],y:SPOT.bed[1],hide:1});   // a green light on my bed too, so I find it inside
   for(const b of BIZ)m.push({k:'biz',x:b.x,y:b.y});
   if(prog.garage)m.push({k:'home',x:SPOT.mygar[0],y:SPOT.mygar[1]});
+  gigMarks(m);
   return m;
 }
-const paintFee=()=>job&&job.type==='bank'&&job.step===2?0:150;   // after the bank it is part of the plan, so nobody is stuck without cash
+const paintFee=()=>job&&job.type==='bank'&&job.step===2?0:[150,150,150,150,400,800,1500][stars];   // after the bank it is part of the plan, so nobody is stuck without cash
 function updateShops(dt){
   shopT-=dt; if(shopT>0)return;
   const atShop=!P.car&&SPOT.guns.some(s=>near(s.in[0],s.in[1],1.2));
   if(!atShop)shopLock=false;
   else if(!shopLock){openMenu(true);return;}
+  if(workshop())return;
   if(near(SPOT.paint[0],SPOT.paint[1],1.6)){
     shopT=1.5;
     if(!P.car)say('Paint shop: drive in with a car when wanted');
     else if(P.car.k.police)say(P.car.k.army?'We do not paint army cars':'We do not paint police cars');
-    else if(stars===0)say('Paint shop: come when you are wanted ($150)');
-    else if(money<paintFee())say('Paint shop: you need $150');
+    else if(stars===0)say('Paint shop: come when you are wanted (from $150)');
+    else if(money<paintFee())say('Paint shop: with '+stars+' stars you need $'+paintFee());
     else{   // a new colour: the police do not know the car any more
-      const fee=paintFee(); money-=fee; P.car.k=CK[(CK.indexOf(P.car.k)+1+(Math.random()*4|0))%CK.length]; heat=0; setStars(); say(fee?'New paint  -$150':'New paint, already paid for');
+      const fee=paintFee(); money-=fee; P.car.k=P.car.k.own?freshPaint():CK[(CK.indexOf(P.car.k)+1+(Math.random()*4|0))%CK.length]; chase=null; heat=0; setStars(); say(fee?'New paint  -$'+fee:'New paint, already paid for');
       save();
     }
   }
@@ -2987,7 +3025,7 @@ let hasSave=false, saveInfo='', titleSel=0, askNew=false;
 const num=(v,a,b,d)=>typeof v==='number'&&isFinite(v)?clamp(v,a,b):d;   // a save can be broken: trust no value in it
 // rep = reputation, done = how often I did every mission type, up = upgrades at home, half = see storyNow, garage = 1 when I have it, car = which car it keeps
 // biz = 1 for every business that is mine, payT = seconds until they pay, paid = how often they paid since my last mission, chase, streak = my records, hard = HARD missions done, goals = see GOALS, packs = the numbers of the hidden packages I found
-const newProg=()=>({rep:0,done:{},up:{hp:0,ammo:0,med:0},half:0,garage:0,car:3,biz:BIZ.map(()=>0),payT:PAYTIME,paid:0,packs:[],races:0,chase:0,streak:0,hard:0,goals:[]});
+const newProg=()=>({rep:0,done:{},up:{hp:0,ammo:0,med:0},half:0,garage:0,car:3,biz:BIZ.map(()=>0),payT:PAYTIME,paid:0,packs:[],races:0,chase:0,streak:0,hard:0,goals:[],...newSide(),...newGigs()});
 let prog=null;   // resetWorld fills it
 const lst=v=>Array.isArray(v)?v:[], obj=v=>v&&typeof v==='object'?v:{};
 function save(){
@@ -3012,6 +3050,8 @@ function loadProg(s){
   prog.packs=PACKS.map((q,i)=>i).filter(i=>lst(s.packs).includes(i));
   raceWins=prog.races=int(s.races,9999); prog.chase=int(s.chase,9999); prog.streak=int(s.streak,999); prog.hard=int(s.hard,9999);
   prog.goals=GOALS.map(q=>q.id).filter(i=>lst(s.goals).includes(i));
+  loadSide(s);
+  loadGigs(s);
 }
 function continueGame(){
   const s=readSave(); if(!s){newGame();return;}
@@ -3084,6 +3124,7 @@ let later=[];   // banners that wait until the one on the screen is gone
 function addRep(n){
   const l=level(); prog.rep=Math.min(9999,prog.rep+n);
   for(let i=l+1;i<=level();i++){
+    sideNews(i);
     const u=unlocks(i);
     later.push({text:'LEVEL '+i+': '+LVLNAME[i-1],sub:'NEW: '+u.slice(0,2).join(', ')+(u.length>2?' + '+(u.length-2)+' MORE':''),t:4,lvl:1});
   }
@@ -3122,14 +3163,15 @@ function progRows(){
 function hudProg(){
   const l=level(), rows=progRows(), bar=(x,y,w,f)=>{R(h,'#03060a',x-1,y-1,w+2,8);R(h,'#22313f',x,y,w,6);R(h,'#fd4',x,y,w*clamp(f,0,1),6);};
   if(state==='play'&&!banner&&!(streak>1&&time-streakT<STREAK)){   // a small strip under the radar, the take-down streak needs the same place
-    hudStrip(760,207,200,touchUsed?25:43); hudBig('LEVEL '+l,767,223,2,'#fd4','left');
+    hudStrip(760,207,200,43); hudBig('LEVEL '+l,767,223,2,'#fd4','left');
     hudBig(isKing()?'KING':LVLNAME[l-1],953,223,2,'#8ac','right'); bar(767,226,186,rows[0][2]);
     const b=bizNear(), i=BIZ.indexOf(b);
     if(b)hudHint(prog.biz[i]?prog.paid<PAYMAX?'Your '+b.name+' pays $'+b.pay+' every 4 hours':'Do a mission, then your '+b.name+' pays again':(touchUsed?'USE':'E')+': '+b.name+' for sale',468,18,MARKCOL.biz);
-    const gl=goals(), pk=packNear(); if(!touchUsed)T(pk?'a package is near!':gl[(time/4|0)%gl.length],860,246,13,pk?'#f9f':'#fff');   // they take turns
-  }else if(state==='pause'){
+    const gl=touchUsed?['tap the radar: map',...goals()]:goals(), pk=packNear(); T(pk?'a package is near!':gl[(time/4|0)%gl.length],860,246,13,pk?'#f9f':'#fff');   // they take turns
+  }else if(state==='pause'&&!touchUsed){
     R(h,'rgba(0,0,0,.5)',0,352,752,146);
     if(pauseGoals)GOALS.forEach((q,i)=>{const y=370+i*17, ok=prog.goals.includes(q.id);T(q.text,20,y,14,ok?'#6d6':'#fff','left');T(q.now()+' / '+q.need,590,y,14,ok?'#6d6':'#fd4','right');T(ok?'done':'$'+q.cash,740,y,14,'#6d6','right');});
+    else if(job&&job.how)job.how.forEach((t,i)=>{const n=job.how.length;T((i+1)+'. '+t,20,(n>4?372:382)+i*(n>4?24:30),17,'#fff','left');});
     else rows.forEach(([n,v,f],i)=>{const y=377+i*28;T(n,20,y,17,'#fff','left');bar(330,y-10,200,f);T(v,740,y,16,'#6d6','right');});
   }
 }
@@ -3176,7 +3218,7 @@ const bizNear=()=>P.car?null:BIZ.find(b=>near(b.x,b.y,1.6));
 function parkMine(){
   const [x,y]=SPOT.mygar;
   cars=cars.filter(c=>c===P.car||Math.hypot(c.x-x,c.y-y)>1.2);
-  const c=newCar(x,y,0,GCARS[prog.car]); c.mine=1; cars.push(c);
+  const c=newCar(x,y,0,myKind()); c.mine=1; cars.push(c);
 }
 let progT=0;
 function updateHome(dt){
@@ -3236,9 +3278,11 @@ const wares=()=>[
   ...WP.filter((k,w)=>k.price&&!P.own[w]&&gunLevel(k)<=level()).map(k=>[k.name,k.price]),
   ...Object.values(UPS).map((u,i)=>[u.text(0).split(':')[0],u.price[prog.up[Object.keys(UPS)[i]]]]).filter(q=>q[1]),
   ...(prog.garage?[]:[['GARAGE',GARAGE$]]), ...BIZ.filter((b,i)=>!prog.biz[i]&&level()>=b.lvl).map(b=>[b.name,b.price]),
+  ...sideWares(),
 ].sort((a,b)=>a[1]-b[1]);
 // what to work for next: short lines for the strip under the radar
 function goals(){
+  if(!NINA.n)return[''];   // the first story mission: one thing at a time
   const l=level(), g=[l<LVLREP.length?'next: '+unlocks(l+1)[0]:'you are at the top!'], s=STORY[NINA.n];
   const q=wares(), can=q.filter(a=>a[1]<=money).pop();   // the best thing I can pay, or the next one to save for
   if(can)g.push('buy: '+can[0]); else if(q[0])g.push(q[0][0].slice(0,14)+': $'+q[0][1]);
@@ -3277,7 +3321,7 @@ IM.pack=spr(18,18,x=>{   // a dark box with a gold band and a light around it
   R(x,'#5a3a8a',4,5,10,9);R(x,'#7c56b4',4,5,10,2);R(x,'#ffd23a',8,5,2,9);R(x,'#ffd23a',4,9,10,1);R(x,'#fff3a0',8,5,1,2);
 });
 const packsLeft=()=>PACKS.filter((q,i)=>!prog.packs.includes(i));
-const packNear=()=>packsLeft().find(q=>near(q[0],q[1],14));
+const packNear=()=>NINA.n?packsLeft().find(q=>near(q[0],q[1],7)):null;   // not in the first minutes, and only when it is really near
 function updatePacks(){
   PACKS.forEach(([x,y],i)=>{
     if(!near(x,y,P.car?1.3:.9)||prog.packs.includes(i))return;
@@ -3291,13 +3335,338 @@ function updatePacks(){
   });
 }
 
+// ---------- side: the car workshop, gun parts, my tank, and two games for cash ----------
+// All of it waits for a level, so a new player sees nothing of this. What I bought is in prog and stays after an arrest.
+const WORKLVL=4, PARTLVL=5, TANKLVL=6;
+const newSide=()=>({tune:{eng:0,grip:0,arm:0,nitro:0},paint:0,skins:[],parts:WP.map(()=>0),tank:0});
+function loadSide(s){
+  const int=(v,b)=>Math.floor(num(v,0,b,0));
+  for(const k in TUNEUP)prog.tune[k]=int(obj(s.tune)[k],TUNEUP[k].price.length);
+  prog.parts=WP.map((k,w)=>k.melee?0:int(lst(s.parts)[w],partMax(w)));
+  prog.skins=PAINTS.map((q,i)=>i).filter(i=>PAINTS[i][3]&&lst(s.skins).includes(i));
+  prog.paint=int(s.paint,PAINTS.length-1); if(PAINTS[prog.paint][3]&&!prog.skins.includes(prog.paint))prog.paint=0;
+  if(int(s.tank,1))placeTank();
+  fitGuns();
+}
+// a new level: tell what is new and where it is
+const SIDENEWS={4:[['CAR WORKSHOP','AT THE PAINT SHOP. LETTER S ON THE MAP'],['SHOOTING RANGE','ON THE BEACH. LETTER T ON THE MAP']],5:[['GUN PARTS','IN THE GUN SHOP'],['PIZZA ROUND','LETTER D ON THE MAP. COME WITH A CAR']],6:[['YOUR OWN TANK','FOR SALE IN THE CAR WORKSHOP']]};
+function sideNews(l){for(const [text,sub] of SIDENEWS[l]||[])later.push({text:'NEW: '+text,sub,t:3.5,lvl:1});}
+
+// --- the workshop: upgrades for the car of my garage. They belong to the garage, so a lost car comes back with all of them ---
+const TUNEUP={   // the price of every step, and what the step gives
+  eng:{name:'ENGINE',price:[3000,8000,17000,32000,50000],text:n=>'+'+Math.round(TUNED.eng*n*100)+' % speed'},
+  grip:{name:'TYRES',price:[3000,10000,25000],text:n=>'+'+Math.round(TUNED.grip*n*100)+' % grip in corners'},
+  arm:{name:'ARMOUR',price:[5000,14000,30000,55000],text:n=>'-'+Math.round((1-TUNED.arm[n])*100)+' % damage'},
+  nitro:{name:'NITRO',price:[8000,22000,45000],text:n=>TUNED.nitro[n]+' s boost, every '+TUNED.wait[n]+' s'},
+};
+const TUNED={eng:.04,pull:.08,grip:.15,turn:.04,arm:[1,.8,.65,.5,.4],mass:.08,   // for every step: top speed, gas, grip, steering, damage that is left, weight
+  nitro:[0,1.5,2,2.5],wait:[0,14,11,8],boost:4,push:2.2,   // seconds of boost, seconds until the next one, extra top speed, times the gas
+  rival:.6,prize:50};   // races: the others get this part of my extra speed, and every step makes the prize bigger
+const TANK$=60000;
+// colours: name, body, dark side, price. The ones with a price are for show
+const PAINTS=[['AS IT WAS'],['RED','#c33','#822'],['BLUE','#36c','#148'],['GREEN','#3a5','#173'],['YELLOW','#dd4','#a92'],['ORANGE','#f80','#a50'],['PURPLE','#93c','#517'],['WHITE','#eee','#aaa'],
+  ['NIGHT BLACK','#26262e','#101016',10000],['CHROME','#c4d4e4','#7688a0',40000],['GOLD','#ffcc22','#b07808',100000]];
+const paintIc=PAINTS.map(q=>q[1]?spr(14,9,x=>{R(x,'#000',0,0,14,9);R(x,q[1],1,1,12,7);R(x,'rgba(255,255,255,.5)',1,1,12,2);R(x,q[2],1,6,12,2);}):null);
+const painted={};
+function paintedCar(base,p){
+  if(!p||base.police)return base;
+  const id=GCARS.indexOf(base)+':'+p;
+  if(!painted[id]){
+    const k=painted[id]=mkCar(PAINTS[p][1],PAINTS[p][2],base.max,false,base.shape);
+    burnList.push(...['side','sideL','rear','front'].map(q=>[k,q]));   // its burnt pictures are made one by one, like the others
+  }
+  return painted[id];
+}
+// the kind of my garage car: its pictures, with better numbers. p = another colour, only for now
+function myKind(p,base=GCARS[prog.car]){
+  const f=feel(base), t=prog.tune, look=paintedCar(base,p||prog.paint), top=base.max*(1+TUNED.eng*t.eng), acc=f.acc*(1+TUNED.pull*t.eng);
+  look.bp=look.bp||{};   // the copy shares the burnt pictures
+  return{...look,own:1,base,max:top,top,acc,arm:TUNED.arm[t.arm],feel:{acc,turn:f.turn*(1+TUNED.turn*t.grip),grip:f.grip*(1+TUNED.grip*t.grip),mass:f.mass*(1+TUNED.mass*t.arm)}};
+}
+function freshPaint(){let p;do p=1+(Math.random()*7|0);while(p===prog.paint);return myKind(p,P.car.k.base);}   // the paint shop: another colour until I lose this car
+function refit(){for(const c of cars)if(c.mine&&c.k.own)c.k=myKind(0,c.k.base);}   // I bought something: also for the car that waits at home
+const tuneSteps=()=>Object.values(prog.tune).reduce((a,n)=>a+n,0);
+let nitT=0, nitWait=0, workLock=false;   // seconds of boost that are left, seconds until the next one
+function nitroKey(){
+  const c=P.car, n=prog.tune.nitro;
+  if(!c||!c.k.own||!n||P.wet)return;
+  if(nitWait>0){tone(160,.1,'square',.04);return;}
+  nitT=TUNED.nitro[n]; nitWait=TUNED.wait[n]; bang(.3,.2); tone(180,TUNED.nitro[n]*.6,'sawtooth',.06,720);
+}
+// runs before my car moves
+function tuneTick(dt){
+  const c=P.car; if(state!=='play')return;
+  nitWait-=dt; nitT-=dt;
+  if(prog.tank&&!cars.some(q=>q.myTank&&!q.wreck)){prog.tank=0;save();}   // the tank is gone. I can buy a new one
+  if(!c||!c.mine){nitT=0;return;}
+  if(!c.k.own){if(!GCARS.includes(c.k))return;prog.paint=0;c.k=myKind();}   // a new car for my garage: it keeps its colour and gets my upgrades
+  const on=nitT>0; c.k.max=c.k.top+(on?TUNED.boost:0); c.k.feel.acc=c.k.acc*(on?TUNED.push:1);
+  if(on){const x=c.x-Math.cos(c.a)*.8, y=c.y-Math.sin(c.a)*.8;fx.push({puff:1,x,y,z:.25+Math.random()*.1,t:.1});}   // no smoke: it is between the camera and the car and hides the road
+}
+const tunePrize=()=>P.car&&P.car.k.own?TUNED.prize*tuneSteps():0;
+function tuneRace(){if(P.car.k.own)for(const q of race.cars)q.skill*=1+TUNED.rival*TUNED.eng*prog.tune.eng;}   // a fast car gets faster rivals
+const stepRow=(text,p,fn)=>({text,right:'$'+p,on:money>=p,fn:()=>{money-=p;fn();}});
+function workRows(){
+  const rows=[];
+  for(const k in TUNEUP){
+    const u=TUNEUP[k], n=prog.tune[k], p=u.price[n];
+    if(p)rows.push(stepRow(u.name+' '+(n+1)+' of '+u.price.length+': '+u.text(n+1),p,()=>{prog.tune[k]++;refit();if(k==='nitro'&&!n)later.push({text:'NITRO',sub:touchUsed?'NITRO BUTTON IN YOUR CAR':'PRESS C IN YOUR CAR',t:3.5});}));
+    else rows.push({text:u.name+': '+u.text(n),right:'you have it'});
+  }
+  if(!P.car.k.police)rows.push({text:'COLOUR',right:'choose',on:true,fn:()=>openList('COLOUR',paintRows)});
+  if(level()>=TANKLVL)rows.push(prog.tank?{text:'YOUR TANK stands outside, on the right',right:'you have it'}:stepRow('YOUR OWN TANK. When it breaks, it is gone',TANK$,()=>{placeTank();closeMenu();say('Your tank stands outside, on the right');}));
+  rows.push({text:'Your car is lost? The next one has it all too',right:''});
+  return rows;
+}
+function paintRows(){
+  const rows=PAINTS.map(([name,,,p],i)=>{
+    const buy=p&&!prog.skins.includes(i), use=()=>{prog.paint=i;refit();}, r=buy?stepRow(name,p,()=>{prog.skins.push(i);use();}):{text:name,right:prog.paint===i?'on your car':'free',on:prog.paint!==i,fn:use};
+    r.ic=paintIc[i]; return r;
+  });
+  rows.push({text:'BACK',right:'',on:true,fn:()=>openList('CAR WORKSHOP',workRows)});
+  return rows;
+}
+// I stop at the paint shop and nobody hunts me: the workshop. True = the paint shop has nothing to say
+function workshop(){
+  if(!near(SPOT.paint[0],SPOT.paint[1],3))workLock=false;
+  const c=P.car; if(!c||stars>0||level()<WORKLVL||!near(SPOT.paint[0],SPOT.paint[1],1.6))return false;
+  if(workLock)return true;
+  if(c.mine&&c.k.own){if(Math.abs(c.v)<4){workLock=true;c.v=c.s=0;openList('CAR WORKSHOP',workRows);}return true;}
+  workLock=true; say(c.k.tank?'A tank does not fit in here':prog.garage?'Come with the car of your garage':'Buy the GARAGE in your home, then come with that car'); return true;
+}
+function placeTank(){
+  const x=118.7, y=13.5;   // on the pavement next to the paint shop
+  cars=cars.filter(c=>c===P.car||Math.hypot(c.x-x,c.y-y)>2.4);
+  const c=newCar(x,y,Math.PI/2,TANK); c.mine=c.myTank=1; cars.push(c); prog.tank=1;
+}
+// the next things to buy, for the line under the radar
+const sideWares=()=>[
+  ...(prog.garage&&level()>=WORKLVL?Object.keys(TUNEUP).map(k=>[TUNEUP[k].name+' '+(prog.tune[k]+1),TUNEUP[k].price[prog.tune[k]]]).filter(q=>q[1]):[]),
+  ...(prog.garage&&level()>=TANKLVL&&!prog.tank?[['YOUR TANK',TANK$]]:[]),
+];
+function tuneHud(){
+  const n=prog.tune.nitro; if(!P.car||!P.car.k.own||!n)return;
+  const on=nitT>0, f=on?nitT/TUNED.nitro[n]:1-Math.max(0,nitWait)/TUNED.wait[n], ok=nitWait<=0;
+  hudStrip(258,421,236,26); hudBig('NITRO',268,441,2,on?'#f93':ok?'#6d6':'#8ac','left'); if(!touchUsed)T('[C]',352,440,14,ok?'#fff':'#678');
+  R(h,'#000',378,428,106,12); R(h,'#234',380,430,102,8); R(h,on?'#f93':ok?'#6d6':'#5af',380,430,102*clamp(f,0,1),8);
+}
+
+// --- gun parts: step 1 a bigger magazine, step 2 a better barrel. The shop keeps them for me: an arrest takes only the guns ---
+const PART1=5, PART2=15, PARTCAP=1.5, PARTAIM=.5, PARTREL=.65;   // prices (times the price of the gun), magazine, spread, time to reload
+const GUN0=WP.map(k=>({...k})), partMax=w=>WP[w].rocket?1:2;     // a bazooka has no better barrel
+const magOf=w=>Math.ceil(GUN0[w].cap*PARTCAP);
+function fitGuns(){
+  for(const w of GUNS){
+    const k=WP[w], o=GUN0[w], n=prog.parts[w];
+    k.cap=n>0?magOf(w):o.cap;
+    if(o.spray)k.spray=o.spray*(n>1?PARTAIM:1); if(o.steady)k.steady=o.steady*(n>1?PARTAIM:1);
+    k.rel=(o.rel||1)*(n>1?PARTREL:1);
+  }
+}
+function partRows(){
+  const rows=GUNS.map(w=>{
+    const k=WP[w], n=prog.parts[w], buy=()=>{prog.parts[w]++;fitGuns();};
+    if(!P.own[w])return{text:k.name+(n?'  your parts wait for it':''),right:'buy the gun first'};
+    if(n>=partMax(w))return{text:k.name+'  has all parts',right:'you have it'};
+    return n?stepRow(k.name+' BARREL: loads fast'+(k.spray||k.steady?', exact':''),k.price*PART2,buy):stepRow(k.name+' MAGAZINE: '+GUN0[w].cap+' > '+magOf(w),k.price*PART1,buy);
+  });
+  rows.push({text:'An arrest takes the guns, but never the parts',right:''},{text:'BACK TO THE SHOP',right:'',on:true,fn:()=>openMenu(true)});
+  return rows;
+}
+const partRow=()=>level()<PARTLVL?[]:[{text:'GUN PARTS: more shots, faster, exact',right:'choose',on:true,fn:()=>{shopLock=true;openList('GUN PARTS',partRows);}}];
+function partsKept(){if(prog.parts.some(n=>n))later.push({text:'YOUR GUN PARTS ARE SAFE',sub:'BUY THE GUN AGAIN: ITS PARTS ARE FREE',t:4});}
+
+
+// --- two games for cash: the shooting range on the beach and the pizza round ---
+// gig = the game that runs now. kind 'range': t = the targets. kind 'pizza': stops = the houses, fly = the pizzas in the air
+const GIGLVL={range:4,pizza:5};
+const newGigs=()=>({range:0,rangeBest:0,pizza:0,pizzaBest:0});   // how many rounds I passed, and my records
+const RANGE={x:BL[1]+1.5,y:BL[6]+8.5,last:10,sec:30,   // where I stand (I shoot to the east), how many rounds, seconds
+  need:n=>60+25*n, up:n=>3-.14*n, prize:n=>400*n,       // points for round n, seconds a target stands, prize
+  move:3, two:4, friend:5,                              // from these rounds on: targets move, two at a time, friends stand between them
+  body:10, head:20, bad:-20, record:500};
+const PIZZA={x:BL[3]+6.5,y:ROADS[2]+2.5,last:10,   // on the lane to the east
+  stops:n=>Math.min(10,3+n), speed:n=>4.5+.35*n, plus:3.5,   // houses, how fast I must be on average, seconds more for every house
+  spare:3, reach:6, good:4, perfect:2.7,            // pizzas more than houses, how far I can throw, how near for 2 and for 3 stars
+  tip:n=>8+2*n, prize:n=>300+150*n, again:300};
+let gig=null, gigOff=0;
+IM.range=beacon('205,150,90'); MARKCOL.range='#c96'; IM.pizza=beacon('60,215,165'); MARKCOL.pizza='#3da';
+// the targets: a board with rings. The small red circle at the top counts double. A friend is blue with a white heart
+IM.tgt=[0,1].map(f=>spr(20,32,x=>{
+  R(x,'#5a3a1c',9,24,2,8); oval(x,'#000',10,16,9,10); oval(x,f?'#48c':'#f4f4f4',10,16,8,9);
+  if(f){for(const [a,b,w] of [[6,12,3],[11,12,3],[5,14,10],[6,16,8],[7,17,6],[8,18,4],[9,19,2]])R(x,'#fff',a,b,w,2);}
+  else{oval(x,'#d33',10,16,6,7);oval(x,'#f4f4f4',10,16,4,5);oval(x,'#d33',10,16,2,2);}
+  oval(x,'#000',10,5,5,5); oval(x,f?'#48c':'#d33',10,5,4,4); if(!f)R(x,'#fff',9,4,2,2);
+}));
+IM.pie=spr(16,8,x=>{oval(x,'#000',8,4,8,4);oval(x,'#c8811a',8,4,7,3);oval(x,'#fd4',8,4,5,2);R(x,'#d33',5,3,2,1);R(x,'#d33',9,4,2,1);R(x,'#d33',8,2,2,1);});
+{ // the range needs free sand. This runs after the places of the hidden packages are found, so those stay the same
+  const inLane=o=>o.x>RANGE.x-1&&o.x<RANGE.x+11&&Math.abs(o.y-RANGE.y)<2.9;
+  for(const o of objs)if(inLane(o))objAt[at(o.x|0,o.y|0)]=null;
+  objs=objs.filter(o=>!inLane(o));
+}
+// the houses with a door right at the street
+const PIZZAHOMES=rooms.filter(r=>!r.special&&[[1,0],[-1,0],[0,1],[0,-1],[2,0],[-2,0],[0,2],[0,-2]].some(([a,b])=>(onRoad(r.ox+a|0)||onRoad(r.oy+b|0))&&los(r.ox,r.oy,r.ox+a,r.oy+b)));
+function loadGigs(s){
+  const int=(v,b)=>Math.floor(num(v,0,b,0));
+  prog.range=int(s.range,RANGE.last); prog.rangeBest=int(s.rangeBest,9999); prog.pizza=int(s.pizza,PIZZA.last); prog.pizzaBest=int(s.pizzaBest,99999);
+}
+const gigFree=()=>!gig&&!job&&!race&&!taxi&&gigOff<=0;
+const roundOf=k=>Math.min((k==='range'?RANGE:PIZZA).last,prog[k]+1);
+// the start: a card that tells what to do. The game begins when the card is closed
+function gigCard(k,name,who,says,how,pay){brief={head:'GAME',name:name+' '+gig.n,how,pay,from:{name:who,says,k}};state='brief';mAtk=false;tAtk=false;tone(520,.15,'square',.05,780);}
+function rangeStart(){
+  const n=roundOf('range'), all=prog.range>=RANGE.last, need=all?Math.max(RANGE.need(n),prog.rangeBest+10):RANGE.need(n);
+  gig={kind:'range',n,need,all,pay:all?RANGE.record:RANGE.prize(n),wait:3,left:RANGE.sec,pts:0,t:[],next:0,mags:[...P.mags],res:[...P.res]};
+  P.x=RANGE.x; P.y=RANGE.y; P.a=0; pitch=0;
+  gigCard('range','SHOOTING RANGE','TESS',prog.rangeBest?'Your best so far: '+prog.rangeBest+' points.':'Show me what you can do. The ammo is free!',
+    ['Shoot the targets: '+RANGE.body+' points. The small red circle: '+RANGE.head+'.','You need '+need+' points in '+RANGE.sec+' seconds.',n>=RANGE.friend?'Do not shoot the blue ones with a heart: '+RANGE.bad+'!':n>=RANGE.move?'The targets move now. Aim a bit in front of them.':'Stay on this place. Walk away to stop.'],gig.pay);
+}
+function pizzaStart(){
+  const n=roundOf('pizza'), c=P.car, stops=[]; let x=PIZZA.x, y=PIZZA.y, left=6;
+  while(stops.length<PIZZA.stops(n)){
+    const far=r=>Math.abs(r.ox-x)+Math.abs(r.oy-y), free=PIZZAHOMES.filter(r=>!stops.some(q=>q.r===r)), fit=free.filter(r=>far(r)>14&&far(r)<42), l=fit.length?fit:free, r=l[Math.random()*l.length|0];
+    stops.push({r,x:r.ox,y:r.oy,plus:far(r)/PIZZA.speed(n)+PIZZA.plus}); x=r.ox; y=r.oy;
+  }
+  left+=stops[0].plus;   // the time for the next house comes when I threw the pizza
+  gig={kind:'pizza',n,car:c,stops,step:0,wait:3,left,pts:0,out:0,pies:stops.length+PIZZA.spare,fly:[],pay:prog.pizza>=PIZZA.last?PIZZA.again:PIZZA.prize(n)};
+  c.v=c.s=0; c.a=0; c.x=PIZZA.x; c.y=PIZZA.y;
+  gigCard('pizza','PIZZA ROUND','TONI',prog.pizzaBest?'Most tips in one round so far: $'+prog.pizzaBest:'Hot pizza, fast car. Can you do that?',
+    ['Drive to '+stops.length+' houses with a yellow light.',(touchUsed?'ATTACK':'SPACE')+': throw the pizza out of the car. No need to stop!','The nearer to the door, the more tips. Watch the time!'],gig.pay);
+}
+function gigEnd(text,cash,sub){
+  if(gig.kind==='range')for(const w of GUNS)if(P.own[w]){P.mags[w]=Math.min(gig.mags[w],WP[w].cap);P.res[w]=gig.res[w];}   // the ammo of the range stays there
+  banner={text,sub:cash?'+$'+cash+(sub?'  '+sub:''):sub||'',t:3,bad:!cash}; tone(cash?520:300,.3,'square',.06,cash?1040:120);
+  money+=cash; gig=null; gigOff=4; workLock=true; save();
+}
+// E at the light of the range. True = the key is used
+function gigKey(){
+  if(P.car||gig||level()<GIGLVL.range||!near(RANGE.x,RANGE.y,1.6))return false;
+  if(!gigFree())say(gigOff>0?'One moment...':'Finish the '+(job?'mission':'taxi job')+' first');
+  else if(stars>0)say('Lose the police first');
+  else if(!GUNS.some(w=>P.own[w]&&!WP[w].rocket))say('You need a gun for the range. No bazooka!');
+  else{if(melee()||WP[P.weapon].rocket)swap(GUNS.find(w=>P.own[w]&&!WP[w].rocket));rangeStart();}
+  return true;
+}
+function gigTick(dt){
+  gigOff-=dt;
+  if(!gig){
+    if(P.car&&level()>=GIGLVL.pizza&&near(PIZZA.x,PIZZA.y,2)&&Math.hypot(P.car.v,P.car.s)<2.5&&gigFree()){
+      if(inTank())say('No tank! The pizza gets cold'); else if(stars>0)say('Lose the police first, then the pizza'); else{pizzaStart();return;}
+      gigOff=2.5;
+    }
+    return;
+  }
+  // no mission, race or taxi job starts in the middle of a game
+  for(const c of CONTACTS)c.wait=Math.max(c.wait,.3); raceOff=Math.max(raceOff,.5); taxi=null;
+  const g=gig;
+  if(g.wait>0){
+    const n=Math.ceil(g.wait); g.wait-=dt; if(P.car)P.car.v=P.car.s=0;
+    if(g.wait<=0)tone(880,.5,'square',.07); else if(Math.ceil(g.wait)<n)tone(440,.15,'square',.06);
+    return;
+  }
+  g.left-=dt;
+  if(g.kind==='range')rangeTick(g,dt); else pizzaTick(g,dt);
+}
+function rangeTick(g,dt){
+  if(P.car||!near(RANGE.x,RANGE.y,2.2)){gigEnd('RANGE CLOSED',0,'YOU WALKED AWAY');return;}
+  if(stars>0){gigEnd('RANGE CLOSED',0,'THE POLICE ARE HERE');return;}
+  shotAt=time;   // shots on the range are no crime
+  if(!melee())P.res[P.weapon]=Math.max(P.res[P.weapon],WP[P.weapon].cap);
+  for(const q of g.t){q.life-=dt;q.go+=dt;if(g.n>=RANGE.move)q.y=q.y0+Math.sin(q.go*(1.2+g.n*.08)+q.ph)*q.w;if(q.life<=0)q.dead=1;}
+  g.t=g.t.filter(q=>!q.dead);
+  g.next-=dt;
+  if(g.next<=0&&g.t.filter(q=>!q.friend).length<(g.n>=RANGE.two?2:1)){
+    const w=g.n>=RANGE.move?.5+Math.random()*.5:0, y0=RANGE.y+(Math.random()*2-1)*(2.2-w), friend=g.n>=RANGE.friend&&Math.random()<.25&&!g.t.some(q=>q.friend);
+    g.t.push({tgt:1,x:RANGE.x+4+Math.random()*5.5,y:y0,y0,w,ph:0,go:0,friend,alert:!friend,life:RANGE.up(g.n)*(friend?.8:1),hp:1,hx:0,hy:1}); g.next=.25; tone(300,.06,'square',.03,500);
+  }
+  if(g.left<=0){
+    const best=g.pts>prog.rangeBest; prog.rangeBest=Math.max(prog.rangeBest,g.pts);
+    if(g.pts<g.need)gigEnd('TIME IS UP',0,g.pts+' OF '+g.need+' POINTS');
+    else{if(!g.all)prog.range++;gigEnd('ROUND '+g.n+' PASSED!',g.pay,best?'NEW RECORD: '+g.pts:g.pts+' POINTS');}
+  }
+}
+function hitTarget(e,head){
+  const n=e.friend?RANGE.bad:head?RANGE.head:RANGE.body;
+  e.dead=1; gig.pts=Math.max(0,gig.pts+n); prize=(n>0?'+':'')+n; prizeT=time; hitMark(e.friend?1:head?3:2,head&&!e.friend);
+  fx.push({puff:1,x:e.x,y:e.y,z:.5,t:.2}); if(e.friend)tone(160,.3,'sawtooth',.06,90);
+}
+function pizzaTick(g,dt){
+  g.out=P.car===g.car?0:g.out+dt;
+  if(g.car.wreck||!cars.includes(g.car)||g.out>8){gigEnd('PIZZA ROUND LOST',0,g.car.wreck?'THE CAR IS GONE':'YOU LEFT THE CAR');return;}
+  for(const f of g.fly){
+    f.t+=dt/.45;
+    if(f.t>=1&&!f.done){f.done=1;if(f.n){fx.push({puff:1,x:f.x1,y:f.y1,z:.4,t:.2});}else fx.push({puff:2,x:f.x1,y:f.y1,z:.1,t:.5,s:.2});}
+  }
+  g.fly=g.fly.filter(f=>!f.done);
+  if(g.step>=g.stops.length&&!g.fly.length){
+    const best=g.pts>prog.pizzaBest; prog.pizzaBest=Math.max(prog.pizzaBest,g.pts); if(prog.pizza<PIZZA.last)prog.pizza++;
+    gigEnd('ALL PIZZAS OUT!',g.pay,(best?'RECORD TIPS: $':'TIPS: $')+g.pts); return;
+  }
+  if(g.step<g.stops.length){
+    if(g.left<=0)gigEnd('PIZZA IS COLD',0,LATE);
+    else if(g.pies<g.stops.length-g.step&&!g.fly.length)gigEnd('NO MORE PIZZA',0,'YOU THREW TOO MANY AWAY');
+  }
+}
+// the attack button in a game. True = no normal shot
+function gigShot(){
+  if(!gig)return false;
+  if(gig.wait>0){P.cool=.2;return true;}
+  if(gig.kind==='range'){if(!melee()&&!WP[P.weapon].rocket)return false;P.cool=.4;say('Take a gun. No bazooka here');return true;}
+  if(!P.car)return false;   // out of the car I can fight as always
+  if(gig.step>=gig.stops.length||P.car!==gig.car)return true;
+  const g=gig, q=g.stops[g.step], d=Math.hypot(q.x-P.x,q.y-P.y), hit=d<PIZZA.reach&&los(P.x,P.y,q.x,q.y), n=!hit?0:d<PIZZA.perfect?3:d<PIZZA.good?2:1;
+  P.cool=.45; g.pies--; tone(500,.15,'triangle',.06,900);
+  const l=d||1, k=hit?d:Math.min(3,castDist(P.x,P.y,(q.x-P.x)/l,(q.y-P.y)/l)-.2);
+  g.fly.push({x0:P.x,y0:P.y,x1:P.x+(q.x-P.x)/l*k,y1:P.y+(q.y-P.y)/l*k,t:0,n});
+  if(!hit){say('Too far! '+g.pies+' pizzas left');return true;}
+  const tip=n*PIZZA.tip(g.n); g.step++; g.pts+=tip; money+=tip; prize=['','OK','GOOD','PERFECT'][n]+' +$'+tip; prizeT=time;
+  if(g.step<g.stops.length)g.left+=g.stops[g.step].plus;
+  tone(660,.12,'square',.05,880); if(n===3)tone(990,.25,'square',.04,1320);
+  return true;
+}
+const gigText=()=>gig.wait>0?'Get ready!':gig.kind==='range'?'RANGE: shoot the targets, the red circle counts double':'PIZZA: drive to the yellow light and throw ('+(touchUsed?'ATTACK':'SPACE')+')';
+function gigMarks(m){
+  if(gig){if(gig.kind==='pizza'&&gig.step<gig.stops.length)m.unshift({k:'goal',x:gig.stops[gig.step].x,y:gig.stops[gig.step].y});return;}
+  if(level()>=GIGLVL.range)m.push({k:'range',x:RANGE.x,y:RANGE.y});
+  if(level()>=GIGLVL.pizza)m.push({k:'pizza',x:PIZZA.x,y:PIZZA.y});
+}
+function gigHint(){
+  if(gig)return null;
+  if(level()>=GIGLVL.range&&!P.car&&near(RANGE.x,RANGE.y,3))return['SHOOTING RANGE '+roundOf('range')+': '+(touchUsed?'USE':'press E')+' on the light. Prize: $'+(prog.range>=RANGE.last?RANGE.record:RANGE.prize(roundOf('range'))),'range'];
+  if(level()>=GIGLVL.pizza&&near(PIZZA.x,PIZZA.y,5))return['PIZZA ROUND '+roundOf('pizza')+': stop here with a car. Prize: $'+(prog.pizza>=PIZZA.last?PIZZA.again:PIZZA.prize(roundOf('pizza')))+' + tips','pizza'];
+  return null;
+}
+function gigDraw(){
+  if(!gig)return;
+  if(gig.t)for(const q of gig.t)add(IM.tgt[q.friend?1:0],q.x,q.y,.8,0);
+  if(gig.fly)for(const f of gig.fly)add(IM.pie,f.x0+(f.x1-f.x0)*f.t,f.y0+(f.y1-f.y0)*f.t,.16,.4+Math.sin(f.t*Math.PI)*.45);
+  const q=gig.stops&&gig.stops[gig.step]; if(q)add(PEDS[1].call,q.x,q.y,.75,0);   // somebody waits at the door
+}
+function gigHud(){
+  if(!gig)return; const g=gig;
+  if(g.wait>0){hudBig(Math.ceil(g.wait),380,232,11,'#fd4',0,1+Math.max(0,g.wait%1-.7));return;}
+  const y=chase?232:92, low=g.left<8, range=g.kind==='range';   // under the box of the chase
+  hudStrip(8,y,232,55);
+  hudBig(Math.max(0,g.left).toFixed(range?0:1)+' S',18,y+24,2,low&&time%.4<.2?'#fff':low?'#f55':'#6d6','left');
+  hudBig(range?g.pts+'/'+g.need:'$'+g.pts,230,y+24,2,range&&g.pts>=g.need?'#6d6':'#fd4','right');
+  R(h,'#000',18,y+30,212,8); R(h,range?'#fd4':'#6d6',19,y+31,210*clamp(range?g.pts/g.need:g.step/g.stops.length,0,1),6);
+  T(range?'round '+g.n+' of '+RANGE.last:'house '+Math.min(g.step+1,g.stops.length)+' of '+g.stops.length+'   pizzas '+g.pies,18,y+50,14,'#fff','left');
+}
+
 // ---------- input ----------
 const keys={}; let stickId=null, stickOX=0, stickOY=0, stickX=0, stickY=0, tAtk=false, touchUsed=false;
 function act(code){
   audio();
   if(code==='KeyN')mute=!mute;
   if(state==='title'){titleKey(code);return;}
-  if(state==='brief'){if(code==='Enter'||code==='Space'||code==='KeyE'){state='play';brief=null;}return;}
+  if(state==='brief'){
+    if(code==='Enter'||code==='Space'||code==='KeyE'){state='play';brief=null;if(job&&job.hard&&job.type!=='gang')addHeat(HARDHEAT);}
+    else if((code==='KeyX'||code==='Escape')&&!brief.end){   // no thanks
+      if(job){gangOut();job.by.no=true;job=null;}else if(gig){gigOff=gig.kind==='pizza'?12:1;gig=null;}   // the pizza light asks again by itself, so I need time to drive away
+      brief=null; state='play'; say('Maybe later');
+    }
+    return;
+  }
   if(state==='pause'){
     if(code==='Enter'||code==='Space'){state='play';if(mouseOn)grab();}
     else if(code==='KeyG')pauseGoals=!pauseGoals;
@@ -3315,6 +3684,7 @@ function act(code){
   if(code==='KeyE'||code==='KeyF')useKey();
   if(code==='KeyQ')swap();
   if(code==='KeyC')dodge();
+  if(code==='KeyC'&&P.car)nitroKey();
   if(code==='Space')atkTap=time;
   if((code==='KeyA'||code==='KeyD')&&mouseOn)tapDodge(code);   // without the mouse these keys turn, so there it is only C
   if(code==='KeyI'||code==='Tab')openMenu(false);
@@ -3323,43 +3693,211 @@ function act(code){
   if(code==='KeyR')reload();
   if(code==='Escape'){state='pause';mAtk=false;}
 }
+addEventListener('blur',()=>{   // another window is on top: it gets the key-up, so a key would stay down here
+  for(const k in keys)keys[k]=0;
+  mAtk=tAtk=false; if(state==='play')state='pause';
+});
 addEventListener('keydown',e=>{
   if(/^Arrow|Space|Tab/.test(e.code))e.preventDefault();
   if(!keys[e.code])act(e.code);
   keys[e.code]=1;
 });
 addEventListener('keyup',e=>keys[e.code]=0);
-// touch: left half of the screen is a stick, right half shoots, two small buttons: use (door, car) and weapon
+// ---------- touch screen ----------
+// Left half: a stick (walk, or drive). Right half: drag to look. Round buttons: only the ones I need now.
+// The buttons have their own canvas over the whole screen, so on a wide phone they lie beside the picture and not on it.
 const wrap=document.getElementById('wrap');
 const tpos=t=>{const r=wrap.getBoundingClientRect();return[(t.clientX-r.left)/r.width*960,(t.clientY-r.top)/r.height*600];};
-wrap.addEventListener('touchstart',e=>{
-  e.preventDefault(); touchUsed=true; audio();
-  if(state==='title'){titleTap(...tpos(e.changedTouches[0]));return;}
-  if(state==='brief'){act('Enter');return;}
-  if(state==='menu'){menuTap(...tpos(e.changedTouches[0]));return;}
-  if(state==='map'){closeMap();return;}
+const tcv=document.createElement('canvas'), tx=tcv.getContext('2d'); tcv.style.cssText='pointer-events:none;display:none'; document.body.append(tcv);
+const LOOK=.0075, LOOKUP=.35;   // how far one screen pixel of a drag turns me, and moves the view up or down
+const fingers=new Map();        // every finger on the screen: what it does (stick, look, atk, slide, tap) and where it was
+let tSlide=false, tRoom=0, tState='', tStateAt=0, tSure='', tFull=false;   // tRoom = free space beside the picture. tSure = the pause button that waits for a second tap
+const phone=matchMedia('(pointer:coarse)'); touchUsed=phone.matches;   // a phone sees the touch texts before the first tap
+const upright=()=>phone.matches&&innerHeight>innerWidth;
+// texts name keys. On a touch screen they name the buttons.
+function touchText(t){return touchUsed&&typeof t==='string'?t.replace(/\bE\b/g,'USE').replace('T: taxi job','TAXI: taxi job').replace('Z: next station','tap: next station'):t;}
+// in a car the stick only has to be held: it gives gas, down is the brake. So a thumb can steer without losing the gas.
+const stickGas=(sx,sy)=>!sx&&!sy?0:sy>.35?1:-1;
+const canUse=()=>doorAhead()>=0||!!nearestCar()||!!bizNear()||atHeli()||(indoors()&&near(SPOT.home[0],SPOT.home[1],1.3));
+// the buttons for this moment. act = a key for act(), or atk and slide, which work as long as I hold them.
+function touchBtns(){
+  const x=892+tRoom, car=P.car, tank=inTank(), gun=!melee()||tank, k=WP[P.weapon], b=[];
+  const [ex,ey]=tRoom>116?[x,290]:[Math.min(x-205,765),295];   // beside the picture, or left of the take-down texts
+  const add=(text,bx,by,r,act,on,dim)=>b.push({text,x:bx,y:by,r,act,on,dim});
+  add('II',716,84,32,'Escape');
+  if(!car||gun)add('ATTACK',x,418,62,'atk');
+  if(car&&!tank)gun?add('SLIDE',x-128,455,42,'slide'):add('SLIDE',x,418,62,'slide');
+  if(!car&&!P.wet&&!k.slow)add('DODGE',x-128,455,42,'KeyC',P.grab>0||cops.some(c=>!c.dead&&c.state==='aim'));
+  if(!tank&&P.own.filter(o=>o).length>1)add('GUN',x-122,360,38,'KeyQ');
+  if(car)add('OUT',x-228,392,46,'KeyE',P.wet); else{const u=canUse();add('USE',x-228,392,46,'KeyE',u,!u);}   // dark, but it always works
+  const nitro=car&&car.k.own&&prog.tune&&prog.tune.nitro;   // it comes from the workshop (branch play-side)
+  if(nitro&&!gun)add('NITRO',x-128,455,42,'KeyC');
+  if(banner);   // its big letters need this place
+  else if(nitro&&gun)add('NITRO',ex,ey,34,'KeyC');
+  else if(car)add('HORN',ex,ey,34,'KeyG'); else if(gun&&P.reload<=0&&P.mags[P.weapon]<k.cap&&P.res[P.weapon]>0)add('RELOAD',ex,ey,34,'KeyR');
+  if(P.med>0&&P.hp<maxHp()*.7)add('MED',x-318,375,36,'KeyH',P.hp<=30);
+  else if(car&&car.k.taxi&&!job&&!race)add(taxi?'END':'TAXI',x-318,375,36,'KeyT',!taxi);
+  return b;
+}
+// parts of the screen that are buttons too: the radar, three boxes of the status bar, the radio
+function touchPart(x,y){
+  if(y>=504)return x<166?'':x<320?'KeyI':x<478?'KeyQ':x<636?'KeyR':'';
+  if(x>=752&&x<=968&&y<=208)return'KeyM';
+  return P.car&&x>=490&&x<=740&&y>=436?'KeyZ':'';
+}
+function touchHold(){
+  const k=[...fingers.values()].map(f=>f.kind);
+  tAtk=k.includes('atk'); tSlide=k.includes('slide');
+}
+function touchStart(e){
+  e.preventDefault(); touchUsed=true; audio(); touchRoom();
+  if(upright())return;
+  if(state!=='play'){if(time-tStateAt>.35)touchTap(...tpos(e.changedTouches[0]));return;}   // a screen that just opened must not take a tap that was meant for the game
   for(const t of e.changedTouches){
-    const [x,y]=tpos(t);
-    if(x<480){stickId=t.identifier;stickOX=x;stickOY=y;stickX=stickY=0;}
-    else if(Math.hypot(x-850,y-280)<50)act('KeyE');
-    else if(Math.hypot(x-725,y-440)<45)act('KeyQ');
-    else if(Math.hypot(x-725,y-345)<40)act('KeyI');
-    else if(Math.hypot(x-610,y-455)<36)act('KeyH');
-    else if(Math.hypot(x-610,y-365)<36)act('KeyC');
-    else tAtk=true;
+    const [x,y]=tpos(t), f={kind:'tap',x:t.clientX,y:t.clientY,at:time,moved:0};
+    const b=touchBtns().map(q=>[Math.hypot(x-q.x,y-q.y)-q.r,q]).filter(q=>q[0]<10).sort((p,q)=>p[0]-q[0])[0], part=touchPart(x,y);
+    if(b&&(b[1].act==='atk'||b[1].act==='slide')){f.kind=b[1].act;if(f.kind==='atk')atkTap=time;}
+    else if(b)act(b[1].act);
+    else if(x<480){   // a finger that only taps a box of the status bar is no stick
+      f.part=part;
+      if(stickId===null){f.kind='stick';stickId=t.identifier;stickOX=x;stickOY=y;stickX=stickY=0;}
+    }
+    else if(part)act(part);
+    else f.kind='look';
+    fingers.set(t.identifier,f);
+    if(state!=='play')break;
   }
-},{passive:false});
-wrap.addEventListener('touchmove',e=>{
+  touchHold();
+}
+function touchMove(e){
   e.preventDefault();
-  for(const t of e.changedTouches)if(t.identifier===stickId){const [x,y]=tpos(t);stickX=clamp((x-stickOX)/70,-1,1);stickY=clamp((y-stickOY)/70,-1,1);}
-},{passive:false});
+  for(const t of e.changedTouches){
+    const f=fingers.get(t.identifier); if(!f)continue;
+    const dx=t.clientX-f.x, dy=t.clientY-f.y; f.x=t.clientX; f.y=t.clientY; f.moved+=Math.abs(dx)+Math.abs(dy);
+    if(f.kind==='stick'){
+      const [x,y]=tpos(t), d=Math.hypot(x-stickOX,y-stickOY);
+      if(d>95){stickOX+=(x-stickOX)*(1-95/d);stickOY+=(y-stickOY)*(1-95/d);}   // the stick follows the thumb, so turning back is quick
+      stickX=clamp((x-stickOX)/70,-1,1); stickY=clamp((y-stickOY)/70,-1,1);
+    }else if((f.kind==='look'||f.kind==='atk')&&state==='play'&&!P.car){P.a+=dx*LOOK;pitch=clamp(pitch-dy*LOOKUP,-46,64);}
+  }
+}
 function touchEnd(e){
   e.preventDefault();
-  for(const t of e.changedTouches)if(t.identifier===stickId){stickId=null;stickX=stickY=0;}
-  tAtk=[...e.touches].some(t=>{const [x,y]=tpos(t);return t.identifier!==stickId&&x>=480&&Math.hypot(x-850,y-280)>=50&&Math.hypot(x-725,y-440)>=45&&Math.hypot(x-725,y-345)>=40&&Math.hypot(x-610,y-455)>=36&&Math.hypot(x-610,y-365)>=36;});
+  if(ac&&ac.state!=='running')ac.resume();   // a phone only lets sound start when a finger goes up
+  for(const t of e.changedTouches){
+    const f=fingers.get(t.identifier);
+    if(f&&f.part&&e.type==='touchend'&&f.moved<12&&time-f.at<.4&&state==='play')act(f.part);
+  }
+  const on=[...e.touches].map(t=>t.identifier);   // forget every finger that is gone, also when its own event got lost
+  for(const id of fingers.keys())if(!on.includes(id))fingers.delete(id);
+  if(!fingers.has(stickId)){stickId=null;stickX=stickY=0;}
+  touchHold();
+  if(tFull){   // the game starts: use the whole screen. An iPhone can not do this, then nothing happens
+    tFull=false;
+    try{const p=document.documentElement.requestFullscreen();if(p)p.then(()=>screen.orientation.lock('landscape')).catch(()=>{});}catch(q){}
+  }
 }
-wrap.addEventListener('touchend',touchEnd,{passive:false});
-wrap.addEventListener('touchcancel',touchEnd,{passive:false});
+for(const [n,fn] of [['touchstart',touchStart],['touchmove',touchMove],['touchend',touchEnd],['touchcancel',touchEnd]])document.addEventListener(n,fn,{passive:false});
+for(const n of ['keydown','mousedown'])addEventListener(n,()=>{touchUsed=false;},true);   // back to keys and mouse: their screens come back
+document.addEventListener('visibilitychange',()=>{   // a phone call, or another app: the game waits
+  if(!document.hidden||!touchUsed)return;
+  if(state==='play')act('Escape');
+  save(); fingers.clear(); stickId=null; stickX=stickY=0; touchHold();
+});
+// a tap on a screen that is not the game itself
+function touchTap(x,y){
+  if(state==='title'){titleTap(x,y>390&&y<520?440:y);tStateAt=time;tFull=state==='play';}   // the wait: a double tap on NEW GAME must not say YES too
+  else if(state==='brief')act(y>444?'KeyX':'Enter');   // under the card is the button NOT NOW
+  else if(state==='map')closeMap();
+  else if(state==='menu'){
+    if(x>760&&y<76){closeMenu();return;}
+    const i=touchCards().findIndex(c=>x>=c.x&&x<c.x+c.w&&y>=c.y&&y<c.y+c.h);
+    if(i>=0){menu.sel=i;menuKey('Enter');}
+  }else if(state==='pause'){
+    const b=pauseBtns().find(q=>x>=q.x&&x<q.x+q.w&&y>=PBY-10);
+    if(!b){tSure='';return;}
+    if(b.ask&&tSure!==b.act){tSure=b.act;return;}
+    tSure=''; act(b.act);
+  }
+}
+// a list as big cards: seven in a column, so more rows make more columns
+function touchCards(){
+  const n=menuRows().length, cols=Math.ceil(n/7), w=(944-(cols-1)*8)/cols;
+  return Array.from({length:n},(_,i)=>({x:8+(i/7|0)*(w+8),y:78+i%7*60,w,h:60}));
+}
+function touchFit(t,x,y,size,col,align,room){T(t,x,y,Math.min(size,room/(Math.max(1,t.length)*.6)|0),col,align);}
+function touchButton(t,x,y,w,hh,col){box(x,y,w,hh);R(h,'#1d3348',x+3,y+3,w-6,hh-6);const s=hudFit(t,3,w-12);hudBig(t,x+w/2,y+hh/2+s*3.5,s,col||'#fd4');}
+function touchMenu(){
+  R(h,'rgba(0,0,0,.7)',0,0,960,504); box(2,2,956,500); R(h,'#16283a',5,5,950,68);
+  hudBig(menu.title,20,52,4,'#fd4','left'); hudBig('$'+money,740,50,3,'#6d6','right'); touchButton('BACK',768,8,184,62);
+  const cs=touchCards();
+  menuRows().forEach((r,i)=>{
+    const c=cs[i], ic=hudRowPic(r.text), col=r.on?'#fff':'#789';
+    R(h,i===menu.sel?'#fd4':'#03060a',c.x,c.y,c.w,c.h-4); R(h,r.on?'#22405a':'#101d2b',c.x+2,c.y+2,c.w-4,c.h-8);
+    if(ic)h.drawImage(ic,c.x+34-ic.width,c.y+28-ic.height,ic.width*2,ic.height*2);
+    touchFit(r.text,c.x+68,c.y+25,20,col,'left',c.w-76); touchFit(r.right||'',c.x+68,c.y+47,18,r.on?'#6d6':col,'left',c.w-76);
+  });
+}
+const PBY=414;   // where the buttons of the pause screen start
+function pauseBtns(){
+  const b=[['RESUME','Enter'],[pauseGoals?job?'MISSION':'PROGRESS':'GOALS','KeyG'],...(job?[['GIVE UP','KeyX',1]]:[]),[mute?'SOUND OFF':'SOUND ON','KeyN'],['TITLE','Escape',job]], w=(744-(b.length-1)*8)/b.length;
+  return b.map(([text,act,ask],i)=>({text:tSure===act?'SURE?':text,act,ask,x:8+i*(w+8),w}));
+}
+function touchPause(){
+  R(h,'rgba(0,0,0,.6)',0,0,960,504); R(h,'rgba(0,0,0,.5)',0,56,752,348); R(h,'#fd4',0,56,752,3);
+  hudBig('PAUSED',380,108,6,'#fd4');
+  if(pauseGoals)GOALS.forEach((q,i)=>{const y=145+i*33, col=prog.goals.includes(q.id)?'#6d6':'#fff';touchFit(q.text,16,y,18,col,'left',490);T(q.now()+' / '+q.need,640,y,18,col==='#fff'?'#fd4':col,'right');T(col==='#fff'?'$'+q.cash:'done',742,y,18,'#6d6','right');});
+  else if(job&&job.how)job.how.forEach((t,i)=>touchFit((i+1)+'. '+t,16,160+i*46,22,'#fff','left',728));   // the steps of the mission
+  else progRows().forEach(([n,v,f],i)=>{const y=160+i*52;touchFit(n,16,y,22,'#fff','left',300);R(h,'#03060a',329,y-16,202,16);R(h,'#22313f',330,y-15,200,14);R(h,'#fd4',330,y-15,200*clamp(f,0,1),14);touchFit(v,742,y,20,'#6d6','right',200);});
+  for(const b of pauseBtns())touchButton(b.text,b.x,PBY,b.w,82,b.text==='SURE?'?'#f55':0);
+  lightLegend();
+}
+// the title screen shows the keys of a keyboard: on a phone this lies over them
+function touchTitle(){
+  box(12,134,736,184);
+  [['LEFT THUMB','the stick: walk. Push it up to run. In a car: drive'],['RIGHT THUMB','drag to look around and to aim'],['ATTACK','hold it and drag: shoot and aim'],['USE','open a door, get in a car'],['RADAR','tap it: the city map'],['BAG','tap it: your weapons and medkits'],['II','stop, see your goals, leave a mission']].forEach(([a,b],i)=>{T(a,28,160+i*24,17,'#fd4','left');T(b,160,160+i*24,17,'#fff','left');});
+}
+// a light help with the aim while I hold ATTACK: it turns me slowly to an enemy who is nearly in the middle
+function aimHelp(dt){
+  if(pitch&&touchUsed&&P.car)pitch-=pitch*Math.min(1,dt*4);   // no look finger in a car, so the view goes back to the middle
+  if(!touchUsed||P.car||!(tAtk||time-atkTap<.2))return;
+  const gun=!melee(), far=gun?gunRange():3.5; let off=gun?.17:.7, e=null, ed=0;
+  for(const c of cops){
+    if(c.dead||!(c.gang||c.alert))continue;
+    const rx=c.x-camX, ry=c.y-camY, d=rx*dirX+ry*dirY, L=Math.hypot(rx,ry), a=Math.atan2(rx*rightX+ry*rightY,d);
+    if(d<.6||d>far||Math.abs(a)>=Math.abs(off)||castDist(camX,camY,rx/L,ry/L)<L)continue;
+    e=c; off=a; ed=d;
+  }
+  if(!e)return;
+  P.a+=clamp(off*7,-1.2,1.2)*dt;
+  if(gun){const mid=(CAMH-.5)/ed*PROJ, lo=-CAMH/ed*PROJ, hi=(.8-CAMH)/ed*PROJ;if(pitch<lo||pitch>hi)pitch+=clamp(-mid-pitch,-60*dt,60*dt);}   // only when I look over or under him: a head shot stays my own work
+}
+function touchRoom(){const r=wrap.getBoundingClientRect();tRoom=clamp(r.left/r.width*960,0,150);return r;}
+function touchRing(b){
+  tx.globalAlpha=b.dim?.4:1;
+  tx.fillStyle=b.on?'rgba(120,90,0,.55)':'rgba(0,0,0,.35)'; tx.beginPath(); tx.arc(b.x,b.y,b.r,0,7); tx.fill();
+  tx.strokeStyle=b.on?'#fd4':'rgba(255,255,255,.65)'; tx.lineWidth=4; tx.stroke();
+  if(b.text)hudText(tx,b.text,b.x,b.y+6,Math.min(20,b.r*1.75/(b.text.length*.6)|0),b.on?'#fd4':'#fff');
+  tx.globalAlpha=1;
+}
+function touchHud(){
+  if(state!==tState){tState=state;tStateAt=time;tSure='';}
+  tcv.style.display=touchUsed?'':'none'; if(!touchUsed)return;
+  const r=touchRoom(), d=Math.min(2,devicePixelRatio||1), w=Math.round(innerWidth*d), hh=Math.round(innerHeight*d);
+  if(tcv.width!==w||tcv.height!==hh){tcv.width=w;tcv.height=hh;}
+  tx.setTransform(1,0,0,1,0,0); tx.clearRect(0,0,w,hh);
+  if(upright()){
+    if(state==='play')act('Escape');
+    tx.fillStyle='#0b1520'; tx.fillRect(0,0,w,hh); tx.setTransform(w/400,0,0,w/400,w/2,hh/2);
+    tx.strokeStyle='#8ac'; tx.lineWidth=5; tx.strokeRect(-70,-90,140,80); hudText(tx,'TURN YOUR PHONE',0,40,30,'#fd4'); hudText(tx,'The game needs a wide screen',0,75,18,'#fff');
+    return;
+  }
+  if(state!=='play')return;
+  const k=r.width/960*d; tx.setTransform(k,0,0,k,r.left*d,r.top*d);
+  if(stickId!==null){touchRing({x:stickOX,y:stickOY,r:70});touchRing({x:stickOX+stickX*70,y:stickOY+stickY*70,r:28,on:P.run});}
+  else touchRing({x:150-Math.min(tRoom,110),y:390,r:70,text:P.car?'DRIVE':'MOVE'});
+  for(const b of touchBtns())touchRing(b);
+}
 // mouse: click the game to catch the mouse. Then moving it looks around, the left button shoots, the wheel changes the weapon.
 let mouseOn=false, locked=false, mAtk=false, unlockAt=0, wheelAt=0;
 function grab(){
@@ -3370,11 +3908,11 @@ wrap.addEventListener('mousedown',e=>{
   audio();
   if(e.button!==0)return;
   if(state==='title'){titleTap(...tpos(e));if(state==='play')grab();return;}
-  if(state==='brief'){act('Enter');grab();return;}
+  if(state==='brief'){act(tpos(e)[1]>444?'KeyX':'Enter');grab();return;}
   if(state==='pause'){state='play';grab();return;}
   if(state==='menu'){menuTap(...tpos(e));return;}
   if(state==='map'){closeMap();return;}
-  if(!mouseOn){grab();return;}   // the first click only catches the mouse
+  if(!mouseOn){grab();say('Mouse: look around     A and D: step to the side');return;}   // the first click only catches the mouse
   if(!locked)grab();             // try again to hold the mouse, for example after ESC
   mAtk=true; atkTap=time;
 });
@@ -3539,7 +4077,7 @@ function fight(c,dt,d){
       // far away or moving targets are harder to hit
       const chance=clamp(TUNE.hitNear-d*TUNE.hitDrop,TUNE.hitMin,TUNE.hitMax)*(dodging()?0:P.run?TUNE.hitRun:P.moving?TUNE.hitMove:TUNE.hitStill)*U.acc, ok=los(c.x,c.y,P.x,P.y)&&Math.random()<chance, s=ok?0:Math.random()<.5?-.7:.7;
       fx.push({ax:c.x,ay:c.y,az:.55,bx:P.x+rightX*s,by:P.y+rightY*s,bz:.45,t:.07,col:'#fc6'});   // a miss flies past me
-      if(ok){const slow=P.stood>TUNE.stood;if(slow)stoodT=time;hurtPlayer(U.dmg*(slow?TUNE.stoodDmg:1));shotA=Math.atan2(c.y-P.y,c.x-P.x);shotT=time;}
+      if(ok){const slow=P.stood>TUNE.stood;if(slow)stoodT=time;hurtPlayer(U.dmg*(slow?TUNE.stoodDmg:1),(c.gang?'a gangster':c.kind===2?'a soldier':'a police officer')+' shot you'+(slow?': you stood still':''));shotA=Math.atan2(c.y-P.y,c.x-P.x);shotT=time;}
     }
     return true;
   }
@@ -3653,6 +4191,7 @@ function updatePed(p,dt){
 function update(dt){
   time+=dt; bumpT-=dt;
   driveTick(dt);
+  tuneTick(dt);
   if(state==='title'){clock=(clock+dt/25)%24;P.a+=dt*.25;setCam(dt);updateCars(dt);updateAir(dt);for(const p of peds)step(updatePed,p,dt);return;}
   if(state==='down'){down.t-=dt;setCam(dt);if(down.t<=0)wakeUp();return;}
   if(state==='brief'||state==='pause'||state==='menu'||state==='map')return;
@@ -3660,9 +4199,9 @@ function update(dt){
   // --- me ---
   const sx=Math.abs(stickX)<.15?0:stickX, sy=Math.abs(stickY)<.15?0:stickY;
   // with the mouse, A and D step to the side (the mouse turns). Without it they turn, like the arrows.
-  const ad=(keys.KeyD?1:0)-(keys.KeyA?1:0), side=mouseOn&&!P.car?ad:0;
-  const turn=clamp((keys.ArrowRight?1:0)-(keys.ArrowLeft?1:0)+(side?0:mouseOn&&!P.car?0:ad)+sx,-1,1);
-  const fwd=clamp((keys.ArrowUp||keys.KeyW?1:0)-(keys.ArrowDown||keys.KeyS?1:0)-sy,-1,1);
+  const ad=(keys.KeyD?1:0)-(keys.KeyA?1:0), side=P.car?0:(mouseOn?ad:0)+sx;   // the stick steps to the side too: on a touch screen a drag turns
+  const turn=clamp((keys.ArrowRight?1:0)-(keys.ArrowLeft?1:0)+(side?0:mouseOn&&!P.car?0:ad)+(P.car?sx:0),-1,1);
+  const fwd=clamp((keys.ArrowUp||keys.KeyW?1:0)-(keys.ArrowDown||keys.KeyS?1:0)-(P.car?stickGas(sx,sy):sy),-1,1);
   clock=(clock+dt/25)%24;
   seaOK=true;
   if(P.car){
@@ -3695,8 +4234,9 @@ function update(dt){
   }
   if(state!=='play')return;
   setCam(dt);
-  P.cool-=dt; P.atk-=dt; P.hurt-=dt;
+  P.cool=Math.max(-dt,P.cool-dt); P.atk-=dt; P.hurt-=dt;
   if(P.reload>0){P.reload-=dt/(WP[P.weapon].rel||1);if(P.reload<=0){const w=P.weapon,n=Math.min(WP[w].cap-P.mags[w],P.res[w]);P.mags[w]+=n;P.res[w]-=n;}}
+  aimHelp(dt);
   const gun=!melee()||inTank();
   aim=gun?findShot():P.car?null:findStab();
   aimCar=null;
@@ -3757,13 +4297,14 @@ function update(dt){
       else{tankT-=1.2;if(tankT<=0){tankT=40;newTraffic(26,TANK,50);say('A TANK IS COMING!');tone(110,.8,'sawtooth',.08,70);}}
     }else if(tank&&!los(tank.x,tank.y,P.x,P.y))cars=cars.filter(c=>c!==tank);   // it went home
     if(cars.length>120){   // too many cars: take away an empty one that is far from me
-      const fc=cars.find(c=>c.ai===0&&c!==P.car&&(!job||c!==job.car)&&far(c));
+      const fc=cars.find(c=>c.ai===0&&c!==P.car&&!c.mine&&(!job||c!==job.car)&&far(c));
       if(fc)cars=cars.filter(c=>c!==fc);
     }
   }
   updateJob(dt); updateTaxi(); updateShops(dt);
+  gigTick(dt);
   updateProg(dt);
-  if(banner){banner.t-=dt;if(banner.t<=0)banner=null;}
+  if(banner&&P.grab<=0){banner.t-=dt;if(banner.t<=0)banner=null;}
 
   // --- things to pick up ---
   for(const p of picks){
@@ -3972,7 +4513,7 @@ function render(){
     if(c.ai===2&&!c.k.army)add(IM.siren[time%.4<.2?0:1],c.x,c.y,.1,.57);
   }
   for(const c of cops){
-    const S=COPS[c.kind];
+    const S=COPS[c.boss?4:c.kind];
     if(c.dead||c.down>0)add(S.down,c.x,c.y,.22,0);
     else add(c.hurt>0||(c.pose==='hurt'&&time%.16<.08)?S.hurt:c.pose==='aim'?S.aim:c.pose==='fire'?S.fire:(c.hx*(c.x-camX)+c.hy*(c.y-camY)>0&&!(c.see&&c.alert)?S.back:S.walk)[c.walk%2<1?1:2],c.x,c.y,.75,0);
   }
@@ -3986,8 +4527,11 @@ function render(){
   for(const q of packsLeft())add(IM.pack,q[0],q[1],.36,.06+Math.sin(time*4+q[0])*.05);
   addFx();
   if(state!=='title')for(const m of marks())add(IM[m.k],m.x,m.y,3,0,true);
+  gigDraw();
   for(const q of SPOT.guns)add(IM.gunsign,q.sign[0],q.sign[1],.42,1.1);   // the board over the door of a gun shop
   drawHeli(heli,IM.heli,HZ); drawHeli(air,IM.heli2,AZ);
+  if(state!=='title')for(const c of CONTACTS)if(!job&&!taxi&&!race&&works(c)){const q=JOBSPOTS[c.spot];add(PEDS[c.who].walk[0],q[0],q[1],.75,0);}   // the one who gives the mission stands in the light
+  if(job&&job.pal&&!P.car)add(PEDS[0].walk[job.pal.w%2<1?1:2],job.pal.x,job.pal.y,.75,0);
   if(taxi&&!taxi.step){const q=curb(taxi.a);add(PEDS[2].call,q[0],q[1],.75,0);}   // the passenger waits at the road
   if(job&&job.type==='getaway'&&!job.step){const q=curb(job.a);add(PEDS[0].call,q[0],q[1],.75,0);}
   if(job&&job.type==='vip'&&!job.step){const q=curb(job.a);add(PEDS[1].call,q[0],q[1],.75,0);}
@@ -4038,7 +4582,7 @@ function hudText(x,t,px,py,size,col,align){
   x.lineJoin='round'; x.lineWidth=size<16?3:4; x.strokeStyle='#000'; x.strokeText(t,px+1,py+1);
   x.fillStyle=col; x.fillText(t,px,py);
 }
-function T(t,x,y,size,col,align){hudText(h,t,x,y,size,col,align);}
+function T(t,x,y,size,col,align){hudText(h,touchText(t),x,y,size,col,align);}
 // a panel: a steel frame with light from above and a dark inside. box draws one on the HUD.
 function hudPanel(x,a,b,w,hh){
   R(x,'#03060a',a-2,b-2,w+4,hh+4); R(x,'#4a6a8a',a,b,w,hh);
@@ -4049,7 +4593,7 @@ function box(x,y,w,hh){hudPanel(h,x,y,w,hh);}
 // a dark strip with cut corners, to put behind a line of text
 function hudStrip(x,y,w,hh){h.fillStyle='rgba(0,0,0,.55)';h.fillRect(x+3,y,w-6,3);h.fillRect(x,y+3,w,hh-6);h.fillRect(x+3,y+hh-3,w-6,3);}
 // one line of text in the middle of the view, on its own strip. A very long line gets smaller letters, so it stays left of the radar.
-function hudHint(t,y,size,col){size=Math.min(size,716/(Math.max(1,t.length)*.6)|0);const w=t.length*size*.6+28;hudStrip(380-w/2,y-size,w,size+7);T(t,380,y,size,col);}
+function hudHint(t,y,size,col){t=touchText(t);size=Math.min(size,716/(Math.max(1,t.length)*.6)|0);const w=t.length*size*.6+28;hudStrip(380-w/2,y-size,w,size+7);T(t,380,y,size,col);}
 
 // big pixel letters, drawn in code so they look the same on every computer: 5 x 7 dots, one base-32 digit for each row.
 // There are only capitals, digits and signs: small letters are shown as capitals.
@@ -4133,7 +4677,7 @@ function hudRow(r,odd,sel){
   if(!c){
     if(hudRowKept.size>150)hudRowKept.clear();
     c=spr(648,ROWH,x=>{
-      const col=sel?'#fd4':r.on?'#fff':'#789', ic=hudRowPic(r.text);
+      const col=sel?'#fd4':r.on?'#fff':'#789', ic=r.ic||hudRowPic(r.text);
       x.imageSmoothingEnabled=false;
       if(sel){R(x,'#2b4a68',0,0,648,ROWH-2);R(x,'#fd4',0,0,4,ROWH-2);}
       else if(odd)R(x,'#101d2b',0,0,648,ROWH-2);
@@ -4155,11 +4699,6 @@ function star(cx,cy,r,col,x){   // x = another canvas to draw on (the HUD when l
 const HUDSTAR=[['#070c12','#1d2b39','#2b3f54'],['#000','#e09a18','#ffdf52']].map(([e,lo,hi])=>spr(28,28,x=>{star(14,15,12.5,e,x);star(14,15,9,lo,x);x.beginPath();x.rect(0,0,28,16);x.clip();star(14,15,9,hi,x);}));
 const HUDGLOW=[0,1,2,3,4,5,6].map(n=>spr(150,44,x=>{for(let i=0;i<n;i++){const cx=75.5+(i-2.5)*23, q=x.createRadialGradient(cx,22,2,cx,22,17);q.addColorStop(0,'rgba(255,150,30,.75)');q.addColorStop(1,'rgba(255,150,30,0)');x.fillStyle=q;x.fillRect(cx-17,5,34,34);}}));
 const HUDSTARS=[0,1,2,3,4,5,6].map(n=>spr(150,44,x=>{for(let i=0;i<6;i++)x.drawImage(HUDSTAR[i<n?1:0],4+i*23,8);}));
-function ring(x,y,r,label){
-  h.fillStyle='rgba(0,0,0,.25)'; h.beginPath(); h.arc(x,y,r,0,Math.PI*2); h.fill();
-  h.strokeStyle='rgba(255,255,255,.6)'; h.lineWidth=4; h.stroke();
-  if(label)T(label,x,y+6,18,'#fff');
-}
 function arrow(cx,cy,ang,col,k){   // ang 0 = straight ahead. k = how big (1 when left out)
   h.save(); h.translate(cx,cy); h.rotate(ang); if(k)h.scale(k,k);
   h.beginPath(); h.moveTo(0,-16); h.lineTo(11,11); h.lineTo(0,4); h.lineTo(-11,11); h.closePath();
@@ -4204,18 +4743,21 @@ const hudPop=(t0,len)=>{const a=time-t0;return a>=0&&a<len?1-a/len:0;};
 // a short line that tells me what the light next to me is for (the paint shop says more when I am right on it)
 function lightHint(){
   if(indoors())return null;
+  const gh=gigHint(); if(gh)return gh;
   if(!race&&!job&&near(RACE.x,RACE.y,5))return['STREET RACE: stop here with a car. First place: $'+racePrize(),'race'];
-  if(near(SPOT.paint[0],SPOT.paint[1],5))return['PAINT SHOP: drive in when wanted. New colour = no stars ($150)','paint'];
+  if(level()>=WORKLVL&&!stars&&near(SPOT.paint[0],SPOT.paint[1],5))return[prog.garage?'CAR WORKSHOP: stop here with the car of your garage':'CAR WORKSHOP: only for the car of your GARAGE. Buy it at home','paint'];
+  if(near(SPOT.paint[0],SPOT.paint[1],5))return['PAINT SHOP: drive in when wanted. New colour = no stars ('+(paintFee()?'$'+paintFee():'free')+')','paint'];
   if(P.car)return null;
-  if(near(SPOT.start[0]+1,SPOT.start[1],3))return['YOUR HOME: go in to sleep for free and to buy upgrades','home'];
+  if(NINA.n&&near(SPOT.start[0]+1,SPOT.start[1],3))return['YOUR HOME: go in to sleep for free and to buy upgrades','home'];
   if(SPOT.guns.some(q=>near(q.out[0],q.out[1],3)))return['GUN SHOP: go in to buy weapons, a vest and medkits','guns'];
   return null;
 }
 // what the light colours mean: a small list under the radar, on the title screen and when the game is paused
 const LIGHTS=[[['story'],'story: Nina'],[['job','job2','job3'],'missions'],[['goal'],'go here now'],[['guns'],'gun shop'],[['home'],'your home: sleep'],[['paint'],'paint shop'],[['biz'],'a place to buy'],[['race'],'street race']];
 function lightLegend(){
-  box(760,214,200,240); hudBig('LIGHTS',860,241,2,'#fd4');
-  LIGHTS.forEach(([ks,text],i)=>{
+  const ls=level()<GIGLVL.range?LIGHTS:[...LIGHTS,[['range','pizza'],'games for cash']];
+  box(760,214,200,48+ls.length*24); hudBig('LIGHTS',860,241,2,'#fd4');
+  ls.forEach(([ks,text],i)=>{
     const y=256+i*24;
     ks.forEach((k,n)=>{R(h,'#000',771+n*18,y-1,16,16);R(h,MARKCOL[k],772+n*18,y,14,14);R(h,'rgba(255,255,255,.45)',772+n*18,y,14,3);});
     T(text,776+ks.length*18,y+13,15,'#fff','left');
@@ -4234,13 +4776,13 @@ function fightHud(){
     if(!P.tired||time%.3<.2)R(h,P.tired?'#f55':'#6cf',18,488,132*P.sta,8);
   }
   if(P.weapon!==hudSeen.wpn){if(hudSeen.wpn!==undefined)hudSeen.wpnT=time;hudSeen.wpn=P.weapon;}
-  if(!P.car&&time-hudSeen.wpnT<2.2)hudHint(WP[P.weapon].name+': '+WP[P.weapon].tip,416,16,'#fff');
+  if(!P.car&&time-hudSeen.wpnT<2.2)hudHint(WP[P.weapon].name+': '+WP[P.weapon].tip,touchUsed?316:416,16,'#fff');
   const left=1-(time-streakT)/STREAK;
-  if(streak>1&&left>0){   // the streak under the radar, with the time I have for the next one
+  if(streak>1&&left>0&&!banner){   // the streak under the radar, with the time I have for the next one
     hudBig('X'+streak,944,250,5,'#fd3','right',1+Math.max(0,.15-(time-streakT))*3); hudBig('TAKE-DOWNS',944,272,2,'#fff','right');
     R(h,'#000',802,278,144,10); R(h,'#22313f',804,280,140,6); R(h,'#fd3',804+140*(1-left),280,140*left,6);
   }
-  if(time-prizeT<1.6)hudBig(prize,944,314,3,'#6d6','right');
+  if(time-prizeT<1.6&&!banner)hudBig(prize,944,314,3,prize[0]==='-'?'#f55':'#6d6','right');
   if(P.grab>0){   // the police have me by the arm
     R(h,'#000',378,238,206,22); R(h,'#22313f',381,241,200,16); R(h,time%.3<.15?'#f55':'#6af',381,241,200*P.grab,16);
     hudBig(held?'HIT OR DODGE!':'GET AWAY!',481,284,3,'#fff');
@@ -4279,15 +4821,15 @@ function hudTitlePic(){
 // everything on the screen that belongs to driving
 // its own line, because say() texts get lost when the helicopter comes at the same time
 function blockHud(){
-  if(!block||block.done||!P.car||time%.4>.28)return;
+  if(!block||block.done||!P.car||banner||time%.4>.28)return;
   const far=(block.b-(block.flat?P.x:P.y))*block.s, off=(block.flat?P.y:P.x)-block.r-1.5;
   if(far>0&&far<40&&Math.abs(off)<4)hudHint('ROADBLOCK! The gap is on the '+(block.right?'RIGHT':'LEFT'),240,24,'#fd4');
 }
 function driveHud(){
   chaseHud(); raceHud(); blockHud();
+  tuneHud(); gigHud();
   if(P.car&&!inTank()){
     if(!touchUsed&&time%8>=4)hudHint('SHIFT in a corner: slide',494,16,'#8ac');
-    if(touchUsed&&melee())T('SLIDE',850,436,14,'#fd3');   // the ATTACK button is the handbrake when I hold no gun
   }
 }
 // the box of the chase: what I will get, and the texts that fly up when I do something wild
@@ -4359,16 +4901,16 @@ function hud(){
 
   if(state==='play'||state==='down'||state==='brief'||state==='pause'||state==='menu'||state==='map'){
     // the top line on a dark strip: what to do now (smaller letters when the line is long), and the clock with a sun or a moon
-    const jt=jobText(), nt=nightF()>.5;
+    const jt=touchText(jobText()), nt=nightF()>.5;
     if(jt){const js=Math.min(20,600/(jt.length*.6)|0);hudStrip(8,12,Math.min(616,jt.length*js*.6+18),30);T(jt,16,34,js,'#fd3','left');}
     hudStrip(632,12,120,30); h.drawImage(nt?HUDIC.moon:HUDIC.sun,638,18,nt?16:18,18); hudBig(clockText(),744,37,3,nt?'#9cf':'#fff','right');
     if(state==='play'&&P.wet){
-      if(P.car)T('THE CAR IS SINKING!  '+(touchUsed?'USE':'E')+': get out',380,160,24,'#f55');
+      if(P.car)T('THE CAR IS SINKING!  '+(touchUsed?'OUT':'E')+': get out',380,160,24,'#f55');
       else{T(P.swim>12?'YOU ARE DROWNING - swim to the beach!':'SWIMMING - you get tired, go back to the beach',380,150,18,P.swim>12?'#f55':'#6cf');R(h,'#234',280,158,200,10);R(h,'#6cf',280,158,200*clamp(1-P.swim/12,0,1),10);}
     }
     // an arrow to where I have to go, and how far it is
     const m=ms[0];
-    if(m&&isTarget(m.k)&&state==='play'){
+    if(m&&(isTarget(m.k)||needGun())&&state==='play'){
       const d=Math.hypot(m.x-P.x,m.y-P.y);
       h.drawImage(HUDDISC,350,62); arrow(380,92,Math.atan2(m.y-P.y,m.x-P.x)-P.a,MARKCOL[m.k]);
       T(Math.round(d*2.5)+' m',380,132,18,'#fff');
@@ -4399,10 +4941,10 @@ function hud(){
         hudStrip(258,449,478,30);
         hudBig(Math.round(Math.hypot(P.car.v,P.car.s)*14),318,473,3,'#fff','right'); T('km/h',324,470,15,'#8ac','left');
         R(h,'#000',398,456,94,14); R(h,'#234',400,458,90,10); R(h,P.car.hp>2?'#6d6':'#f44',400,458,90*clamp(P.car.hp/5,0,1),10);   // how broken the car is
-        T('RADIO: '+(radio?RADIO[radio].name:'off')+(touchUsed?'':'   [Z]'),612,470,16,radio?'#fd3':'#8ac');
+        T('RADIO: '+(radio?RADIO[radio].name:'off')+(touchUsed?' (tap)':'   [Z]'),612,470,16,radio?'#fd3':'#8ac');
         if(P.car.k.taxi&&!taxi&&!job&&!touchUsed&&time%6<3)hudHint('T: taxi job',440,16,'#fd3');
       }
-      if(banner){
+      if(banner&&P.grab<=0){   // it waits when the police hold me: then the help is more important
         // a banner is an event: a dark band over the street, big pixel letters that pop in, the second line a moment later
         if(banner!==hudSeen.ban){hudSeen.ban=banner;hudSeen.banT=time;}
         const age=Math.max(0,time-hudSeen.banT), bc=banner.bad?'#f55':'#fd4';
@@ -4417,18 +4959,13 @@ function hud(){
       if(di>=0)hudHint(touchUsed?'USE: door':'E: '+(doorAt.get(di).want?'close':'open')+' the door',494,18,'#fd3');
       else if(indoors()&&near(SPOT.home[0],SPOT.home[1],1.3))hudHint((touchUsed?'USE':'E')+': sleep, or make your home better',494,18,'#fd3');
       else if(c)hudHint(touchUsed?'USE: get in':'E: get in the '+(c.k.tank?'tank':'car'),494,18,'#fd3');
-      if(touchUsed){
-        if(stickId!==null){ring(stickOX,stickOY,70);ring(stickOX+stickX*70,stickOY+stickY*70,26);}
-        else ring(150,400,70,P.car?'DRIVE':'MOVE');
-        ring(850,400,62,'ATTACK'); ring(850,280,48,'USE'); ring(725,440,42,'GUN'); ring(725,345,38,'BAG'); ring(610,455,34,'MED'); ring(610,365,34,'DODGE');
-      }
     }else if(state==='down'){
       // big letters that pop in on a dark band: red, or blue and red like a police light when I am arrested
       R(h,'rgba(0,0,0,.6)',0,0,960,504); R(h,'rgba(0,0,0,.5)',0,212,960,160);
       const dc=down.text==='ARRESTED'&&time%.6<.3?'#6af':'#f44';
       R(h,dc,0,212,960,3); R(h,dc,0,369,960,3);
       hudBig(down.text,480,312,hudFit(down.text,12,900),dc,0,1+clamp(down.t-2.8,0,.2)*2);
-      T(down.fine&&money?'It will cost you $'+Math.min(money,down.fine):'',480,352,24,'#fff');
+      T([down.why,down.fine&&money?'it will cost you $'+Math.min(money,down.fine):''].filter(t=>t).join('  -  '),480,352,22,'#fff');
     }else if(state==='map'){   // the whole city with everything worth knowing
       R(h,'rgba(3,8,13,.92)',0,0,960,504);
       const MX=30, MY=22, MS=3.58;
@@ -4439,11 +4976,13 @@ function hud(){
       put(SPOT.hospital[0],SPOT.hospital[1],'#f4f4f4','+','Hospital');
       put(SPOT.station[0],SPOT.station[1],'#48f','P','Police station');
       put(SPOT.bank[0],SPOT.bank[1],'#c9a227','$','Bank');
-      put(SPOT.paint[0],SPOT.paint[1],'#c6f','S','Paint shop: hides your car');
+      put(SPOT.paint[0],SPOT.paint[1],'#c6f','S',level()<WORKLVL?'Paint shop: hides your car':'Paint shop and car workshop');
       put(SPOT.garage[0],SPOT.garage[1],'#bbb','G','Garage');
       PADS.forEach((q,i)=>{dot(q[0],q[1],'#fd3',7,'^');if(!i)legend.push(['#fd3','^','Helipad: fly to the other one']);});
       SPOT.guns.forEach((q,i)=>{dot(q.out[0],q.out[1],'#f93',7,'W');if(!i)legend.push(['#f93','W','Gun shop: weapons, vest, medkits']);});
       put(RACE.x,RACE.y,'#57f','R','Street race: come with a car');
+      if(level()>=GIGLVL.range)put(RANGE.x,RANGE.y,MARKCOL.range,'T','Shooting range');
+      if(level()>=GIGLVL.pizza)put(PIZZA.x,PIZZA.y,MARKCOL.pizza,'D','Pizza round: come with a car');
       put(SPOT.start[0],SPOT.start[1],'#7f8','H','Your home: sleep here');
       BIZ.forEach((b,i)=>{dot(b.x,b.y,MARKCOL.biz,7,'B');if(!i)legend.push([MARKCOL.biz,'B','Business: buy it, it pays you']);});
       for(const c of CONTACTS)if(!c.story||STORY[c.n])put(JOBSPOTS[c.spot][0],JOBSPOTS[c.spot][1],MARKCOL[c.k],c.name[0],c.name+(c.story?': the story':': missions'));
@@ -4456,8 +4995,9 @@ function hud(){
       // the list on the right: a panel with a head, one row for every kind of place
       box(508,14,440,476); R(h,'#16283a',511,17,434,52); R(h,'#2a425a',511,69,434,1);
       hudBig('CITY MAP',728,58,4,'#fd4');
-      legend.forEach((l,i)=>{const y=84+(i*Math.min(30,374/legend.length)|0);R(h,'#000',528,y-2,24,24);R(h,l[0],530,y,20,20);R(h,'rgba(255,255,255,.4)',530,y,20,3);if(l[1]){h.font='bold 15px monospace';h.textAlign='center';h.fillStyle='#000';h.fillText(l[1],540,y+16);}T(l[2],562,y+16,15,'#fff','left');});
+      legend.forEach((l,i)=>{const y=84+(i*Math.min(30,374/legend.length)|0), q=Math.min(24,(374/legend.length|0)-1);R(h,'#000',528,y-2,24,q);R(h,l[0],530,y,20,q-4);R(h,'rgba(255,255,255,.4)',530,y,20,3);if(l[1]){h.font='bold 15px monospace';h.textAlign='center';h.fillStyle='#000';h.fillText(l[1],540,y+q-8);}T(l[2],562,y+q-8,15,'#fff','left');});
       R(h,'#2a425a',511,463,434,1); T(touchUsed?'tap to go back':'M or ESC: back to the game',728,482,16,'#8ac');
+    }else if(state==='menu'&&touchUsed){touchMenu();
     }else if(state==='menu'){   // the bag or the shop: a list of rows, the chosen one is yellow
       const rows=menuRows();
       // a panel with a head (what it is, my cash), a small picture on every row, a line of help at the foot
@@ -4466,33 +5006,36 @@ function hud(){
       h.drawImage(hi,168,Math.round(104-hi.height*1.5),hi.width*3,hi.height*3);
       hudBig(menu.title,480,114,3,'#fd4'); hudBig(mt,792,111,2,'#6d6','right'); h.drawImage(HUDIC.coin,770-mt.length*12,94,18,18);
       rows.forEach((r,i)=>h.drawImage(hudRow(r,i%2,i===menu.sel),156,ROW0+i*ROWH));
-      T(touchUsed?'tap a row to choose it. Tap beside the list to leave':'up / down: choose     ENTER: '+(menu.shop||menu.rows?'buy':'use')+'     ESC: leave',480,472,16,'#8ac');
+      T('up / down: choose     ENTER: '+(menu.shop||menu.rows?'buy':'use')+'     ESC: leave',480,472,16,'#8ac');
+    }else if(state==='pause'&&touchUsed){touchPause();
     }else if(state==='pause'){
       R(h,'rgba(0,0,0,.6)',0,0,960,504);
       R(h,'rgba(0,0,0,.5)',0,150,752,196); R(h,'#fd4',0,150,752,3); R(h,'#fd4',0,343,752,3);
       hudBig('PAUSED',380,250,12,'#fd4');
       T('Click the game or press ENTER to go on',380,292,22,'#fff');
-      T('G: '+(pauseGoals?'progress':'goals')+(job?'    X: give up the mission    ESC: title (stops it)':'      ESC: back to the title screen'),380,326,18,'#8ac');
+      T('G: '+(pauseGoals?job?'mission':'progress':'goals')+(job?'    X: give up the mission    ESC: title (stops it)':'      ESC: back to the title screen'),380,326,18,'#8ac');
       lightLegend();
     }else{   // the mission card: what to do, in short steps
       // a wide card: a head with the name, who gives the job, numbered steps, the pay
       R(h,'rgba(0,0,0,.7)',0,0,960,504); box(70,84,820,350); R(h,'#16283a',73,87,814,74); R(h,'#2a425a',73,161,814,1); R(h,'#2a425a',73,332,814,1);
-      hudBig(brief.end?'STORY':'MISSION',480,109,2,'#8ac'); hudBig(brief.name,480,152,hudFit(brief.name,5,780),'#fd4');
+      hudBig(brief.head||(brief.end?'STORY':'MISSION'),480,109,2,'#8ac'); hudBig(brief.name,480,152,hudFit(brief.name,5,780),'#fd4');
       T(brief.from.name+':  "'+brief.from.says+'"',480,190,17,MARKCOL[brief.from.k]);
       const gap=Math.min(36,108/brief.how.length), fs=Math.min(19,700/(Math.max(...brief.how.map(l=>l.length))*.6)|0);
       brief.how.forEach((l,i)=>{const y=234+i*gap;R(h,'#03060a',108,y-20,28,28);R(h,'#2b4a68',110,y-18,24,24);hudBig(i+1,122,y+1,2,'#fd4');T(l,150,y,fs,'#fff','left');});
       h.drawImage(HUDIC.coin,408-String(brief.pay).length*9,346,27,27); hudBig('PAY: $'+brief.pay,494,370,3,'#6d6');
       h.globalAlpha=.6+.4*Math.abs(Math.sin(time*3)); T((touchUsed?'TAP to ':'ENTER or SPACE to ')+(brief.end?'go on':'start'),480,412,22,'#5cf'); h.globalAlpha=1;
+      if(!brief.end){R(h,'#2b4a68',380,450,200,36);T(touchUsed?'NOT NOW':'X: not now',480,475,18,'#fff');}
     }
   }else{
     R(h,'rgba(0,0,0,.6)',0,0,960,504);
     if(!hudTitleKept)hudTitleKept=hudTitlePic();
-    h.drawImage(hudTitleKept,0,0);
+    h.drawImage(hudTitleKept,0,0); if(touchUsed)touchTitle();
     if(hasSave)hudTitleMenu(); else{h.globalAlpha=.78+.22*Math.sin(time*5); hudBig(touchUsed?'TAP TO START':'ENTER TO START',380,453,4,'#fd4'); h.globalAlpha=1;}   // it pulses
     lightLegend();
     if(best&&!hasSave)T('Most cash so far: $'+best,380,488,19,'#8ac');
   }
   hudProg();
+  touchHud();
 }
 
 findSave();
@@ -4500,8 +5043,9 @@ resetWorld();   // so the city is alive behind the title screen
 let last=performance.now();
 function loop(now){
   // the first frame time can be a bit before "last", so never go below 0
-  const dt=Math.max(0,Math.min(.05,(now-last)/1000)); last=now;
-  update(dt); render(); hud();
+  const dt=Math.max(0,Math.min(.1,(now-last)/1000)); last=now;
+  const n=Math.max(1,Math.round(dt*60)); for(let i=0;i<n;i++)update(dt/n);   // a slow computer makes more steps for each picture, or a car slides less there
+  render(); hud();
   if(ac){
     eng.frequency.value=55+(P.car?Math.abs(P.car.v)*13:0); engGain.gain.value=P.car&&state==='play'&&!mute?(radio?.01:.03):0;   // the engine is quieter when the radio is on
     // police sirens: louder when the car is near

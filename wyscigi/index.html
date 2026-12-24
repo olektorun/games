@@ -252,11 +252,33 @@ const TRACKS=[
  ['DESERT MARATHON','A long track. Many left turns',THEMES.pustynia,1.05,1,6],
  ['NIGHT MARATHON','The longest and the hardest',THEMES.miasto,1.1,3,7]]
   .forEach(([name,desc,theme,diff,a,b])=>TRACKS.push({name,desc,theme,diff,parts:[...TRACKS[a].parts,...TRACKS[b].parts]}));
+// tracks with one special idea each. New tracks go at the END: records are stored by track number
+// jumps = a ramp over the whole road on every hill top, edge = where the road ends (1 = normal), lane = place of the side lanes,
+// traffic = one slow car every so many units, draft = stronger slipstream, pack = rivals stay together (0..1),
+// pace = speed of the rivals, gold = medal times (more = easier)
+TRACKS.push(
+  {name:'JUMP HILLS',desc:'Be fast and fly over the sharp turns',theme:{...THEMES.kanion,sky:['#38b','#7ac','#fda']},diff:1.1,jumps:1,pace:.975,gold:.975,parts:[
+    [20,50,20,0,0],[20,20,20,0,55],[8,38,14,5,-40],[20,20,20,0,45],[8,38,14,-5,-45],[25,15,25,3,50],[8,42,14,6,-50],[15,20,15,0,0],
+    [20,20,20,0,60],[8,38,14,5,-55],[25,20,25,-3,45],[8,36,14,-5,-50],[20,20,20,0,45],[8,42,14,6,-45],[15,20,15,3,0],[20,40,20,0,0]]},
+  {name:'FARM ROAD',desc:'A narrow road with slow cars',theme:THEMES.jesien,diff:1.1,edge:.84,lane:.5,traffic:12500,pace:.94,gold:1.04,parts:[
+    [20,50,20,0,0],[30,40,30,2.5,10],[20,30,20,0,-10],[30,30,30,-3,15],[20,40,20,0,-15],[30,50,30,3.5,0],[20,30,20,0,20],
+    [30,30,30,-2.5,-20],[20,40,20,3,0],[20,40,20,0,10],[30,50,30,3.5,-10],[20,40,20,0,0]]},
+  {name:'SPEED RING',desc:'Full gas! Use the slipstream to pass',theme:{...THEMES.pustynia,sky:['#47c','#9cf','#eff'],grass:['#efe8d8','#e6decb'],ground:'#ddd5c0'},diff:1.12,draft:2.2,pack:.75,pace:.98,gold:.9,parts:[
+    [20,90,20,0,0],[50,70,50,-2.2,0],[20,70,20,0,10],[50,50,50,-1.8,-10],[20,90,20,0,0],[50,70,50,-2.2,0],[20,60,20,1.2,10],
+    [50,60,50,-2,-10],[20,50,20,0,0]]},
+  {name:'RAINY COAST',desc:'Wet and slippery. Drift in the turns!',theme:{...THEMES.wybrzeze,sky:['#456','#678','#89a'],ground:'#8a8468',grass:['#a59c78','#99906d'],road:['#4c4f58','#44474f'],
+    bg:backdrop({far:'#567',near:'#354'})},diff:1.12,rain:1,pace:.975,gold:.97,parts:[
+    [20,50,20,0,0],[30,40,30,3,20],[20,40,20,0,-20],[30,30,30,-4,15],[20,30,20,0,-15],[30,50,30,5,0],[20,40,20,0,20],
+    [30,20,30,-3,-20],[20,30,20,0,0],[30,40,30,4,10],[20,30,20,0,-10],[30,30,30,3,0],[20,40,20,0,0]]},
+  {name:'DARK FOREST',desc:'Only your lights. Signs show the turns',theme:THEMES.las,diff:1.14,dark:1,pace:.985,gold:.925,parts:[
+    [20,50,20,0,0],[25,30,25,4,10],[20,40,20,0,-10],[25,25,25,-4,0],[20,40,20,0,10],[25,50,25,5,-10],[20,30,20,0,0],
+    [25,30,25,-3,15],[20,50,20,0,-15],[25,30,25,5,0],[20,30,20,0,10],[25,40,25,3.5,-10],[20,40,20,0,0]]});
 // ---------- things on the road: ramps, boost pads, oil and water ----------
 // the types come one after another along the lap; tracks that are not here stay clean
 const THINGS={DESERT:['ramp','boost'],'NIGHT CITY':['oil','boost'],COAST:['water','ramp','boost'],CANYON:['ramp','oil'],
   'AUTUMN PARK':['water','boost'],VOLCANO:['ramp','boost','oil'],MOON:['ramp','boost'],'CANDY TOWN':['boost','oil'],
   'DESERT MARATHON':['ramp','oil','boost'],'NIGHT MARATHON':['boost','oil','ramp']};
+THINGS['RAINY COAST']=['water'];
 const SLIPSEEN=[90,60,30], SLIPCURVE=3, THINGCURVE=3.2;   // oil and water: in sight from these distances (segments), no sharper curve before; the curve limit for the others
 const THINGLEN=5, THINGW=.27;   // length in segments, half of the width
 const THINGIMG={
@@ -308,6 +330,23 @@ function placeThings(t){
     k++;
   }
 }
+// what the special tracks need on and next to the road
+function specialRoad(t){
+  const n=segs.length;
+  if(t.jumps)for(let i=170,j;i<n-110;i++){
+    const y=segs[i].p1.y; let top=true;
+    for(j=i-40;j<=i+40;j++)if(segs[j].p1.y>y)top=false;
+    if(!top||y-segs[i-40].p1.y<1500)continue;
+    // just before the top, so the car leaves the hill where the road goes down
+    segs[i-6].thing={type:'ramp',o:0,w:.95};
+    for(j=0;j<THINGLEN;j++)segs[i-6+j].paint={type:'ramp',o:0,j,w:.95};
+    i+=60;
+  }
+  if(t.edge)for(const s of segs)for(const o of s.sprites)o.o-=Math.sign(o.o)*(1-t.edge);   // the trees stay close to the narrow road
+  // signs on the outside, before every sharp turn
+  if(t.dark)for(let i=40;i<n-20;i++)if(Math.abs(segs[i].curve)>=1.5&&Math.abs(segs[i-1].curve)<1.5)
+    for(const k of [14,7,0])segs[i-k].sprites.push({s:S.sign,o:-Math.sign(segs[i].curve)*1.7});
+}
 let segs=[], TL=0, tr=null;
 const lastY=()=>segs.length?segs[segs.length-1].p2.y:0;
 function addSeg(curve,y){
@@ -336,7 +375,7 @@ function build(t,idx){
     }
   // nitro bottles on the road; t = race time when the bottle comes back after a pick-up
   for(let i=200;i<n-20;i+=450)segs[i].pick={o:[-.6,0,.6][rnd()*3|0],t:0};
-  placeThings(t);
+  placeThings(t); specialRoad(t);
   t.segs=segs; t.TL=n*SEG;
 
   // minimap: walk the road from above, then spread the small gap at the end over the whole lap
@@ -394,6 +433,8 @@ const CUPS=[
   {name:'CITY CUP',  prize:2000,hard:1.03,tracks:['NIGHT CITY','COAST','CANYON']},
   {name:'FIRE CUP',  prize:3500,hard:1.06,tracks:['AUTUMN PARK','VOLCANO','MOON','CANDY TOWN']},
   {name:'LEGEND CUP',prize:6000,hard:1.11,tracks:['GRAND LOOP','DESERT MARATHON','COAST','NIGHT MARATHON']},
+  // extra = not needed for "all cups won", so nobody loses the right to a new season
+  {name:'WILD CUP',  prize:8000,hard:1.03,extra:1,tracks:['JUMP HILLS','FARM ROAD','SPEED RING','RAINY COAST','DARK FOREST']},
 ];
 // every cup without a trophy makes the rivals of this cup slower the next time, at most so many times
 const CUPEASE=.03, CUPEASEMAX=6;
@@ -402,21 +443,22 @@ const cupEase=c=>1-CUPEASE*clamp(save.tries[c.name]|0,0,CUPEASEMAX);
 const SEASONHARD=.04, SEASONPAY=.5;
 const seasonHard=()=>1+SEASONHARD*(save.season-1);
 const cupPrize=c=>Math.round(c.prize*(1+SEASONPAY*(save.season-1)));
-const allWon=()=>CUPS.every(c=>save.cups[c.name]===1);
+const allWon=()=>CUPS.every(c=>c.extra||save.cups[c.name]===1);
 function newSeason(){
   if(!allWon())return;
-  save.season++; save.cups={}; save.run={}; save.tries={}; csel=0; store(); chime(660,880,1100,1320);
+  save.season++; for(const c of CUPS)if(!c.extra)for(const k of ['cups','run','tries'])delete save[k][c.name]; csel=0; store(); chime(660,880,1100,1320);
   note='SEASON '+save.season+'! Faster rivals, bigger prizes';
 }
 // page = career screen on top of the menu: '', 'garage', 'cups' or 'table'
-let page='', quitT=0, psel=0, csel=0, inCup=false, earned=0, news=[], note='', table=null;
+let page='', quitT=0, psel=0, csel=0, tapRow=-1, inCup=false, earned=0, news=[], note='', table=null;
 const save=loadCareer();
 function loadCareer(){
-  const d={money:250,up:{},cars:{},tracks:{},cups:{},run:{},tries:{},season:1};
+  const d={money:250,up:{},cars:{},tracks:{},cups:{},run:{},tries:{},season:1,out:0};
   try{
     const s=JSON.parse(localStorage.getItem(CKEY));
     if(s.money>=0&&Number.isFinite(s.money))d.money=Math.floor(s.money);
     if(Number.isInteger(s.season)&&s.season>0)d.season=s.season;
+    if(s.out>0)d.out=s.out|0;   // level of the elimination
     for(const k of ['up','cars','tracks','cups','run','tries'])if(s[k]&&typeof s[k]==='object'&&!Array.isArray(s[k]))d[k]=s[k];
   }catch(e){}
   return d;
@@ -433,7 +475,7 @@ function myCar(){   // a copy, so the numbers in CARS never change
 const carOpen=i=>!CARPRICE[CARS[i].name]||!!save.cars[CARS[i].name]||Object.values(best).some(b=>b&&b.car===CARS[i].name);
 const trackOpen=i=>i<OPENTRACKS||!!save.tracks[TRACKS[i].name]||!!best[i];
 const trackPrice=i=>TRACKPRICE[0]+i*TRACKPRICE[1];
-const cupOpen=i=>i===0||save.cups[CUPS[i-1].name]<=3;
+const cupOpen=i=>i===0||save.cups[CUPS[i-1].name]<=3||(!!CUPS[i].extra&&save.season>1);
 function chime(...tones){   // short notes, one after another
   if(!ac||mute)return;
   tones.forEach((f,i)=>{
@@ -458,7 +500,7 @@ function buyPart(){
   else if(pay(stepPrice(c,l))){save.up[c.name]=PARTS.map((p,i)=>lvl(c,i)+(i===psel?1:0));store();note=PARTS[psel][0]+' upgraded!';}
 }
 
-const medalTime=(i,m)=>TRACKS[i].TL*LAPS/GOLDSPEED*MEDALS[m][3];
+const medalTime=(i,m)=>TRACKS[i].TL*LAPS/GOLDSPEED*(TRACKS[i].gold||1)*MEDALS[m][3];
 function medal(i,t){const m=MEDALS.findIndex((x,k)=>t<=medalTime(i,k));return m<0?3:m;}   // 0 = gold, 3 = none
 
 // the only place that gives money for a race; other race types can call it too
@@ -499,7 +541,7 @@ function cupRace(){
 }
 function cupPoints(){
   const c=CUPS[csel], run=cupRun(c), dist=x=>x.lap*TL+x.z;
-  const order=[...cars].sort((a,b)=>dist(b)-dist(a)).map(x=>1+RIV.findIndex(r=>r.col===x.col));
+  const order=cars.filter(racer).sort((a,b)=>dist(b)-dist(a)).map(x=>1+RIV.findIndex(r=>r.col===x.col));
   order.splice(place-1,0,0);   // 0 = the player
   const got=NAMES.map((n,i)=>POINTS[order.indexOf(i)]||0), pts=run.pts.map((v,i)=>v+got[i]);
   const race=run.race+1, done=race===c.tracks.length, rank=1+pts.filter(v=>v>pts[0]).length;
@@ -519,7 +561,8 @@ function cupPoints(){
 // true = the career used this key, so the old menu code must not see it
 function careerKey(code,go){
   const step=code==='ArrowUp'||code==='KeyW'?-1:code==='ArrowDown'||code==='KeyS'?1:0;
-  note='';
+  note=''; if(!page)tapRow=-1;
+  if(mode===DAY&&code==='Escape'){toMenu();page='day';return true;}
   if(state==='finish'&&inCup&&go){toMenu();page='table';return true;}
   // leaving a cup race costs: it counts as the last place. The first ESC only warns
   if(state==='race'&&inCup&&code==='Escape'){
@@ -534,10 +577,12 @@ function careerKey(code,go){
   else if(!page){
     if(code==='KeyU')page='garage';
     else if(code==='KeyC')page='cups';
+    else if(code==='KeyT')page='day';
     else if(go&&!carOpen(sel))buyCar();
     else if(go&&!trackOpen(tsel))buyTrack();
     else return false;
-  }else if(page!=='table'&&!step&&!go)return !/^(Arrow(Left|Right)|Key[AD])$/.test(code);   // the menu code may only change the car here
+  }else if(page==='day'){if(go)dayStart();}
+  else if(page!=='table'&&!step&&!go)return !/^(Arrow(Left|Right)|Key[AD])$/.test(code);   // the menu code may only change the car here
   else if(page==='garage'){
     psel=(psel+step+PARTS.length)%PARTS.length;
     if(go)carOpen(sel)?buyPart():buyCar();
@@ -547,25 +592,26 @@ function careerKey(code,go){
   }else if(go)table&&!table.done?cupRace():page='cups';
   return true;
 }
-const ROWY=230, ROWH=58;   // rows in the garage and on the cups page
+const ROWY=230, ROWH=58, CUPY=188;   // rows in the garage and on the cups page
 function careerTap(x,y){
   if((state==='finish'||state==='over')&&earned&&y>478&&y<504){act('KeyU');return true;}
   if(state!=='menu')return false;
   if(!page){
-    if(x<750||y<182||y>278)return false;
-    act(y<230?'KeyU':'KeyC'); return true;
+    if(x<750||y<180||y>310)return false;
+    act(y<222?'KeyU':y<265?'KeyC':'KeyT'); return true;
   }
-  const row=Math.floor((y-ROWY)/ROWH);
+  const y0=page==='cups'?CUPY:ROWY, row=Math.floor((y-y0)/ROWH);
   if(x<192&&y<60)act('Escape');
-  else if(page==='table')act('Enter');
-  else if(page==='cups'&&y>462&&y<504)act('KeyN');
-  else if(row>=0&&row<4){
+  else if(page==='table'||(page==='day'&&y>420))act('Enter');
+  else if(page==='day')return true;
+  else if(page==='cups'&&y>475&&y<504)act('KeyN');
+  else if(row>=0&&row<(page==='cups'?CUPS:PARTS).length){
     // first tap selects, the next one buys or starts
-    const same=row===(page==='garage'?psel:csel);
+    const same=row===tapRow; tapRow=row;
     if(page==='garage')psel=row;else csel=row;
     note='';
     if(same||(page==='garage'&&!carOpen(sel)))act('Enter');
-  }else if(y<ROWY)act(x<480?'ArrowLeft':'ArrowRight');
+  }else if(y<y0)act(x<480?'ArrowLeft':'ArrowRight');
   return true;
 }
 
@@ -593,6 +639,98 @@ function nextGoal(){
   const gold=TRACKS.filter((t,i)=>best[i]&&medal(i,best[i].time)===0).length;
   return gold<TRACKS.length?'Goal: gold on every track. You have '+gold+'/'+TRACKS.length:'Champion! Start SEASON '+(save.season+1)+' in the cups';
 }
+// ---------- challenge of the day ----------
+// Track, car and rules come only from the date, so everybody gets the same.
+// Every date pays once, whatever the clock says; a wrong clock can never lock the player out.
+const DAYKEY='racing-day-1';
+const DAYPAY=[0,100,200,300], DAYSTREAK=20;   // money for bronze, silver, gold; for each day in a row (up to 7). Less than a normal race, so changing the clock does not pay
+const DAYPLACE=[0,6,3,1];            // the place needed for bronze, silver, gold
+const DAYTOP=.96;                     // speed of the rivals on a day without rules
+const DAYEASE=.01, DAYEASEMAX=5;    // every try without gold makes the rivals of this day slower, at most so many times
+const DAYLATE=12000;                 // how much further ahead the rivals start with the rule 'late'
+const RULES={   // name, text, speed of the rivals with this rule
+  dry:    ['NO NITRO','No bottles and no nitro at all',.95],
+  drift:  ['DRIFT NITRO','Only drifting fills your nitro',.95],
+  traffic:['TRAFFIC','Slow cars on the road',.95],
+  night:  ['NIGHT','You see only what your lights show',1],
+  rain:   ['RAIN','The road is slippery',.94],
+  late:   ['LATE START','The others start far ahead of you',.98],
+};
+let dayTry={n:0,k:0};
+let day=null, dayBack=null;   // the challenge that runs now; the mode and track to go back to
+const dayRule=k=>mode===DAY&&day.rules.includes(k);
+const noFree=what=>dayRule('dry')||(dayRule('drift')&&what!=='DRIFT');   // no free nitro today
+const dayNum=()=>{const d=new Date();return Math.round(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/864e5);};
+function dayMake(n){
+  let h=n; const r=k=>{h=Math.imul(h^h>>>15,2246822519)+0x9e3779b9|0;const q=Math.imul(h^h>>>13,3266489917);return ((q^q>>>16)>>>0)%k;};
+  r(9);
+  const short=TRACKS.map((t,i)=>i).filter(i=>TRACKS[i].segs.length<2300);   // the marathons are too long for this
+  const track=short[n*7%short.length], t=TRACKS[track];
+  const ok={drift:!t.draft&&!t.jumps,traffic:!t.traffic,night:!t.dark,rain:!t.rain&&!t.theme.slip&&t.parts.every(p=>Math.abs(p[3])<6)};   // hairpins in the rain are no fun
+  const list=Object.keys(RULES).filter(k=>ok[k]??true), one=list[r(list.length)], rules=[one];
+  const pair={dry:'drift',drift:'dry'}[one]||one, rest=list.filter(k=>k!==one&&k!==pair);
+  if(r(3))rules.push(rest[r(rest.length)]);
+  return {n,track,car:r(CARS.length),rules};
+}
+function dayPaid(){   // {number of the day: 1 bronze, 2 silver, 3 gold}
+  const s=loadMode(DAYKEY), p=s&&typeof s==='object'&&s.paid;
+  return p&&typeof p==='object'&&!Array.isArray(p)?p:{};
+}
+const dayMedal=n=>clamp(dayPaid()[n]|0,0,3);
+function dayStreak(n){let k=0;for(let d=dayMedal(n)?n:n-1;dayMedal(d);d--)k++;return k;}
+const dayBonus=k=>DAYSTREAK*Math.min(7,k);
+function dayStart(){
+  dayBack=[mode,tsel]; day=dayMake(dayNum());
+  page=''; inCup=false; mode=DAY; setTrack(day.track); start();
+}
+function dayEnd(){if(mode===DAY){mode=dayBack[0];setTrack(dayBack[1]);}}
+function dayRace(){   // after the normal start: the car of the day and the rules
+  car={...CARS[day.car],tank:1};
+  if(dayTry.n!==day.n)dayTry={n:day.n,k:0};
+  for(const c of cars){
+    c.top*=day.rules.reduce((v,k)=>v*RULES[k][2],DAYTOP)*(1-DAYEASE*Math.min(DAYEASEMAX,dayTry.k))*(1+OUTCAR*(car.max/CARS[0].max-1))*Math.min(1,.75+car.turn/4);   // easier in a car that turns badly
+    if(dayRule('late'))c.z+=DAYLATE;
+  }
+  if(noFree('')){nitro=0;for(const s of segs)if(s.pick)s.pick.t=1e9;}
+}
+function dayDone(r){
+  const m=r.place===1?3:r.place<=3?2:r.place<=6?1:0, old=dayMedal(day.n);
+  r.medal=m; r.old=old; if(m<3)dayTry.k++;
+  if(m<=old)return;
+  saveMode(DAYKEY,{paid:{...dayPaid(),[day.n]:m}});   // first remember, then pay
+  payRace(0,DAYPAY[m]-DAYPAY[old]+(old?0:dayBonus(dayStreak(day.n))));
+}
+const dayName=m=>MEDALS[3-m][0], dayText=k=>k+(k===1?' day':' days');
+function drawDay(){
+  const n=dayNum(), d=dayMake(n), c=CARS[d.car], t=TRACKS[d.track], got=dayMedal(n), k=dayStreak(n);
+  T('CHALLENGE OF THE DAY',480,44,34,'#fd4');
+  T(new Date().toDateString()+'   Everybody drives the same today',480,74,16,'#8ac');
+  h.drawImage(c.imgs[1],190,92,200,120); T(c.name,290,238,24,'#fff');
+  h.save(); h.translate(-190,85); h.lineJoin='round';
+  h.strokeStyle='#000';h.lineWidth=8;h.stroke(t.path); h.strokeStyle='#fff';h.lineWidth=4;h.stroke(t.path); h.restore();
+  T(t.name,680,238,24,'#fff');
+  d.rules.forEach((r,i)=>{
+    const y=256+i*42; box(130,y,700,38);
+    T(RULES[r][0],150,y+26,20,'#fd4','left'); T(RULES[r][1],810,y+26,16,'#fff','right');
+  });
+  [3,2,1].forEach((m,i)=>{
+    const x=150+i*240, on=got>=m, col=on?MEDALS[3-m][1]:'#9ab';
+    sun(h,on?col:'#456',x,349);
+    T(dayName(m)+' '+(m===3?'1st':'top '+DAYPLACE[m])+' $'+DAYPAY[m],x+24,364,17,col,'left');
+  });
+  // the last 7 days
+  for(let i=0;i<7;i++){const m=dayMedal(n-6+i);R(h,i===6?'#fff':'#345',150+i*34,384,28,28);R(h,m?MEDALS[3-m][1]:'#0b1520',153+i*34,387,22,22);}
+  T(k?dayText(k)+' in a row!':'Play every day!',410,405,18,k?'#6f6':'#8ac','left');
+  if(!got)T('Bonus +$'+dayBonus(k+1),825,405,18,'#6f6','right');
+  box(330,424,300,46); T(got===3?'PLAY AGAIN':'START',480,456,26,'#fd4');
+  T(got===3?'You have gold today. Come back tomorrow!':'ENTER start     ESC back',480,492,18,'#8ac');
+}
+function dayCount(){   // at the countdown: the rules once more
+  R(h,'rgba(0,0,0,.6)',235,40,530,70);
+  T(day.rules.map(k=>RULES[k][0]).join(' + '),480,68,24,'#fd4');
+  T('Gold: 1st   Silver: top 3   Bronze: top 6',480,97,16,'#fff');
+}
+
 // ---- career screens ----
 function menuHint(){
   if(note)return note;
@@ -616,8 +754,9 @@ function medalRow(y){
 }
 function careerHud(){
   if(state==='count'){
+    if(mode===DAY)return dayCount();
     if(inCup)T(CUPS[csel].name+' - RACE '+(cupRun(CUPS[csel]).race+1)+'/'+CUPS[csel].tracks.length,480,60,28,'#fd4');
-    R(h,'rgba(0,0,0,.6)',235,78,530,32); medalRow(100);
+    if(mode===RACE){R(h,'rgba(0,0,0,.6)',235,78,530,32); medalRow(100);}   // only the race gives medals
   }
   if(state==='finish'||(state==='over'&&earned)){   // 'over' = the end screen of the other game modes
     T('+$'+earned+'   You have $'+(save.money-(table?table.prize:0)),480,444,20,'#6f6');
@@ -627,7 +766,7 @@ function careerHud(){
   }
   if(state!=='menu')return;
   if(!page){
-    money(770,138); button('[U] GARAGE',184); button('[C] CUPS',232);
+    money(770,138); button('[U] GARAGE',181); button('[C] CUPS',224); button(dayMedal(dayNum())?'[T] TODAY ✓':'[T] TODAY !',267);
     if(!carOpen(sel)){
       R(h,'rgba(0,0,0,.55)',340,72,280,168);
       T('LOCKED',480,150,34,'#f66'); T('$'+CARPRICE[CARS[sel].name],480,186,26,'#6f6');
@@ -639,6 +778,7 @@ function careerHud(){
   box(10,10,170,40);T('BACK [ESC]',95,37,18,'#fd4'); money(780,10);
   if(page==='garage')drawGarage();
   else if(page==='cups')drawCups();
+  else if(page==='day')drawDay();
   else drawTable();
 }
 function drawGarage(){
@@ -658,11 +798,11 @@ function drawGarage(){
 }
 function drawCups(){
   T(save.season>1?'CUPS - SEASON '+save.season:'CUPS',480,44,36,'#fd4');
-  T('All races count. Points for every place. Rivals get faster in each cup.',480,96,16,'#8ac');
-  T('◄  Your car: '+CARS[sel].name+(carOpen(sel)?'':' (LOCKED)')+'  ►',480,135,22,carOpen(sel)?'#fff':'#f66');
-  T('Top 3 in a cup: a trophy, a big prize and the next cup',480,175,16,'#8ac');
+  T('All races count. Points for every place. Rivals get faster in each cup.',480,72,16,'#8ac');
+  T('◄  Your car: '+CARS[sel].name+(carOpen(sel)?'':' (LOCKED)')+'  ►',480,110,22,carOpen(sel)?'#fff':'#f66');
+  T('Top 3 in a cup: a trophy, a big prize and the next cup',480,148,16,'#8ac');
   CUPS.forEach((c,i)=>{
-    const y=ROWY+i*ROWH, open=cupOpen(i), run=cupRun(c), on=i===csel, won=save.cups[c.name];
+    const y=CUPY+i*ROWH, open=cupOpen(i), run=cupRun(c), on=i===csel, won=save.cups[c.name];
     box(130,y,700,52); if(on)R(h,'#1d3850',133,y+3,694,46);
     if(won>=1&&won<=3)trophy(148,y+10,won);
     T(c.name,200,y+24,20,!open?'#678':on?'#fd4':'#fff','left');
@@ -670,7 +810,7 @@ function drawCups(){
     if(run.race)T('RACE '+(run.race+1)+'/'+c.tracks.length+' NEXT',560,y+33,16,'#3cf');
     T('$'+cupPrize(c),805,y+33,22,open?'#6f6':'#678','right');
   });
-  T(note||(allWon()?'ALL CUPS WON! [N] NEW SEASON':'◄ ► car     ▲ ▼ cup     ENTER start'),480,488,18,allWon()?'#fd4':'#fff');
+  T(note||(allWon()?(save.cups[CUPS[CUPS.length-1].name]===1?'ALL CUPS WON!':'WELL DONE! One more: '+CUPS[CUPS.length-1].name+', or')+' [N] NEW SEASON':'◄ ► car     ▲ ▼ cup     ENTER start'),480,488,18,allWon()?'#fd4':'#fff');
 }
 function drawTable(){
   const t=table;
@@ -696,7 +836,7 @@ let cars=[], best={}, newRec=false;
 let nitro=100, nitroOn=false, pickFx=0, touchUsed=false;
 try{best=JSON.parse(localStorage.getItem('racing-records-2'))||{};}catch(e){}
 
-function setTrack(i){tsel=i; tr=TRACKS[i]; segs=tr.segs; TL=tr.TL; pos=0; skyOff=0;}
+function setTrack(i){tsel=i; tr=TRACKS[i]; segs=tr.segs; TL=tr.TL; pos=0; skyOff=0; LANES[2]=tr.lane||.7; LANES[0]=-LANES[2];}
 setTrack(0);
 
 function start(){
@@ -708,11 +848,12 @@ function start(){
     cars.push({z:PZ+(i+1)*SEG*3,o:lane,base:lane,speed:0,top:(9500+i*260)*tr.diff,lap:0,ph:rnd()*6,pdz:0,col:RIV[i].col,img:RIV[i].img});
   }
   cars.forEach((c,i)=>{c.st=STYLES[i%STYLES.length];c.rank=i/(RIVALS-1);});
+  specialStart();
   careerStart();
   startMode();
 }
 function resetPicks(){for(const s of segs)if(s.pick)s.pick.t=0;}
-function toMenu(){state='menu';cars=[];pos=0;nitroOn=false;resetPicks();}
+function toMenu(){dayEnd();state='menu';cars=[];pos=0;nitroOn=false;resetPicks();}
 // distance along the track from a to b, the short way round (+ = b is ahead)
 function gap(a,b){let d=b-a;if(d<-TL/2)d+=TL;if(d>TL/2)d-=TL;return d;}
 // send a rival to the nearest lane that is clear of the thing at ox, and of the player when side by side
@@ -727,7 +868,7 @@ function pickLane(c,ox){
 }
 function getPlace(){
   const mine=lap*TL+pos+PZ;
-  return 1+cars.filter(c=>c.lap*TL+c.z>mine).length;
+  return 1+cars.filter(c=>racer(c)&&c.lap*TL+c.z>mine).length;
 }
 
 // ---------- input ----------
@@ -736,6 +877,7 @@ function act(code){
   audio();
   const go=code==='Enter'||code==='Space', N=TRACKS.length;
   if(code==='KeyM')mute=!mute;
+  if(go&&overT>0&&(state==='finish'||state==='over'))return;   // a late SPACE for nitro must not skip the result
   if(careerKey(code,go))return;
   if(state==='menu'){
     if(code==='ArrowLeft'||code==='KeyA')sel=(sel+CARS.length-1)%CARS.length;
@@ -745,7 +887,7 @@ function act(code){
     if(code==='KeyG')mode=(mode+1)%MODES.length;
     if(go)start();
   }else if(code==='Escape')toMenu();
-  else if(state==='over'&&go&&overT<=0)start();   // a late SPACE for nitro must not start again
+  else if(state==='over'&&go)start();
   else if(state==='finish'&&go){
     if(place===1)setTrack((tsel+1)%N);   // win = next level, else try again
     start();
@@ -757,6 +899,7 @@ addEventListener('keydown',e=>{
   keys[e.code]=1;
 });
 addEventListener('keyup',e=>keys[e.code]=0);
+addEventListener('blur',()=>{for(const k in keys)keys[k]=0;});   // the window never hears the key go up
 
 // mouse and touch: positions as a part of the screen (0..1)
 const wrap=document.getElementById('wrap');
@@ -767,11 +910,11 @@ function tap(fx,fy){
   if(careerTap(x,y))return;
   if(state==='menu'&&x<310&&y<122)return act('KeyG');
   if(state==='menu'){
-    if(y>366&&y<430)act(x<480?'ArrowDown':'ArrowUp');
+    if(y>450&&y<480&&x>575)act('Enter');   // the word "start"
+    else if(y>366&&y<430)act(x<480?'ArrowDown':'ArrowUp');
     else act(x<320?'ArrowLeft':x>640?'ArrowRight':'Enter');
   }else if(onExit(fx,fy))act('Escape');
-  else if(state==='finish')act('Enter');
-  else if(state==='over')act('Enter');
+  else if(state==='finish'||state==='over')act(y>398&&y<430?'Escape':'Enter');   // the line "ESC - menu"
 }
 function touch(e,down){
   e.preventDefault(); tL=tR=tGas=0; touchUsed=true;
@@ -800,6 +943,54 @@ function audio(){
     osc.connect(gain);gain.connect(ac.destination);osc.start();}catch(e){}
 }
 
+// ---------- special tracks ----------
+const RAINSLIP=1.5;           // rain: the curves push the car so much more
+const LIGHTFULL=22, LIGHTEND=64;   // night: my lights show everything up to here and nothing after (segments)
+const edge=()=>tr.edge||1;    // the side of the road
+const wet=()=>!!tr.rain||dayRule('rain'), night=()=>!!tr.dark||dayRule('night'), trafficGap=()=>tr.traffic||(dayRule('traffic')?14000:0);
+const slipK=()=>(tr.theme.slip||1)*(wet()?RAINSLIP:1);
+const racer=c=>c.lane===undefined;   // slow traffic has a lane and is not in the race
+function specialStart(){
+  px=LANES[2]/2;
+  for(const c of cars)c.top=lerp(c.top,10600*tr.diff,tr.pack||0)*(tr.pace||1);
+}
+// The same cars at the same places every time, so a time trial is fair
+function trafficStart(){
+  const step=trafficGap(); if(!step||mode===POLICE)return;
+  const n=Math.floor((TL-20000)/step);
+  for(let i=0;i<n;i++){
+    const lane=LANES[(i*5+(i>>2))%3];
+    cars.push({z:16000+i*step,o:lane,base:lane,lane,speed:TRAFFIC,top:9000,lap:0,ph:0,pdz:0,drive:trafficDrive,...TRAFIMG[i%4]});
+  }
+}
+// how dark segment number i in front of the camera is, 0..1
+const darkAt=i=>clamp((i-LIGHTFULL)/(LIGHTEND-LIGHTFULL),0,1)*.96;
+const NIGHTCOL='#04060f';
+// left and right of the light it is darker, in big pixels like the rest
+const CONE=spr(80,42,x=>{
+  for(let y=16;y<42;y++)for(let i=0;i<80;i++){
+    const a=clamp((Math.abs(i-39.5)-8-(y-16)*1.1)/14,0,1)*.6;
+    if(a>0)R(x,'rgba(4,6,15,'+a.toFixed(1)+')',i,y,1,1);
+  }
+});
+function weatherDraw(){
+  if(night())g.drawImage(CONE,0,0,W,VH);
+  if(wet())for(let i=0;i<46;i++){
+    const y=(i*53+frame*(7+i%4))%(VH+10)-10;
+    R(g,i%3?'#9bc':'#cde',(i*71+(frame>>5)*37+y*.2)%W|0,y,1,3+i%3);
+  }
+}
+// red lights of the other cars and the yellow signs are seen from far away
+function nightCar(sc,x,y,clipY){
+  const w=sc*CARW*W/2; if(!night()||w<1||y>clipY+2)return;
+  const q=Math.max(1,Math.round(w*.14));
+  g.globalAlpha=1; for(const e of [-.34,.34])R(g,'#f22',Math.round(x+e*w-q/2),Math.round(y-w*.28),q,q);
+}
+function nightSigns(s){
+  g.globalAlpha=1;
+  for(const o of s.sprites)if(o.s===S.sign)drawSprite(S.sign.img,S.sign.w,s.p1.sc,s.p1.sx+s.p1.sc*o.o*ROAD*W/2,s.p1.sy,s.clip);
+}
+
 // ---------- driving feel ----------
 // tuning numbers. Speeds and forces are parts of car.max, nitro is in % of the bar
 const DRIFT_GRIP=.5; // how much of the curve push is left in a drift
@@ -809,6 +1000,8 @@ const DRIFT_DRAG=.1; // speed lost per second in a drift
 const DRIFT_GAIN=6; // nitro per second in a sharp curve
 const DRIFT_MAX=18; // most nitro from one drift
 const DRIFT_MIN=3; // a shorter drift gives nothing
+const DRIFT_EDGE=.88; // a drift never takes the car over the inside edge (1 = end of the road)
+const DRIFT_LEARN=3; // good drifts before the help text goes away
 const SLIP_TOP=.1; // extra top speed in the slipstream
 const SLIP_PULL=.12; // extra acceleration in the slipstream
 const SLIP_NITRO=5; // nitro per second in the slipstream
@@ -831,6 +1024,7 @@ const WAIT_FAST=.15; // the same for the fastest rival
 const WAIT_DIST=35000; // how far ahead it waits that much
 const RIVAL_ACC=3700; // acceleration of rivals
 const RIVAL_NITRO=1.22; // speed of a rival with nitro
+let drifts=0;   // good drifts since the page was opened
 const FS={};   // all values of this part, cleared at every start
 function feelStart(){Object.assign(FS,{drift:0,charge:0,idle:0,tapDir:0,tapT:0,lastDir:0,msg:'',msgT:0,msgCol:'',slip:0,inSlip:false,rev:false,early:false,go:false,goT:0,boost:0,spin:0,safe:0,rec:0,kick:0,hit:0});}
 feelStart();
@@ -842,7 +1036,15 @@ function snd(f,f2,len,type,vol){
   o.connect(v); v.connect(ac.destination); o.start(t); o.stop(t+len);
 }
 function say(t,col){FS.msg=t;FS.msgCol=col;FS.msgT=1;}
-function earn(n,what){nitro=Math.min(100,nitro+n);say(what+' +'+Math.round(n),'#3cf');snd(500,1100,.15,'square',.05);}
+function earn(n,what){
+  if(noFree(what))return say(what,'#3cf');
+  nitro=Math.min(100,nitro+n);say(what+' +'+Math.round(n),'#3cf');snd(500,1100,.15,'square',.05);}
+// I am one place better: say it, together with a near miss from the same moment
+function passedOne(){
+  const n=place+(['st','nd','rd'][place-1]||'th')+' PLACE!';
+  if(FS.msg!=='CRASH!'||FS.msgT<.6)say(FS.msgT>.9&&FS.msg.startsWith('CLOSE')?FS.msg+'   '+n:n,place===1?'#fd4':'#6f6');
+  snd(place===1?880:660,place===1?1760:990,.18,'triangle',.08);
+}
 // drift: brake + turn in a curve (touch: tap the same side twice). It holds the line and fills the nitro
 function driftStep(dt,dir,brake,sp){
   if(FS.msgT>0)FS.msgT-=dt;
@@ -855,25 +1057,25 @@ function driftStep(dt,dir,brake,sp){
   const here=findSeg(pos+PZ).curve, soon=findSeg(pos+PZ+speed*.3).curve;
   const c=Math.abs(here)>Math.abs(soon)?here:soon;
   if(!FS.drift){
-    if(dir&&(brake||tap2)&&sp>.5&&c*dir>1&&Math.abs(px)<1){FS.drift=dir;FS.charge=0;FS.idle=0;snd(900,500,.25,'triangle',.06);}
+    if(dir&&(brake||tap2)&&sp>.5&&c*dir>1&&Math.abs(px)<edge()){FS.drift=dir;FS.charge=0;FS.idle=0;snd(900,500,.25,'triangle',.06);}
     return;
   }
   FS.idle=dir?0:FS.idle+dt;             // a short pause in turning is fine, it lets the car slide out a bit
   FS.charge=Math.min(DRIFT_MAX,FS.charge+DRIFT_GAIN*Math.min(1,Math.abs(c)/4)*dt);
   speed-=car.max*DRIFT_DRAG*dt;
   if(frame%9===0)snd(700+Math.random()*250,600,.12,'triangle',.025);
-  if(Math.abs(px)>1||sp<.4)driftEnd(false);
+  if(Math.abs(px)>edge()||sp<.4)driftEnd(false);
   else if(dir===-FS.drift||FS.idle>DRIFT_IDLE||c*FS.drift<.7)driftEnd(true);
 }
 // just stronger than the push of the curve, so a drift works the same in easy and sharp curves
 function driftTurn(sp,curve){
-  return 2*sp*sp*Math.abs(curve)*.22*(tr.theme.slip||1)*DRIFT_GRIP+DRIFT_IN*sp*(1+car.turn)/2;
+  return 2*sp*sp*Math.abs(curve)*.22*slipK()*DRIFT_GRIP+DRIFT_IN*sp*(1+car.turn)/2;
 }
 function driftEnd(clean){
   if(!FS.drift)return;
   FS.drift=0;
   if(!clean)say('DRIFT LOST','#f64');
-  else if(FS.charge>=DRIFT_MIN)earn(FS.charge,'DRIFT');
+  else if(FS.charge>=DRIFT_MIN){drifts++;earn(FS.charge,'DRIFT');}
 }
 // the car turned sideways, only while it drifts
 function driftImg(){
@@ -920,7 +1122,7 @@ function trafficBonus(dt,racing,myZ,sp){
   const was=FS.slip;
   FS.slip=clamp(FS.slip+(FS.inSlip?dt/.5:-dt/1.2),0,1);
   if(was<.5&&FS.slip>=.5)snd(200,420,.35,'triangle',.07);
-  if(FS.inSlip&&FS.slip>.5)nitro=Math.min(100,nitro+SLIP_NITRO*dt);
+  if(FS.inSlip&&FS.slip>.5&&!noFree('SLIP'))nitro=Math.min(100,nitro+SLIP_NITRO*dt);
 }
 // ---------- crashes: they cost time, but the car never stops ----------
 function crashStep(dt,gas){
@@ -932,14 +1134,14 @@ function hitScenery(){
   if(FS.safe)return;                    // just crashed: drive through, never get stuck
   speed=Math.min(speed,Math.max(car.max*CRASH_MIN,speed*CRASH_KEEP));
   FS.safe=1.4;FS.rec=1.4;FS.kick=.8;FS.hit=.3;
-  driftEnd(false);bump();
+  driftEnd(false);say('CRASH!','#f64');bump();
 }
 // v = my speed before I hit the rival c from behind
 function hitRival(c,v){
   FS.hit=.25;
   pickLane(c,px);                        // it makes room, so nobody is stuck behind it
   if(v-c.speed<car.max*.15)return;      // only a touch
-  FS.rec=.9;driftEnd(false);
+  FS.rec=.9;driftEnd(false);if(!car.ram)say('CRASH!','#f64');
   if(c.st){c.err=.7;c.wait=4;}          // the rival slides to the side
 }
 // ---------- rivals with character ----------
@@ -1023,19 +1225,25 @@ function feelDraw(bounce){
 // seconds to the nearest car ahead and behind: the player feels the fight even when alone on the screen
 function gapHud(){
   const me=lap*TL+pos+PZ; let a=1e9,b=1e9;
-  for(const c of cars){const d=c.lap*TL+c.z-me;if(d>0)a=Math.min(a,d);else b=Math.min(b,-d);}
+  for(const c of cars.filter(racer)){const d=c.lap*TL+c.z-me;if(d>0)a=Math.min(a,d);else b=Math.min(b,-d);}
   const sec=d=>(d/Math.max(speed,3000)).toFixed(1)+' s';
   if(a<1e9)T('▲ '+sec(a),95,76,18,'#fff');
   if(b<1e9)T('▼ '+sec(b),95,100,18,b<speed*.5?'#f64':'#8ac');   // red = somebody is close behind
 }
 function feelHud(){
-  if(state==='menu'||state==='finish')return;
+  if(state!=='race'&&state!=='count')return;
   if(state==='race'&&mode!==POLICE)gapHud();   // police cars and traffic are not a race
-  if(FS.drift)T('DRIFT '+Math.round(FS.charge),480,180,34,FS.charge>=DRIFT_MIN?'#3cf':'#fff');
-  else if(FS.msgT>0)T(FS.msg,480,180,34,FS.msgCol);
-  if(FS.slip>.3)T('SLIPSTREAM',480,220,22,'#dff');
+  // under "GO!" at the start, and one line lower when the game mode has a message
+  const y=state==='count'||time<1?270:msgT>0?215:180;
+  if(FS.drift)T(noFree('DRIFT')?'DRIFT':'DRIFT: NITRO +'+Math.round(FS.charge),480,y,34,FS.charge>=DRIFT_MIN?'#3cf':'#fff');
+  else if(FS.msgT>0)T(FS.msg,480,y,34,FS.msgCol);
+  if(FS.slip>.3)T('SLIPSTREAM',480,245,22,'#dff');
   if(state==='count'&&count>.5)T(touchUsed?'Touch just before GO!':'Press UP just before GO!',480,270,22,'#fff');
-  if(state==='race'&&time<5)T(touchUsed?'Drift: tap a side twice in a curve':'DOWN + turn in a curve: drift',485,66,18,'#fff');
+  // the drift help comes when a curve comes, until the player can do it
+  if(state==='race'&&drifts<DRIFT_LEARN&&!noFree('DRIFT')&&!FS.drift&&speed>car.max*.5){
+    const c=findSeg(pos+PZ+speed*.6).curve, k=c>0?'►':'◄';
+    if(Math.abs(c)>1.5)T(touchUsed?'CURVE! Tap '+k+' twice and hold: drift = nitro':'CURVE! Hold DOWN + '+k+': drift = nitro',485,70,22,'#3cf');
+  }
 }
 
 // ---------- update ----------
@@ -1057,15 +1265,16 @@ function update(dt){
   steer=left?-1:right?1:0;
   driftStep(dt,steer,brake,sp);
   px+=steer*dt*(FS.drift?driftTurn(sp,ps.curve):2*sp*car.turn);
-  px-=dt*2*sp*sp*ps.curve*.22*(tr.theme.slip||1)*(FS.drift?DRIFT_GRIP:1);   // curves push the car to the outside
+  px-=dt*2*sp*sp*ps.curve*.22*slipK()*(FS.drift?DRIFT_GRIP:1);   // curves push the car to the outside
+  if(FS.drift)px=FS.drift*Math.min(px*FS.drift,DRIFT_EDGE*edge());
 
   if(nitroOn)speed+=car.max*.5*dt;
-  if(gas)speed+=car.max/4*car.acc*(1-.5*sp)*dt+car.max*SLIP_PULL*FS.slip*dt;
+  if(gas)speed+=car.max/4*car.acc*(1-.5*sp)*dt+car.max*SLIP_PULL*(tr.draft||1)*FS.slip*dt;
   else if(brake&&!FS.drift)speed-=car.max*(racing?1:.4)*dt;
   else if(!nitroOn)speed-=car.max/5*dt;
 
   crashStep(dt,gas);
-  if(Math.abs(px)>1){
+  if(Math.abs(px)>edge()){
     // only gas and no steering: the car rolls back to the road by itself, so nobody stands there for long
     if(gas&&!steer&&speed<car.max*.6)px-=Math.sign(px)*BACKHELP*dt;
     if(speed>Math.min(car.max*.6,car.max/4*car.off))speed-=car.max*.8/car.off*dt;
@@ -1073,7 +1282,7 @@ function update(dt){
       if(Math.abs(px-s.o)<.13+s.s.w/ROAD*.2){hitScenery();break;}
   }
   px=clamp(px,-2.5,2.5);
-  const top=car.max*(nitroOn?1.5:1)*(1+SLIP_TOP*FS.slip);
+  const top=car.max*(nitroOn?1.5:1)*(1+SLIP_TOP*(tr.draft||1)*FS.slip);
   if(speed>top)speed=Math.max(top,speed-car.max*.4*dt);   // after nitro the extra speed fades out
   speed=Math.max(0,speed);
   const i0=Math.floor((pos+PZ)/SEG);
@@ -1093,7 +1302,7 @@ function update(dt){
     // a slower car ahead in my lane: change lane, and hold back while it is close
     for(const o of cars){
       const d=gap(c.z,o.z);
-      if(o!==c&&d>0&&d<CARLEN*2.5&&Math.abs(o.o-c.o)<.4&&o.speed<c.speed){
+      if(o!==c&&d>0&&d<CARLEN*(racer(o)?2.5:9)&&Math.abs(o.o-c.o)<.4&&o.speed<c.speed){
         pickLane(c,o.o);
         if(d<CARLEN*1.2)target=Math.min(target,o.speed*.95);
       }
@@ -1151,13 +1360,14 @@ function update(dt){
   modeUpdate(dt,racing);
   playerApart();
   if(racing&&!over){
-    time+=dt; place=getPlace();
-    if(lap>=LAPS&&mode<=GHOST)endRace({place,win:place===1});
+    const was=place; time+=dt; place=getPlace();
+    if(place<was&&mode!==POLICE)passedOne();
+    if(lap>=LAPS&&(mode<=GHOST||mode===DAY))endRace({place,win:place===1});
   }
 }
 
 // ---------- game modes ----------
-const RACE=0, GHOST=1, OUT=2, POLICE=3;
+const RACE=0, GHOST=1, OUT=2, POLICE=3, DAY=4;   // DAY = challenge of the day, it has its own page and is not in MODES
 const MODES=[
   {name:'RACE',desc:'3 laps, 9 rivals'},
   {name:'TIME TRIAL',desc:'Race your own best run'},
@@ -1215,19 +1425,25 @@ function endRace(r){
     r.old=ghost&&ghost.t; newRec=!ghost||time<ghost.t;
     if(newRec)saveMode(ghostKey(),{t:time,c:sel,d:ghostRec});
   }
+  if(mode===DAY)dayDone(r);
   // money for the other modes (the race pays in raceDone)
-  if(mode===OUT)payRace(r.place,r.win?OUTPAY:0);
+  if(mode===OUT){
+    const l=outLevel(); save.out=clamp(l+(r.win?1:-1),0,OUTLEVELS);   // payRace saves it
+    payRace(r.place,r.win?OUTPAY+l*100:0);
+  }
   if(mode===POLICE)payRace(0,Math.round(r.dist/180000*KMPAY/10)*10);
-  if(mode===GHOST&&r.old&&newRec)payRace(0,GHOSTPAY);
+  if(mode===GHOST&&newRec)payRace(0,r.old?GHOSTPAY:GHOSTPAY/2);   // the first ghost pays a half
 }
 function startMode(){
   msgT=0; over=null; resetRoad();
   if(mode===GHOST){cars=[];place=1;ghostRec=[];ghostLast=0;ghost=loadGhost();}
   if(mode===OUT){
     outT=OUTTIME+10;   // more time at first, everybody starts in front of me
-    for(const c of cars)c.top*=(OUTPACE-(tr.diff-1)*OUTEASE)*(1+OUTCAR*(myMax()/CARS[0].max-1));
+    for(const c of cars)c.top*=(OUTPACE-(tr.diff-1)*OUTEASE)*(1+OUTCAR*(myMax()/CARS[0].max-1))*(1+OUTSTEP*outLevel());
   }
   if(mode===POLICE)startPolice();
+  if(mode===DAY)dayRace();
+  trafficStart();
 }
 
 // ---- time trial: a ghost of my best run ----
@@ -1264,20 +1480,22 @@ function ghostDiff(){
 const OUTTIME=20;      // seconds between two eliminations (the first one has 10 more)
 const OUTPACE=.94;       // speed of the rivals in this mode (1 = as in the race)
 const OUTCAR=.9;        // a faster car of mine makes the rivals faster too: this part of the difference to a SPARK
+const OUTSTEP=.04, OUTLEVELS=10;   // each win makes the rivals this much faster, each lost game takes it back
 const OUTEASE=.5;      // on a hard track (diff) they are this much slower, or nobody could win there
 let outT=0;
-const carsLeft=()=>cars.filter(c=>!c.out).length+1;
+const carsLeft=()=>cars.filter(c=>racer(c)&&!c.out).length+1;
 // a car that is out brakes and leaves the road
 function outDrive(c,dt){
   c.speed=Math.max(0,c.speed-5000*dt); c.o+=(c.side*1.7-c.o)*Math.min(1,dt*1.5);
   c.z=(c.z+c.speed*dt)%TL;
 }
+const outLevel=()=>clamp(save.out,0,OUTLEVELS);
 function outTick(dt){
   const was=Math.ceil(outT); outT-=dt;
   if(outT>0){if(outT<3&&Math.ceil(outT)<was)modeBeep(600,.12);return;}
   outT+=OUTTIME; place=getPlace();
   if(place>=carsLeft())return endRace({place,win:false});
-  const run=cars.filter(c=>!c.out);
+  const run=cars.filter(c=>racer(c)&&!c.out);
   const l=run.reduce((a,c)=>c.lap*TL+c.z<a.lap*TL+a.z?c:a);
   l.out=true; l.lap=-99; l.side=l.o<0?-1:1; l.drive=outDrive;   // lap -99: never counted as in front of me
   modeBeep(180,.4);
@@ -1301,7 +1519,7 @@ const RAMHURT=7;             // damage when the police hit me from behind (+1 fo
 const LATELEVEL=7, LATEHURT=.25;   // from this level every hit hurts more, by this part for each level, so every escape ends
 const REPAIR=4;              // a crashed or lost police car repairs my car
 const BUSTFREE=15;           // seconds at the start when nobody can catch me: one early crash must not end the run
-const BUSTSPEED=.4, BUSTTIME=2.6;   // slower than this near the police for so many seconds = caught
+const BUSTSPEED=.25, BUSTTIME=2.6;   // slower than this near the police for so many seconds = caught
 const BLOCKLEVEL=3, BLOCKTIME=20;    // road blocks from this level, one in so many seconds
 const BLOCKSEEN=[100,80,60,40,20];   // a road block must be in sight from all these distances (segments), never behind a hill
 const copBody={body:'#eee',dark:'#234',type:'police'};
@@ -1424,9 +1642,9 @@ function policeTick(dt){
     if((c.lane!==undefined||c.parked)&&gap(my,c.z)<-6000)c.gone=true;
   }
   cars=cars.filter(c=>!c.gone);
-  // standing still with police next to me = caught
+  // standing still while the police hunt me = caught, also when they just drove past
   const near=run.some(c=>Math.abs(gap(my,c.z))<2000);
-  bust=clamp(bust+(near&&time>BUSTFREE&&speed<myMax()*BUSTSPEED?dt/BUSTTIME:-dt/3),0,1);
+  bust=clamp(bust+(run.length&&time>BUSTFREE&&speed<myMax()*BUSTSPEED?dt/BUSTTIME:-dt/3),0,1);
   if(near&&frame%24===0)modeBeep(frame%48?620:820,.18,.02);
   // a big sudden loss of speed = a crash. It breaks my car, a crashed or lost police car repairs it a little
   const drop=(speedWas-speed)/myMax(); speedWas=speed;
@@ -1443,7 +1661,7 @@ function resetRoad(){jumpH=jumpV=jumpT=slipT=0;pxWas=px;segWas=Math.floor((pos+P
 // runs over all segments passed in this frame and calls f for a thing in my lane
 function passed(a,b,o,f){
   const n=segs.length; let d=((b-a)%n+n)%n; if(d>n/2)return;   // pushed back a little
-  for(let i=1;i<=d;i++){const t=segs[(a+i)%n].thing;if(t&&Math.abs(o-t.o)<THINGW+.1)f(t);}
+  for(let i=1;i<=d;i++){const t=segs[(a+i)%n].thing;if(t&&Math.abs(o-t.o)<(t.w||THINGW)+.1)f(t);}
 }
 function myThing(t){
   const max=myMax();
@@ -1508,14 +1726,15 @@ function modeUpdate(dt,racing){
 function paintRow(s,cx,w,y){
   const p=s.paint, c=PAINT[p.type];
   // oil and water are round, the others are straight
-  const k=p.type==='oil'||p.type==='water'?[.6,.9,1,.9,.6][p.j]:1, hw=w*THINGW*k;
+  const k=p.type==='oil'||p.type==='water'?[.6,.9,1,.9,.6][p.j]:1, hw=w*(p.w||THINGW)*k;
   R(g,c[p.type==='ramp'||p.type==='boost'?p.j%2:0],Math.round(cx+w*p.o-hw),y,Math.round(hw*2),1);
   if(p.type==='oil'||p.type==='water')R(g,c[1],Math.round(cx+w*p.o-hw*.4),y,Math.round(hw*.6),1);
 }
 function drawExtras(s){
+  if(night())nightSigns(s);
   if(s.thing){
     const t=s.thing, d=THINGIMG[t.type];
-    for(const o of t.type==='ramp'?[0]:[-THINGW-.05,THINGW+.05])
+    for(const o of t.w?[-.62,0,.62]:t.type==='ramp'?[0]:[-THINGW-.05,THINGW+.05])
       drawSprite(d.img,d.w,s.p1.sc,s.p1.sx+s.p1.sc*(t.o+o)*ROAD*W/2,s.p1.sy,s.clip);
   }
   if(mode===GHOST&&state!=='menu'){
@@ -1532,7 +1751,7 @@ function modeBest(){
   if(mode===RACE)return '';
   if(mode===GHOST){const b=loadGhost();return b?'Best '+fmt(b.t):'No ghost yet';}
   const b=loadModeBest()[mode][tsel];
-  if(mode===OUT)return b?'Best place '+b:'Not played yet';
+  if(mode===OUT)return (b?'Best place '+b:'Not played yet')+(outLevel()?'  LEVEL '+(outLevel()+1):'');
   return b?'Best '+km(b):'Not played yet';
 }
 // a value box in the status bar, over the one that the normal race shows
@@ -1566,7 +1785,7 @@ function hudMode(){
       T('▲',x,498,16+30*k,frame>>3&1?'#f33':'#49f');
     }
     if(bust>0&&state==='race'){
-      T('GET AWAY!',480,130,30,'#f66'); R(h,'#000',377,142,206,18); R(h,'#e22',380,145,200*bust,12);
+      T('GET AWAY!',480,130,30,'#f66'); R(h,'#000',377,134,206,14); R(h,'#e22',380,137,200*bust,8);
     }
   }
   if(msgT>0&&state==='race')T(msg,480,180,40,'#fd4');
@@ -1581,11 +1800,16 @@ function hudMode(){
     if(mode===OUT){
       title=over.win?'LAST ONE LEFT!':'YOU ARE OUT!';
       a='Place '+over.place+' of '+(RIVALS+1);
-      b=over.win?'Nobody could beat you':'The last car is out every '+OUTTIME+' s';
+      b=over.win?'Next time the rivals are faster and pay more':'The last car is out every '+OUTTIME+' s';
     }
     if(mode===POLICE){
       title=health<=0?'CAR WRECKED!':'BUSTED!'; a=km(over.dist)+'   Level '+heat;
       b=over.old?'Best '+km(Math.max(over.old,over.dist)):'Use nitro to lose the police';
+    }
+    if(mode===DAY){
+      title=over.medal?dayName(over.medal)+'!':'FINISH!';
+      a='Place '+over.place+' of '+(RIVALS+1);
+      b=!over.medal?'Top 6 gives bronze. Try again!':over.medal<3?'Try again for '+dayName(over.medal+1)+'!':dayText(dayStreak(day.n))+' in a row! Come back tomorrow';
     }
     T(title,480,170,title.length>12?64:80,'#fd4'); T(a,480,245,40,'#fff'); T(b,480,290,26,'#fff');
     if(newRec)T('NEW RECORD!',480,330,24,'#fd4');
@@ -1608,15 +1832,17 @@ function render(){
   const th=tr.theme, n=segs.length;
   R(g,th.sky[0],0,0,W,30);R(g,th.sky[1],0,30,W,30);R(g,th.sky[2],0,60,W,24);R(g,th.ground,0,84,W,VH-84);
   const bx=-(((skyOff%320)+320)%320)|0; g.drawImage(th.bg,bx,0); g.drawImage(th.bg,bx+320,0);
+  const dk=night(); if(dk){g.globalAlpha=.85;R(g,NIGHTCOL,0,0,W,VH);g.globalAlpha=1;}
 
   const base=findSeg(pos), bp=(pos%SEG)/SEG, ps=findSeg(pos+PZ), pp=((pos+PZ)%SEG)/SEG;
   const py=lerp(ps.p1.y,ps.p2.y,pp)+(state==='menu'?0:jumpH*.6);   // the camera goes up with a jump
 
+  const camX=px*ROAD+(shake>0&&state!=='menu'?(frame%4<2?90:-90):0);   // the road shakes after a hit
   let maxy=VH, x=0, dx=-base.curve*bp;
   for(let i=0;i<DRAW;i++){
     const s=segs[(base.i+i)%n], loop=s.i<base.i?TL:0;
-    project(s.p1,px*ROAD-x,py+CAMH,pos-loop);
-    project(s.p2,px*ROAD-x-dx,py+CAMH,pos-loop);
+    project(s.p1,camX-x,py+CAMH,pos-loop);
+    project(s.p2,camX-x-dx,py+CAMH,pos-loop);
     x+=dx; dx+=s.curve; s.clip=maxy;
     if(s.p1.cz<=DEPTH)continue;
     const yt=Math.max(0,Math.ceil(s.p2.sy)), yb=Math.min(Math.ceil(s.p1.sy),maxy);
@@ -1624,29 +1850,34 @@ function render(){
     const d=s.dark, grass=th.grass[d], rumble=th.rumble[d], rd=s.finish?'#eee':th.road[d];
     // row by row, so edges stay as hard pixels
     for(let y=yt;y<yb;y++){
-      const t=(y-s.p2.sy)/(s.p1.sy-s.p2.sy), cx=lerp(s.p2.sx,s.p1.sx,t), w=lerp(s.p2.sw,s.p1.sw,t);
+      const t=(y-s.p2.sy)/(s.p1.sy-s.p2.sy), cx=lerp(s.p2.sx,s.p1.sx,t), w=lerp(s.p2.sw,s.p1.sw,t)*edge();
       R(g,grass,0,y,W,1);
       R(g,rumble,Math.round(cx-w*1.12),y,Math.round(w*2.24),1);
       R(g,rd,Math.round(cx-w),y,Math.round(w*2),1);
       if(!d&&!s.finish){const lw=Math.max(1,Math.round(w*.03));R(g,'#ddd',Math.round(cx-w/3),y,lw,1);R(g,'#ddd',Math.round(cx+w/3),y,lw,1);}
-      if(s.paint)paintRow(s,cx,w,y);
+      if(s.paint)paintRow(s,cx,w/edge(),y);
     }
+    if(dk){g.globalAlpha=darkAt(i);R(g,NIGHTCOL,0,yt,W,yb-yt);g.globalAlpha=1;}
     maxy=yt;
   }
   // far to near, so close things cover far things
   for(let i=DRAW-1;i>0;i--){
     const s=segs[(base.i+i)%n];
     if(s.p1.cz>DEPTH){
+      if(dk)g.globalAlpha=1-darkAt(i);
       for(const o of s.sprites)drawSprite(o.s.img,o.s.w,s.p1.sc,s.p1.sx+s.p1.sc*o.o*ROAD*W/2,s.p1.sy,s.clip);
       if(s.pick&&time>=s.pick.t)drawSprite(S.nitro.img,S.nitro.w,s.p1.sc,s.p1.sx+s.p1.sc*s.pick.o*ROAD*W/2,s.p1.sy,s.clip);
       drawExtras(s);
       for(const c of cars){
         if(findSeg(c.z)!==s)continue;
+        if(dk)g.globalAlpha=1-darkAt(i);
         const t=(c.z%SEG)/SEG, sc=lerp(s.p1.sc,s.p2.sc,t);
         drawSprite(c.img,CARW,sc,lerp(s.p1.sx,s.p2.sx,t)+sc*c.o*ROAD*W/2,lerp(s.p1.sy,s.p2.sy,t)-sc*(c.jh||0)*VH/2,s.clip);
+        nightCar(sc,lerp(s.p1.sx,s.p2.sx,t)+sc*c.o*ROAD*W/2,lerp(s.p1.sy,s.p2.sy,t)-sc*(c.jh||0)*VH/2,s.clip);
         rivalFx(c,sc,lerp(s.p1.sx,s.p2.sx,t)+sc*c.o*ROAD*W/2,lerp(s.p1.sy,s.p2.sy,t)-sc*(c.jh||0)*VH/2,s.clip);
       }
     }
+    g.globalAlpha=1;
     if(s===ps&&state!=='menu'){
       const bounce=jumpH>0?-Math.round(jumpH*.04):speed>500&&frame%6<3?1:0;
       if(jumpH>0){const sw=Math.round(60-jumpH*.02);R(g,'rgba(0,0,0,.35)',(W-sw)/2,VH-5,sw,3);}   // shadow on the road
@@ -1662,6 +1893,7 @@ function render(){
       }
     }
   }
+  weatherDraw();
   R(g,'#000',0,VH,W,200-VH);
 }
 
@@ -1727,7 +1959,7 @@ function hud(){
   }
   if(state==='count')T(count>.5?Math.ceil(count-.5):'GO!',480,220,120,'#fd4');
   if(state==='race'&&time<5)T(touchUsed?'Steer: left/right side   Nitro: both sides':'Arrows: drive   SPACE: nitro   M: sound',485,40,18,'#fff');
-  if(state==='race'&&pickFx>0)T('+ NITRO',480,130,36,'#3cf');
+  if(state==='race'&&pickFx>0)T('+ NITRO',480,100,30,'#3cf');
   if(state==='finish'){
     R(h,'rgba(0,0,0,.6)',0,0,960,504);
     T(place===1?'YOU WIN!':'FINISH!',480,170,90,'#fd4');

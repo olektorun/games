@@ -315,6 +315,299 @@ const TYPES=['muscle','sport','truck','mini','van','police','bolid','std'];
 const RIV=[['#ddd','#777'],['#a3c','#515'],['#333','#000'],['#fd3','#a80'],['#2cc','#166'],['#f6a','#935'],['#864','#432'],['#f52','#920'],['#6d3','#273']]
   .map((c,i)=>({col:c[0],img:carSprite({body:c[0],dark:c[1],type:TYPES[i%8]},0)}));
 
+// ---------- career: money, garage, locks, cups, medals ----------
+// Has its own save key, so a broken career can never damage the records.
+const CKEY='racing-career-1';
+const PRIZE=[500,400,320,260,210,170,140,120,100,80], POINTS=[15,12,10,8,6,5,4,3,2,1];
+const STEPS=[250,500,1000];   // price of upgrade step 1, 2, 3
+const STEPX={BULL:1.5,POLICE:2,FORMULA:4};   // upgrades of a fast car cost more, so money stays useful
+// what one step adds. All 12 steps make a car about 11% quicker, so a slow car never becomes a FORMULA
+const UP={max:.012,acc:.05,turn:.05,tank:.12,off:.25};
+const HARDPAY=5;              // how much more a harder track pays
+const TRACKPRICE=[200,100];   // price of a locked track: base, and more for each track number
+const GOLDSPEED=12000;        // average speed needed for a gold medal
+const PARTS=[['ENGINE','More speed, quicker start'],['TYRES','Better turning'],['NITRO TANK','Nitro lasts longer'],['BODY','Faster off the road']];
+const CARPRICE={ARROW:1000,TITAN:1500,BULL:2000,POLICE:4500,FORMULA:10000};   // not here = open from the start
+const OPENTRACKS=3;
+const MEDALS=[['GOLD','#fd4',250,1],['SILVER','#cde',150,1.1],['BRONZE','#d85',75,1.25]];   // name, colour, prize, time limit
+const NAMES=['YOU','ASH','VIOLET','SHADOW','LEMON','AQUA','ROSE','MOCHA','BLAZE','MINT'];   // rivals in the order of RIV
+// hard = how much faster the rivals are than in a quick race
+const CUPS=[
+  {name:'ROOKIE CUP',prize:1000,hard:1,   tracks:['FOREST LOOP','DESERT','WINTER']},
+  {name:'CITY CUP',  prize:2000,hard:1.03,tracks:['NIGHT CITY','COAST','CANYON']},
+  {name:'FIRE CUP',  prize:3500,hard:1.06,tracks:['AUTUMN PARK','VOLCANO','MOON','CANDY TOWN']},
+  {name:'LEGEND CUP',prize:6000,hard:1.11,tracks:['GRAND LOOP','DESERT MARATHON','COAST','NIGHT MARATHON']},
+];
+// page = career screen on top of the menu: '', 'garage', 'cups' or 'table'
+let page='', psel=0, csel=0, inCup=false, earned=0, news=[], note='', table=null;
+const save=loadCareer();
+function loadCareer(){
+  const d={money:250,up:{},cars:{},tracks:{},cups:{},run:{}};
+  try{
+    const s=JSON.parse(localStorage.getItem(CKEY));
+    if(s.money>=0&&Number.isFinite(s.money))d.money=Math.floor(s.money);
+    for(const k of ['up','cars','tracks','cups','run'])if(s[k]&&typeof s[k]==='object'&&!Array.isArray(s[k]))d[k]=s[k];
+  }catch(e){}
+  return d;
+}
+function store(){try{localStorage.setItem(CKEY,JSON.stringify(save));}catch(e){}}
+
+const stepPrice=(c,l)=>STEPS[l]*(STEPX[c.name]||1);
+const lvl=(c,i)=>clamp((save.up[c.name]||[])[i]|0,0,3);
+function myCar(){   // a copy, so the numbers in CARS never change
+  const c=CARS[sel], [e,t,n,b]=PARTS.map((p,i)=>lvl(c,i));
+  return {...c,max:c.max*(1+UP.max*e),acc:c.acc*(1+UP.acc*e),turn:c.turn*(1+UP.turn*t),tank:1+UP.tank*n,off:c.off*(1+UP.off*b)};
+}
+// a car or track from an old record stays open
+const carOpen=i=>!CARPRICE[CARS[i].name]||!!save.cars[CARS[i].name]||Object.values(best).some(b=>b&&b.car===CARS[i].name);
+const trackOpen=i=>i<OPENTRACKS||!!save.tracks[TRACKS[i].name]||!!best[i];
+const trackPrice=i=>TRACKPRICE[0]+i*TRACKPRICE[1];
+const cupOpen=i=>i===0||save.cups[CUPS[i-1].name]<=3;
+function chime(...tones){   // short notes, one after another
+  if(!ac||mute)return;
+  tones.forEach((f,i)=>{
+    const o=ac.createOscillator(), v=ac.createGain(), t=ac.currentTime+i*.08;
+    o.type='square'; o.frequency.value=f;
+    v.gain.setValueAtTime(.05,t); v.gain.exponentialRampToValueAtTime(.001,t+.12);
+    o.connect(v); v.connect(ac.destination); o.start(t); o.stop(t+.12);
+  });
+}
+function pay(price){
+  if(save.money<price){chime(160,120);note='You need $'+(price-save.money)+' more. Win races!';return false;}
+  save.money-=price; chime(660,880,1320); return true;
+}
+function buyCar(){
+  const n=CARS[sel].name;
+  if(pay(CARPRICE[n])){save.cars[n]=1;store();note=n+' is yours!';}
+}
+function buyTrack(){if(pay(trackPrice(tsel))){save.tracks[tr.name]=1;store();note=tr.name+' is open!';}}
+function buyPart(){
+  const c=CARS[sel], l=lvl(c,psel);
+  if(l>2)note='This part is at the top level';
+  else if(pay(stepPrice(c,l))){save.up[c.name]=PARTS.map((p,i)=>lvl(c,i)+(i===psel?1:0));store();note=PARTS[psel][0]+' upgraded!';}
+}
+
+const medalTime=(i,m)=>TRACKS[i].TL*LAPS/GOLDSPEED*MEDALS[m][3];
+function medal(i,t){const m=MEDALS.findIndex((x,k)=>t<=medalTime(i,k));return m<0?3:m;}   // 0 = gold, 3 = none
+
+// the only place that gives money for a race; other race types can call it too
+function payRace(place,bonus=0){
+  const hard=Math.max(1,1+(tr.diff-TRACKS[0].diff)*HARDPAY)*tr.TL/TRACKS[0].TL;
+  earned=Math.round((PRIZE[place-1]||0)*hard/10)*10+bonus;
+  save.money+=earned; store();
+  return earned;
+}
+function careerStart(){
+  car=myCar(); earned=0; news=[]; table=null;
+  // a bit of luck, so the same rival does not win every cup race
+  if(inCup)for(const c of cars)c.top*=CUPS[csel].hard*(.97+Math.random()*.06);
+}
+function raceDone(old){   // old = the record before this race
+  const was=old?medal(tsel,old.time):3, now=medal(tsel,time), next=tsel+1;
+  let bonus=0;
+  if(now<was){
+    bonus=MEDALS[now][2]-(was<3?MEDALS[was][2]:0);
+    news.push([MEDALS[now][0]+' MEDAL! +$'+bonus,MEDALS[now][1]]);
+  }
+  if(place<=3&&next<TRACKS.length&&!trackOpen(next)){save.tracks[TRACKS[next].name]=1;news.push(['NEW TRACK: '+TRACKS[next].name,'#6f6']);}
+  payRace(place,bonus);
+  if(inCup)cupPoints();
+}
+
+// points of a cup that is not finished yet; a broken save starts the cup again
+function cupRun(c){
+  const r=save.run[c.name];
+  if(r&&Number.isInteger(r.race)&&r.race>0&&r.race<c.tracks.length&&Array.isArray(r.pts)&&r.pts.length===NAMES.length&&r.pts.every(Number.isFinite))return r;
+  return {race:0,pts:NAMES.map(()=>0)};
+}
+function cupRace(){
+  const c=CUPS[csel];
+  if(!carOpen(sel)){note='Choose a car that you own';return;}
+  setTrack(Math.max(0,TRACKS.findIndex(t=>t.name===c.tracks[cupRun(c).race])));
+  page=''; inCup=true; start();
+}
+function cupPoints(){
+  const c=CUPS[csel], run=cupRun(c), dist=x=>x.lap*TL+x.z;
+  const order=[...cars].sort((a,b)=>dist(b)-dist(a)).map(x=>1+RIV.findIndex(r=>r.col===x.col));
+  order.splice(place-1,0,0);   // 0 = the player
+  const got=NAMES.map((n,i)=>POINTS[order.indexOf(i)]||0), pts=run.pts.map((v,i)=>v+got[i]);
+  const race=run.race+1, done=race===c.tracks.length, rank=1+pts.filter(v=>v>pts[0]).length;
+  table={c,race,done,got,pts,rank,prize:0};
+  if(done){
+    delete save.run[c.name];
+    if(rank<=3){
+      table.prize=Math.round(c.prize/[1,2,4][rank-1]);
+      save.money+=table.prize;
+      save.cups[c.name]=Math.min(rank,save.cups[c.name]||9);
+    }
+  }else save.run[c.name]={race,pts};
+  store();
+}
+
+// true = the career used this key, so the old menu code must not see it
+function careerKey(code,go){
+  const step=code==='ArrowUp'||code==='KeyW'?-1:code==='ArrowDown'||code==='KeyS'?1:0;
+  note='';
+  if(state==='finish'&&inCup&&go){toMenu();page='table';return true;}
+  if(code==='KeyU'&&(state==='finish'||state==='over')){toMenu();page='garage';inCup=false;return true;}
+  if(state!=='menu')return false;
+  inCup=false;
+  if(code==='Escape')page='';
+  else if(!page){
+    if(code==='KeyU')page='garage';
+    else if(code==='KeyC')page='cups';
+    else if(go&&!carOpen(sel))buyCar();
+    else if(go&&!trackOpen(tsel))buyTrack();
+    else return false;
+  }else if(page!=='table'&&!step&&!go)return !/^(Arrow(Left|Right)|Key[AD])$/.test(code);   // the menu code may only change the car here
+  else if(page==='garage'){
+    psel=(psel+step+PARTS.length)%PARTS.length;
+    if(go)carOpen(sel)?buyPart():buyCar();
+  }else if(page==='cups'){
+    csel=(csel+step+CUPS.length)%CUPS.length;
+    if(go)cupOpen(csel)?cupRace():note='First get a trophy in the '+CUPS[csel-1].name;
+  }else if(go)table&&!table.done?cupRace():page='cups';
+  return true;
+}
+const ROWY=230, ROWH=58;   // rows in the garage and on the cups page
+function careerTap(x,y){
+  if((state==='finish'||state==='over')&&earned&&y>478&&y<504){act('KeyU');return true;}
+  if(state!=='menu')return false;
+  if(!page){
+    if(x<750||y<182||y>278)return false;
+    act(y<230?'KeyU':'KeyC'); return true;
+  }
+  const row=Math.floor((y-ROWY)/ROWH);
+  if(x<192&&y<60)act('Escape');
+  else if(page==='table')act('Enter');
+  else if(row>=0&&row<4){
+    // first tap selects, the next one buys or starts
+    const same=row===(page==='garage'?psel:csel);
+    if(page==='garage')psel=row;else csel=row;
+    note='';
+    if(same||(page==='garage'&&!carOpen(sel)))act('Enter');
+  }else if(y<ROWY)act(x<480?'ArrowLeft':'ArrowRight');
+  return true;
+}
+
+// ---- what to do next ----
+function cheapPart(){   // the cheapest upgrade of this car, or null
+  const c=CARS[sel], l=PARTS.map((p,i)=>lvl(c,i)), m=Math.min(...l);
+  return m>2||!carOpen(sel)?null:{name:PARTS[l.indexOf(m)][0],price:stepPrice(c,m)};
+}
+function nextMedal(){
+  const m=best[tsel]?medal(tsel,best[tsel].time):3;
+  return m?'Next medal: '+MEDALS[m-1][0]+' '+fmt(medalTime(tsel,m-1)):'';
+}
+function nextGoal(){
+  const p=cheapPart(), cup=CUPS.findIndex((c,i)=>cupOpen(i)&&!(save.cups[c.name]<=3));
+  if(p&&save.money>=p.price)return 'You can buy: '+p.name+' for $'+p.price+' in the garage';
+  const car=CARS.map((c,i)=>i).filter(i=>!carOpen(i)).sort((a,b)=>CARPRICE[CARS[a].name]-CARPRICE[CARS[b].name])[0];
+  if(car!==undefined&&save.money>=CARPRICE[CARS[car].name])return 'You can buy a new car: '+CARS[car].name;
+  if(cup>=0)return 'Goal: a trophy in the '+CUPS[cup].name+' (cups)';
+  if(p)return 'Goal: '+p.name+' for $'+p.price+'. You have $'+save.money;
+  const cups=CUPS.filter(c=>save.cups[c.name]===1).length;
+  if(cups<CUPS.length)return 'Goal: win every cup. Won: '+cups+'/'+CUPS.length;
+  const gold=TRACKS.filter((t,i)=>best[i]&&medal(i,best[i].time)===0).length;
+  return gold<TRACKS.length?'Goal: gold on every track. You have '+gold+'/'+TRACKS.length:'You did it all. Champion!';
+}
+// ---- career screens ----
+function menuHint(){
+  if(note)return note;
+  if(!carOpen(sel))return 'ENTER: buy '+CARS[sel].name+' for $'+CARPRICE[CARS[sel].name];
+  if(!trackOpen(tsel))return 'ENTER: open this track for $'+trackPrice(tsel);
+  return '◄ ► car     ▲ ▼ track     ENTER start';
+}
+function trophy(x,y,rank){
+  const c=MEDALS[rank-1][1];
+  R(h,c,x+6,y,20,16);R(h,c,x,y+2,32,3);R(h,c,x,y+2,3,9);R(h,c,x+29,y+2,3,9);R(h,c,x+3,y+9,26,3);
+  R(h,c,x+10,y+16,12,4);R(h,c,x+14,y+20,4,6);R(h,c,x+8,y+26,16,5);
+}
+function button(t,y){box(760,y,190,42);T(t,855,y+28,18,'#fd4');}
+function money(x,y){box(x,y,170,40);T('$'+save.money,x+85,y+27,20,'#6f6');}
+function medalRow(y){
+  const m=best[tsel]?medal(tsel,best[tsel].time):3;
+  MEDALS.forEach((d,i)=>{
+    const x=250+i*175, c=i>=m?d[1]:'#9ab';
+    sun(h,i>=m?c:'#456',x,y-13); T(d[0]+' '+fmt(medalTime(tsel,i)),x+22,y,14,c,'left');
+  });
+}
+function careerHud(){
+  if(state==='count'){
+    if(inCup)T(CUPS[csel].name+' - RACE '+(cupRun(CUPS[csel]).race+1)+'/'+CUPS[csel].tracks.length,480,60,28,'#fd4');
+    R(h,'rgba(0,0,0,.6)',235,78,530,32); medalRow(100);
+  }
+  if(state==='finish'||(state==='over'&&earned)){   // 'over' = the end screen of the other game modes
+    T('+$'+earned+'   You have $'+(save.money-(table?table.prize:0)),480,444,20,'#6f6');
+    news.forEach((n,i)=>T(n[0],news.length<2?480:i?690:250,469,18,n[1]));
+    T('[U] GARAGE   '+nextGoal(),480,494,16,'#3cf');
+    if(state==='finish')T(nextMedal(),480,356,18,'#cde');
+  }
+  if(state!=='menu')return;
+  if(!page){
+    money(770,138); button('[U] GARAGE',184); button('[C] CUPS',232);
+    if(!carOpen(sel)){
+      R(h,'rgba(0,0,0,.55)',340,72,280,168);
+      T('LOCKED',480,150,34,'#f66'); T('$'+CARPRICE[CARS[sel].name],480,186,26,'#6f6');
+    }
+    medalRow(446);
+    return;
+  }
+  R(h,'#0b1520',0,0,960,504);
+  box(10,10,170,40);T('BACK [ESC]',95,37,18,'#fd4'); money(780,10);
+  if(page==='garage')drawGarage();
+  else if(page==='cups')drawCups();
+  else drawTable();
+}
+function drawGarage(){
+  const c=CARS[sel], open=carOpen(sel);
+  T('GARAGE',480,44,36,'#fd4');
+  h.drawImage(c.imgs[1],380,56,200,120);
+  T('◄',330,130,44,'#fff');T('►',630,130,44,'#fff');
+  T(c.name+'  '+Math.round(myCar().max/50)+' km/h',480,206,24,'#fff');
+  PARTS.forEach((p,i)=>{
+    const y=ROWY+i*ROWH, l=lvl(c,i), on=open&&i===psel;
+    box(130,y,700,52); if(on)R(h,'#1d3850',133,y+3,694,46);
+    T(p[0],150,y+24,20,on?'#fd4':'#fff','left'); T(p[1],150,y+43,14,'#8ac','left');
+    for(let k=0;k<3;k++)R(h,k<l?'#fd4':'#345',500+k*44,y+17,38,18);
+    T(!open?'-':l>2?'MAX':'$'+stepPrice(c,l),805,y+33,22,l>2?'#fd4':!open||save.money<stepPrice(c,l)?'#f66':'#6f6','right');
+  });
+  T(note||(open?'◄ ► car     ▲ ▼ part     ENTER buy':'LOCKED. ENTER: buy this car for $'+CARPRICE[c.name]),480,488,18,'#fff');
+}
+function drawCups(){
+  T('CUPS',480,44,36,'#fd4');
+  T('All races count. Points for every place. Rivals get faster in each cup.',480,96,16,'#8ac');
+  T('◄  Your car: '+CARS[sel].name+(carOpen(sel)?'':' (LOCKED)')+'  ►',480,135,22,carOpen(sel)?'#fff':'#f66');
+  T('Top 3 in a cup: a trophy, a big prize and the next cup',480,175,16,'#8ac');
+  CUPS.forEach((c,i)=>{
+    const y=ROWY+i*ROWH, open=cupOpen(i), run=cupRun(c), on=i===csel, won=save.cups[c.name];
+    box(130,y,700,52); if(on)R(h,'#1d3850',133,y+3,694,46);
+    if(won>=1&&won<=3)trophy(148,y+10,won);
+    T(c.name,200,y+24,20,!open?'#678':on?'#fd4':'#fff','left');
+    T(open?c.tracks.length+' races':'Locked. Get a trophy in the '+CUPS[i-1].name,200,y+43,14,'#8ac','left');
+    if(run.race)T('RACE '+(run.race+1)+'/'+c.tracks.length+' NEXT',560,y+33,16,'#3cf');
+    T('$'+c.prize,805,y+33,22,open?'#6f6':'#678','right');
+  });
+  T(note||'◄ ► car     ▲ ▼ cup     ENTER start',480,488,18,'#fff');
+}
+function drawTable(){
+  const t=table;
+  T(t.c.name,480,44,32,'#fd4');
+  T(t.done?'FINAL RESULT':'After race '+t.race+' of '+t.c.tracks.length,480,76,18,'#8ac');
+  NAMES.map((n,i)=>i).sort((a,b)=>t.pts[b]-t.pts[a]).forEach((who,p)=>{
+    const y=90+p*34, col=who?'#fff':'#fd4';
+    R(h,who?(p%2?'#12202e':'#182a3c'):'#2c4a20',230,y,500,32);
+    T(p+1+'.',290,y+23,20,col,'right'); R(h,who?RIV[who-1].col:CARS[sel].body,306,y+8,18,16);
+    T(NAMES[who],340,y+23,20,col,'left');
+    T('+'+t.got[who],610,y+23,18,'#8ac','right'); T(t.pts[who],710,y+23,20,col,'right');
+  });
+  if(t.done&&t.rank<=3){
+    trophy(300,438,t.rank); trophy(628,438,t.rank);
+    T(['1st','2nd','3rd'][t.rank-1]+' place! +$'+t.prize,480,462,24,'#6f6');
+  }else T(t.done?'No trophy this time. Try again!':'Next: '+t.c.tracks[t.race],480,462,20,'#fff');
+  T(note||(t.done?'ENTER - cups     ESC - menu':'ENTER - next race     ESC - menu'),480,492,18,'#8ac');
+}
+
 // ---------- game state ----------
 let state='menu', sel=0, tsel=0, car=CARS[0], pos=0, px=0, speed=0, lap=0, time=0, count=0, place=1, skyOff=0, frame=0, steer=0;
 let cars=[], best={}, newRec=false;
@@ -326,12 +619,14 @@ setTrack(0);
 
 function start(){
   car=CARS[sel]; pos=0; px=0; speed=0; lap=0; time=0; count=3.5; place=RIVALS+1; newRec=false; state='count';
-  nitro=100; nitroOn=false; pickFx=0; resetPicks();
+  nitro=100; nitroOn=false; pickFx=0; resetPicks(); feelStart(); px=.35;   // between two lanes, so a good start is not blocked
   cars=[];
   for(let i=0;i<RIVALS;i++){
     const lane=LANES[i%3];
     cars.push({z:PZ+(i+1)*SEG*3,o:lane,base:lane,speed:0,top:(9500+i*260)*tr.diff,lap:0,ph:rnd()*6,pdz:0,col:RIV[i].col,img:RIV[i].img});
   }
+  cars.forEach((c,i)=>{c.st=STYLES[i%STYLES.length];c.rank=i/(RIVALS-1);});
+  careerStart();
 }
 function resetPicks(){for(const s of segs)if(s.pick)s.pick.t=0;}
 function toMenu(){state='menu';cars=[];pos=0;nitroOn=false;resetPicks();}
@@ -358,6 +653,7 @@ function act(code){
   audio();
   const go=code==='Enter'||code==='Space', N=TRACKS.length;
   if(code==='KeyM')mute=!mute;
+  if(careerKey(code,go))return;
   if(state==='menu'){
     if(code==='ArrowLeft'||code==='KeyA')sel=(sel+CARS.length-1)%CARS.length;
     if(code==='ArrowRight'||code==='KeyD')sel=(sel+1)%CARS.length;
@@ -383,6 +679,7 @@ const frac=t=>{const r=wrap.getBoundingClientRect();return[(t.clientX-r.left)/r.
 const onExit=(fx,fy)=>fx<.2&&fy<.1;
 function tap(fx,fy){
   const x=fx*960, y=fy*600;
+  if(careerTap(x,y))return;
   if(state==='menu'){
     if(y>366&&y<430)act(x<480?'ArrowDown':'ArrowUp');
     else act(x<320?'ArrowLeft':x>640?'ArrowRight':'Enter');
@@ -416,37 +713,276 @@ function audio(){
     osc.connect(gain);gain.connect(ac.destination);osc.start();}catch(e){}
 }
 
+// ---------- driving feel ----------
+// tuning numbers. Speeds and forces are parts of car.max, nitro is in % of the bar
+const DRIFT_GRIP=.5; // how much of the curve push is left in a drift
+const DRIFT_IN=.5; // how fast the car goes to the inside when you hold the turn key
+const DRIFT_IDLE=.35; // seconds without turning before the drift ends
+const DRIFT_DRAG=.1; // speed lost per second in a drift
+const DRIFT_GAIN=6; // nitro per second in a sharp curve
+const DRIFT_MAX=18; // most nitro from one drift
+const DRIFT_MIN=3; // a shorter drift gives nothing
+const SLIP_TOP=.1; // extra top speed in the slipstream
+const SLIP_PULL=.12; // extra acceleration in the slipstream
+const SLIP_NITRO=5; // nitro per second in the slipstream
+const MISS_NITRO=5; // nitro for a near miss
+const MISS_DIST=.46; // how close it must be (cars touch at CARWID)
+const START_EARLY=.4; // seconds before GO when gas is still a perfect start
+const START_LATE=.2; // and seconds after GO
+const START_PUSH=.3; // extra acceleration for 1.5 s after a perfect start
+const CRASH_KEEP=.45; // part of the speed left after hitting a tree
+const CRASH_MIN=.3; // a crash never goes below this speed
+const CRASH_BACK=.45; // extra acceleration after a crash
+const PACE=1.08; // speed of all rivals
+const SPREAD=.08; // extra speed of the fastest rival, the others get a part of it
+const EASE=.5; // how much of the track difficulty (diff) is taken away
+const HELP=.12; // a rival far behind the player drives this much faster
+const HELP_DIST=15000; // how far behind it gets all of HELP (10000 = about 1 s)
+const WAIT_SLOW=.5; // the slowest rival far ahead of the player drives this much slower
+const WAIT_FAST=.15; // the same for the fastest rival
+const WAIT_DIST=35000; // how far ahead it waits that much
+const RIVAL_ACC=3700; // acceleration of rivals
+const RIVAL_NITRO=1.22; // speed of a rival with nitro
+const FS={};   // all values of this part, cleared at every start
+function feelStart(){Object.assign(FS,{drift:0,charge:0,idle:0,tapDir:0,tapT:0,lastDir:0,msg:'',msgT:0,msgCol:'',slip:0,inSlip:false,rev:false,early:false,go:false,goT:0,boost:0,spin:0,safe:0,rec:0,kick:0,hit:0});}
+feelStart();
+function snd(f,f2,len,type,vol){
+  if(!ac||mute)return;
+  const o=ac.createOscillator(), v=ac.createGain(), t=ac.currentTime;
+  o.type=type; o.frequency.setValueAtTime(f,t); o.frequency.exponentialRampToValueAtTime(f2,t+len);
+  v.gain.setValueAtTime(vol,t); v.gain.exponentialRampToValueAtTime(.001,t+len);
+  o.connect(v); v.connect(ac.destination); o.start(t); o.stop(t+len);
+}
+function say(t,col){FS.msg=t;FS.msgCol=col;FS.msgT=1;}
+function earn(n,what){nitro=Math.min(100,nitro+n);say(what+' +'+Math.round(n),'#3cf');snd(500,1100,.15,'square',.05);}
+// drift: brake + turn in a curve (touch: tap the same side twice). It holds the line and fills the nitro
+function driftStep(dt,dir,brake,sp){
+  if(FS.msgT>0)FS.msgT-=dt;
+  // a second tap on the same side soon after the first one
+  FS.tapT-=dt; let tap2=false;
+  if(dir!==FS.lastDir){
+    if(dir){tap2=(tL||tR)&&dir===FS.tapDir&&FS.tapT>0;FS.tapDir=dir;FS.tapT=.35;}
+    FS.lastDir=dir;
+  }
+  const here=findSeg(pos+PZ).curve, soon=findSeg(pos+PZ+speed*.3).curve;
+  const c=Math.abs(here)>Math.abs(soon)?here:soon;
+  if(!FS.drift){
+    if(dir&&(brake||tap2)&&sp>.5&&c*dir>1&&Math.abs(px)<1){FS.drift=dir;FS.charge=0;FS.idle=0;snd(900,500,.25,'triangle',.06);}
+    return;
+  }
+  FS.idle=dir?0:FS.idle+dt;             // a short pause in turning is fine, it lets the car slide out a bit
+  FS.charge=Math.min(DRIFT_MAX,FS.charge+DRIFT_GAIN*Math.min(1,Math.abs(c)/4)*dt);
+  speed-=car.max*DRIFT_DRAG*dt;
+  if(frame%9===0)snd(700+Math.random()*250,600,.12,'triangle',.025);
+  if(Math.abs(px)>1||sp<.4)driftEnd(false);
+  else if(dir===-FS.drift||FS.idle>DRIFT_IDLE||c*FS.drift<.7)driftEnd(true);
+}
+// just stronger than the push of the curve, so a drift works the same in easy and sharp curves
+function driftTurn(sp,curve){
+  return 2*sp*sp*Math.abs(curve)*.22*(tr.theme.slip||1)*DRIFT_GRIP+DRIFT_IN*sp*(1+car.turn)/2;
+}
+function driftEnd(clean){
+  if(!FS.drift)return;
+  FS.drift=0;
+  if(!clean)say('DRIFT LOST','#f64');
+  else if(FS.charge>=DRIFT_MIN)earn(FS.charge,'DRIFT');
+}
+// the car turned sideways, only while it drifts
+function driftImg(){
+  if(!FS.drift)return null;
+  const k='drift'+FS.drift+car.body;
+  return car[k]||(car[k]=carSprite(car,FS.drift*5));
+}
+// the start: gas just before GO (or right at it) = boost, gas held too early = spinning wheels
+function startStep(dt){
+  const gas=keys.ArrowUp||keys.KeyW||tGas;
+  if(state==='count'){
+    // the engine answers at once, so the player sees that the key works before GO
+    if(gas&&!FS.rev)snd(90,260,.3,'sawtooth',.05);
+    FS.rev=!!gas;
+    if(!FS.go&&count-dt<=.5){
+      FS.go=true;
+      if(gas&&FS.early){FS.spin=.9;say('TOO EARLY!','#f64');snd(900,300,.6,'triangle',.06);}
+    }
+    if(FS.go&&!FS.boost&&!FS.spin&&gas&&!FS.early&&FS.goT<START_LATE){
+      FS.boost=1.5;say('PERFECT START!','#fd4');snd(300,1200,.4,'square',.06);
+    }
+    if(FS.go)FS.goT+=dt;
+    // one early press spoils it, so tapping gas all the time does not help
+    if(gas&&!FS.go&&count-dt>.5+START_EARLY)FS.early=true;
+  }
+  if(!FS.go)return;
+  if(FS.boost>0){FS.boost=Math.max(.001,FS.boost-dt);if(gas&&FS.boost>.001&&speed<car.max)speed+=car.max*START_PUSH*dt;}
+  if(FS.spin>0){FS.spin=Math.max(.001,FS.spin-dt);if(FS.spin>.001)speed-=Math.min(speed,car.max/4*car.acc*.6*dt);}
+}
+// slipstream and near miss. Runs after the crash code, so the gaps are final
+function trafficBonus(dt,racing,myZ,sp){
+  FS.inSlip=false;
+  for(const c of cars){
+    const d=gap(myZ,c.z), lat=Math.abs(px-c.o);
+    c.hitT=Math.max(0,(c.hitT||0)-dt); c.missT=Math.max(0,(c.missT||0)-dt);
+    if(racing&&sp>.5&&d>CARLEN&&d<CARLEN*6&&lat<.3)FS.inSlip=true;
+    // I went past this car without touching it
+    if(racing&&c.oldD>0&&c.oldD<1500&&d<=0&&d>-1500&&lat<MISS_DIST&&!c.hitT&&!c.missT&&sp>.6&&speed-c.speed>600){
+      c.missT=5; earn(MISS_NITRO,'CLOSE!');
+    }
+    c.oldD=d;
+  }
+  // fills fast and goes away slowly: there is time to swing out and pass
+  const was=FS.slip;
+  FS.slip=clamp(FS.slip+(FS.inSlip?dt/.5:-dt/1.2),0,1);
+  if(was<.5&&FS.slip>=.5)snd(200,420,.35,'triangle',.07);
+  if(FS.inSlip&&FS.slip>.5)nitro=Math.min(100,nitro+SLIP_NITRO*dt);
+}
+// ---------- crashes: they cost time, but the car never stops ----------
+function crashStep(dt,gas){
+  for(const k of ['safe','rec','kick','hit'])FS[k]=Math.max(0,FS[k]-dt);
+  if(FS.kick&&Math.abs(px)>.75)px-=Math.sign(px)*1.8*dt;          // bounce back towards the road
+  if(FS.rec&&gas&&speed<car.max*.75)speed+=car.max*CRASH_BACK*dt;  // quick recovery
+}
+function hitScenery(){
+  if(FS.safe)return;                    // just crashed: drive through, never get stuck
+  speed=Math.min(speed,Math.max(car.max*CRASH_MIN,speed*CRASH_KEEP));
+  FS.safe=1.4;FS.rec=1.4;FS.kick=.8;FS.hit=.3;
+  driftEnd(false);bump();
+}
+// v = my speed before I hit the rival c from behind
+function hitRival(c,v){
+  FS.hit=.25;
+  pickLane(c,px);                        // it makes room, so nobody is stuck behind it
+  if(v-c.speed<car.max*.15)return;      // only a touch
+  FS.rec=.9;driftEnd(false);
+  if(c.st){c.err=.7;c.wait=4;}          // the rival slides to the side
+}
+// ---------- rivals with character ----------
+// curve = speed lost in curves, err = chance of a mistake
+const STYLE={
+  steady:{curve:.014,err:.1},
+  block: {curve:.018,err:.2},    // moves in front of the player
+  attack:{curve:.016,err:.4},    // swipes at the player when side by side
+  sprint:{curve:.024,err:.3},    // uses nitro on straights
+};
+const STYLES=['steady','block','sprint','attack','steady','sprint','block','attack','sprint'];
+function rivalTarget(c,dt){
+  const cv=findSeg(c.z).curve;
+  if(!c.st)return c.top*(1-Math.abs(cv)*.02);   // cars that are not racing (no style) just drive
+  const s=STYLE[c.st], D=(c.lap-lap)*TL+c.z-pos-PZ;   // D + = this rival is ahead of the player
+  c.think=Math.max(0,(c.think||0)-dt); c.err=Math.max(0,(c.err||0)-dt); c.nit=Math.max(0,(c.nit||0)-dt); c.wait=Math.max(0,(c.wait??3)-dt);
+  // the hard tracks are hard enough by themselves, so a part of tr.diff goes away here
+  let v=c.top*(PACE+SPREAD*c.rank+(1-tr.diff)*EASE)*(1-Math.abs(cv)*s.curve);
+  // gentle catch-up keeps the race close
+  // (far ahead of the player the slow rivals wait more, so a beginner has someone to fight with)
+  v*=D>0?1-lerp(WAIT_SLOW,WAIT_FAST,c.rank)*Math.min(1,D/WAIT_DIST):1+HELP*Math.min(1,-D/HELP_DIST);
+  // a mistake: too wide in a curve, two wheels on the grass
+  if(!c.err&&!c.wait&&Math.abs(cv)>2.5&&Math.random()<s.err*dt){c.err=1;c.wait=5;c.nit=0;}
+  if(c.err){c.base=-Math.sign(cv||c.o)*1.02;v*=.72;if(c.err<=dt)c.base=clamp(c.base,-.7,.7);}
+  else if(c.st==='sprint'){
+    const free=[0,20,40].every(i=>Math.abs(findSeg(c.z+i*SEG).curve)<1);
+    if(free&&!c.nit&&!c.wait){c.nit=1.6;c.wait=7;}
+  }else if(!c.think&&state==='race'){
+    const lat=Math.abs(px-c.o);
+    // one move at a time, never when already close, so there is always a way past
+    if(c.st==='block'&&D>CARLEN*2&&D<CARLEN*8&&speed>c.speed-500&&Math.abs(px)<1){c.base=clamp(px,-.8,.8);c.think=1.8;}
+    if(c.st==='attack'&&Math.abs(D)<CARLEN&&lat<.8&&Math.abs(px)<1){c.base=clamp(px,-.85,.85);c.think=3;c.swipe=.5;}
+  }
+  if(c.swipe>0){c.swipe-=dt;if(c.swipe<=0)c.base=c.o>px?.7:-.7;}   // go back after the swipe
+  return c.nit?v*RIVAL_NITRO:v;
+}
+// rivals do not drive through each other
+function rivalsApart(){
+  for(let i=0;i<cars.length;i++)for(let j=i+1;j<cars.length;j++){
+    let a=cars[i], b=cars[j], d=gap(a.z,b.z);
+    if(d<0){[a,b]=[b,a];d=-d;}          // b is in front
+    const lat=Math.abs(a.o-b.o);
+    if(d>=CARLEN||lat>=CARWID)continue;
+    if((CARWID-lat)*ROAD<CARLEN-d){
+      const p=(CARWID-lat)/2*(a.o>=b.o?1:-1); a.o+=p; b.o-=p;
+      a.base=clamp(a.base+p,-.85,.85); b.base=clamp(b.base-p,-.85,.85);
+    }else{
+      a.z-=CARLEN-d; if(a.z<0){a.z+=TL;a.lap--;}
+      if(a.speed>b.speed){const v=a.speed;a.speed=b.speed*.97;b.speed+=(v-b.speed)*.3;}
+      pickLane(a,b.o);
+    }
+  }
+}
+// the last word: a crash with one car can push me into the next one, then that one makes room
+function playerApart(){
+  const my=(pos+PZ)%TL;
+  for(const c of cars){
+    const d=gap(my,c.z), lat=Math.abs(px-c.o);
+    if(Math.abs(d)>=CARLEN||lat>=CARWID)continue;
+    if((CARWID-lat)*ROAD<CARLEN-Math.abs(d))c.o+=(CARWID-lat)*(c.o>=px?1:-1);
+    else{c.z+=d>=0?CARLEN-d:-CARLEN-d;if(c.z>=TL){c.z-=TL;c.lap++;}if(c.z<0){c.z+=TL;c.lap--;}}
+  }
+}
+// drawn over a rival: blue nitro flames or dust after a mistake
+function rivalFx(c,sc,x,y,clipY){
+  const w=sc*CARW*W/2; if(w<5||y>clipY+2||!(c.nit||c.err))return;
+  const q=Math.max(1,Math.round(w*.12)), f=frame%4<2?q:0;
+  for(const e of [-.25,.25])R(g,c.nit?(f?'#bef':'#39f'):(f?'#ddd':'#ba9'),Math.round(x+e*w-q/2),Math.round(y-w*.18-f),q*(c.err?2:1),q+f);
+}
+function feelDraw(bounce){
+  if(FS.hit)for(let i=0;i<8;i++)         // sparks
+    R(g,i%2?'#fd3':'#fff',W/2+Math.cos(i*2.4+frame)*(12+(.3-FS.hit)*130),VH-18-Math.abs(Math.sin(i*1.7+frame))*(8+(.3-FS.hit)*90)+bounce,2,2);
+  if(FS.slip>.3)for(let i=0;i<10;i++){   // wind lines from the middle to the sides
+    const a=i*.63+.3, q=((frame*5+i*37)%90)/90, d=60+q*110, l=6+q*16;
+    R(g,'#dff',W/2+Math.cos(a)*d*(1+l/200),92+Math.sin(a)*d*.55,Math.abs(Math.cos(a))*l+1,1);
+  }
+  if(FS.drift||FS.spin>.01||(FS.rev&&state==='count'))for(const wx of [-34,26])for(let i=0;i<3;i++)   // tyre smoke
+    R(g,i%2?'#ccc':'#eee',W/2+wx-FS.drift*(i*5+frame%5),VH-8-i*3-frame%3+bounce,9-i*2,6-i);
+}
+// seconds to the nearest car ahead and behind: the player feels the fight even when alone on the screen
+function gapHud(){
+  const me=lap*TL+pos+PZ; let a=1e9,b=1e9;
+  for(const c of cars){const d=c.lap*TL+c.z-me;if(d>0)a=Math.min(a,d);else b=Math.min(b,-d);}
+  const sec=d=>(d/Math.max(speed,3000)).toFixed(1)+' s';
+  if(a<1e9)T('▲ '+sec(a),95,76,18,'#fff');
+  if(b<1e9)T('▼ '+sec(b),95,100,18,b<speed*.5?'#f64':'#8ac');   // red = somebody is close behind
+}
+function feelHud(){
+  if(state==='menu'||state==='finish')return;
+  if(state==='race')gapHud();
+  if(FS.drift)T('DRIFT '+Math.round(FS.charge),480,180,34,FS.charge>=DRIFT_MIN?'#3cf':'#fff');
+  else if(FS.msgT>0)T(FS.msg,480,180,34,FS.msgCol);
+  if(FS.slip>.3)T('SLIPSTREAM',480,220,22,'#dff');
+  if(state==='count'&&count>.5)T(touchUsed?'Touch just before GO!':'Press UP just before GO!',480,270,22,'#fff');
+  if(state==='race'&&time<5)T(touchUsed?'Drift: tap a side twice in a curve':'DOWN + turn in a curve: drift',485,66,18,'#fff');
+}
+
 // ---------- update ----------
 function update(dt){
   frame++;
   if(state==='menu'){car=CARS[sel];speed=3000;px=0;steer=0;pos=(pos+speed*dt)%TL;skyOff+=findSeg(pos).curve*dt*10;return;}
+  startStep(dt);
   if(state==='count'){count-=dt;if(count<=0)state='race';else if(count>.5)return;}
 
-  const racing=state==='race', both=tL&&tR;   // touching both sides at once = nitro
+  const racing=state==='race'||state==='count', both=tL&&tR;   // touching both sides at once = nitro
   const left=racing&&(keys.ArrowLeft||keys.KeyA||(tL&&!both)), right=racing&&(keys.ArrowRight||keys.KeyD||(tR&&!both));
   const gas=racing&&(keys.ArrowUp||keys.KeyW||tGas), brake=!racing||keys.ArrowDown||keys.KeyS;
   const sp=speed/car.max, ps=findSeg(pos+PZ);
   nitroOn=racing&&nitro>0&&!!(keys.Space||keys.ShiftLeft||keys.ShiftRight||both);
-  if(nitroOn)nitro=Math.max(0,nitro-30*dt);
+  if(nitroOn)nitro=Math.max(0,nitro-30*dt/(car.tank||1));   // tank = the upgrade from the garage
   if(pickFx>0)pickFx-=dt;
   if(shake>0)shake-=dt;
 
   steer=left?-1:right?1:0;
-  px+=steer*dt*2*sp*car.turn;
-  px-=dt*2*sp*sp*ps.curve*.22*(tr.theme.slip||1);   // curves push the car to the outside
+  driftStep(dt,steer,brake,sp);
+  px+=steer*dt*(FS.drift?driftTurn(sp,ps.curve):2*sp*car.turn);
+  px-=dt*2*sp*sp*ps.curve*.22*(tr.theme.slip||1)*(FS.drift?DRIFT_GRIP:1);   // curves push the car to the outside
 
   if(nitroOn)speed+=car.max*.5*dt;
-  if(gas)speed+=car.max/4*car.acc*(1-.5*sp)*dt;
-  else if(brake)speed-=car.max*(racing?1:.4)*dt;
+  if(gas)speed+=car.max/4*car.acc*(1-.5*sp)*dt+car.max*SLIP_PULL*FS.slip*dt;
+  else if(brake&&!FS.drift)speed-=car.max*(racing?1:.4)*dt;
   else if(!nitroOn)speed-=car.max/5*dt;
 
+  crashStep(dt,gas);
   if(Math.abs(px)>1){
     if(speed>Math.min(car.max*.6,car.max/4*car.off))speed-=car.max*.8/car.off*dt;
     for(const s of ps.sprites)
-      if(Math.abs(px-s.o)<.13+s.s.w/ROAD*.2){speed=Math.min(speed,car.max/8);pos=(ps.p1.z-PZ+TL)%TL;break;}
+      if(Math.abs(px-s.o)<.13+s.s.w/ROAD*.2){hitScenery();break;}
   }
   px=clamp(px,-2.5,2.5);
-  const top=car.max*(nitroOn?1.5:1);
+  const top=car.max*(nitroOn?1.5:1)*(1+SLIP_TOP*FS.slip);
   if(speed>top)speed=Math.max(top,speed-car.max*.4*dt);   // after nitro the extra speed fades out
   speed=Math.max(0,speed);
   const i0=Math.floor((pos+PZ)/SEG);
@@ -461,7 +997,7 @@ function update(dt){
 
   const myZ=(pos+PZ)%TL;
   for(const c of cars){
-    let target=c.top*(1-Math.abs(findSeg(c.z).curve)*.02);
+    let target=rivalTarget(c,dt);
     // a slower car ahead in my lane: change lane, and hold back while it is close
     for(const o of cars){
       const d=gap(c.z,o.z);
@@ -472,11 +1008,12 @@ function update(dt){
     }
     // the same for me, but the crash code below does the stopping
     const d=gap(c.z,myZ);
-    if(d>0&&d<CARLEN*2.5&&Math.abs(px-c.o)<.4&&speed<c.speed)pickLane(c,px);
-    c.speed+=clamp(target-c.speed,-5000*dt,2200*dt);
-    c.o+=(c.base+Math.sin(time*.4+c.ph)*.12-c.o)*Math.min(1,dt*5);
+    if(d>0&&d<CARLEN*4&&Math.abs(px-c.o)<.4&&speed<c.speed){pickLane(c,px);if(d<CARLEN*1.4)target=Math.min(target,speed);}
+    c.speed+=clamp(target-c.speed,-5000*dt,RIVAL_ACC*dt);
+    c.o+=(c.base+Math.sin(time*.4+c.ph)*.12*Math.min(1,c.speed/7000)-c.o)*Math.min(1,dt*5);
     c.z+=c.speed*dt; if(c.z>=TL){c.z-=TL;c.lap++;}
   }
+  rivalsApart();
   // ---- my car against the rivals: no driving through each other ----
   // (done after everybody moved, so the picture never shows two cars inside each other)
   for(const c of cars){
@@ -486,6 +1023,7 @@ function update(dt){
     const ahead=through||dz>0;
     c.pdz=through?CARLEN:dz;
     if(lat>=CARWID||(!through&&Math.abs(dz)>=CARLEN))continue;
+    c.hitT=.7;
     // how deep the cars are inside each other, sideways and along the road; fix the smaller one
     const penX=(CARWID-lat)*ROAD, penZ=ahead?CARLEN-dz:CARLEN+dz;
     if(penX<penZ&&!through){
@@ -497,10 +1035,11 @@ function update(dt){
       // I hit the rival from behind: I slow down, the rival gets a push
       if(speed>c.speed){
         const v=speed;
-        speed=car.ram?v*.97:c.speed*.9;
+        hitRival(c,v);
+        speed=car.ram?v*.97:Math.max(c.speed*.9,Math.min(v,car.max*CRASH_MIN));
         c.speed=Math.min(c.speed+(v-c.speed)*(car.ram?1:.5),c.top*1.3);
         if(car.ram)c.base=clamp(c.base+(c.o>=px?.6:-.6),-.85,.85);
-        bump();
+        if(v-speed>car.max*.12||car.ram)bump();   // no shaking for a light touch
       }
       c.z+=penZ; if(c.z>=TL){c.z-=TL;c.lap++;}
     }else{
@@ -515,12 +1054,15 @@ function update(dt){
       c.z-=penZ; if(c.z<0){c.z+=TL;c.lap--;}
     }
   }
+  trafficBonus(dt,racing,(pos+PZ)%TL,sp);
+  playerApart();
   if(racing){
     time+=dt; place=getPlace();
     if(lap>=LAPS){
       state='finish';
       const b=best[tsel]; newRec=!b||time<b.time;
       if(newRec){best[tsel]={time,car:car.name};try{localStorage.setItem('racing-records-2',JSON.stringify(best));}catch(e){}}
+      raceDone(b);
     }
   }
 }
@@ -574,12 +1116,14 @@ function render(){
         if(findSeg(c.z)!==s)continue;
         const t=(c.z%SEG)/SEG, sc=lerp(s.p1.sc,s.p2.sc,t);
         drawSprite(c.img,CARW,sc,lerp(s.p1.sx,s.p2.sx,t)+sc*c.o*ROAD*W/2,lerp(s.p1.sy,s.p2.sy,t),s.clip);
+        rivalFx(c,sc,lerp(s.p1.sx,s.p2.sx,t)+sc*c.o*ROAD*W/2,lerp(s.p1.sy,s.p2.sy,t),s.clip);
       }
     }
     if(s===ps&&state!=='menu'){
       const bounce=speed>500&&frame%6<3?1:0;
       const sh=shake>0?(frame%4<2?2:-2):0;   // the car shakes after a hit
-      drawSprite(car.imgs[steer+1],CARW,DEPTH/PZ,W/2+sh,VH-2+bounce,VH+9);
+      drawSprite(driftImg()||car.imgs[steer+1],CARW,DEPTH/PZ,W/2+sh,VH-2+bounce,VH+9);
+      feelDraw(bounce);
       if(nitroOn){   // blue flames at the exhaust pipes
         const f=frame%4<2?1:0, fy=VH-11+bounce;
         for(const ex of car.type==='bolid'?[20]:[12,27]){
@@ -646,9 +1190,11 @@ function hud(){
     T('▼',212,406,24,'#fff'); T('▲',748,406,24,'#fff');
     T('TRACK '+(tsel+1)+'/'+TRACKS.length+': '+tr.name,480,394,24,'#fd4');
     const b=best[tsel];
-    T(tr.desc+'  |  '+(b?'Best '+fmt(b.time)+' ('+b.car+')':'No record yet'),480,418,14,'#8ac');
-    T('◄ ► car     ▲ ▼ track     ENTER start',480,466,20,'#fff');
-    T(touchUsed?'Nitro: touch both sides of the screen. Pick up the blue bottles!':'Nitro: SPACE. Pick up the blue bottles!',480,492,14,'#3cf');
+    if(!trackOpen(tsel))T('LOCKED! Top 3 on '+TRACKS[tsel-1].name+' opens it',480,418,14,'#f66');
+    else T(tr.desc+'  |  '+(b?'Best '+fmt(b.time)+' ('+b.car+')':'No record yet'),480,418,14,'#8ac');
+    T(menuHint(),480,471,20,'#fff');
+    if(Object.keys(best).length)T(nextGoal(),480,494,16,'#3cf');   // new players see the nitro help
+    else T(touchUsed?'Nitro: touch both sides of the screen. Pick up the blue bottles!':'Nitro: SPACE. Pick up the blue bottles!',480,492,14,'#3cf');
   }
   if(state==='count')T(count>.5?Math.ceil(count-.5):'GO!',480,220,120,'#fd4');
   if(state==='race'&&time<5)T(touchUsed?'Steer: left/right side   Nitro: both sides':'Arrows: drive   SPACE: nitro   M: sound',485,40,18,'#fff');
@@ -659,11 +1205,13 @@ function hud(){
     T('Place '+place+' of '+(RIVALS+1),480,240,40,'#fff');
     T('Time '+fmt(time),480,290,40,'#fff');
     if(newRec)T('NEW TRACK RECORD!',480,330,24,'#fd4');
-    T(place===1?'ENTER - next track':'ENTER - try again',480,385,24,'#8ac');
+    T(inCup?'ENTER - cup table':place===1?'ENTER - next track':'ENTER - try again',480,385,24,'#8ac');
     T('ESC - menu',480,418,24,'#8ac');
   }
+  feelHud();
   if(inGame){box(10,10,170,40);T('EXIT [ESC]',95,37,18,'#fd4');}
   minimap();
+  careerHud();
 }
 
 let last=performance.now();

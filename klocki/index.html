@@ -1,0 +1,771 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Klocki</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Courier New",monospace;color:#fff;user-select:none}
+#c{position:absolute;inset:0;width:100%;height:100%;display:block}
+#wet{position:absolute;inset:0;background:rgba(20,70,170,.35);pointer-events:none;display:none}
+#cross{position:absolute;left:50%;top:50%;width:20px;height:20px;margin:-10px 0 0 -10px;pointer-events:none;mix-blend-mode:difference}
+#cross:before,#cross:after{content:"";position:absolute;background:#fff}
+#cross:before{left:9px;top:2px;width:2px;height:16px}
+#cross:after{left:2px;top:9px;width:16px;height:2px}
+#menu{position:absolute;inset:0;background:rgba(8,12,24,.6);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center}
+#menu h1{margin:0;font-size:72px;letter-spacing:8px;color:#ffd94a;text-shadow:4px 4px 0 #7a4a12,8px 8px 0 rgba(0,0,0,.5)}
+#menu p{margin:0;font-size:17px;line-height:1.8;text-shadow:2px 2px #000}
+#menu button{font:bold 26px "Courier New",monospace;color:#fff;background:#3f9a32;border:4px solid #fff;padding:10px 44px;cursor:pointer;box-shadow:4px 4px 0 rgba(0,0,0,.6)}
+#menu button:hover{background:#4fb341}
+#menu button.small{font-size:18px;padding:8px 24px;background:#4a5a78}
+#hud{position:absolute;inset:0;pointer-events:none;display:none}
+#bar{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);display:flex;gap:4px;background:rgba(0,0,0,.45);padding:5px}
+.slot{position:relative;width:48px;height:48px;border:3px solid #556;background:rgba(20,24,36,.6)}
+.slot.on{border-color:#ffd94a}
+.slot canvas{position:absolute;left:6px;top:6px;width:36px;height:36px;image-rendering:pixelated}
+.slot b{position:absolute;right:2px;bottom:0;font-size:15px;text-shadow:1px 1px #000,-1px -1px #000}
+#name{position:absolute;left:0;right:0;bottom:84px;text-align:center;font-size:18px;text-shadow:2px 2px #000}
+#msg{position:absolute;left:0;right:0;top:18%;text-align:center;font-size:24px;text-shadow:2px 2px #000}
+#dig{position:absolute;left:50%;top:calc(50% + 22px);width:60px;height:6px;margin-left:-30px;background:rgba(0,0,0,.6);display:none}
+#dig i{display:block;height:100%;width:0;background:#ffd94a}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="wet"></div>
+<div id="cross"></div>
+<div id="hud">
+  <div id="dig"><i></i></div>
+  <div id="msg"></div>
+  <div id="name"></div>
+  <div id="bar"></div>
+</div>
+<div id="menu">
+  <h1 id="title"></h1>
+  <p id="info">Building the world...</p>
+  <button id="play" style="display:none">PLAY</button>
+  <button id="newS" class="small" style="display:none">NEW SURVIVAL WORLD</button>
+  <button id="newB" class="small" style="display:none">NEW BUILDING WORLD</button>
+  <p id="help">WASD - walk &nbsp; MOUSE - look &nbsp; SPACE - jump &nbsp; SHIFT - run<br>LEFT BUTTON - dig &nbsp; RIGHT BUTTON - build &nbsp; 1-9 or WHEEL - choose &nbsp; ESC - pause</p>
+</div>
+<script>
+'use strict';
+const TITLE='KLOCKI';
+// The world is one island: WX x WZ columns, WY blocks high, cut into chunks of CS x CS columns.
+const WX=256,WZ=256,WY=64,CS=16,SEA=22,NCX=WX/CS,NCZ=WZ/CS;
+const AIR=0,GRASS=1,DIRT=2,STONE=3,WOOD=4,LEAVES=5,SAND=6,GLASS=7,BRICK=8,PLANKS=9,WATER=10,CORE=11;
+const HW=.3,PH=1.8,EYE=1.62,FOV=70*Math.PI/180;
+const FOG0=90,FOG1=165;
+const DAYPART=.65;                 // the sun is up for this part of the day
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const sm=(a,b,x)=>{x=clamp((x-a)/(b-a),0,1);return x*x*(3-2*x);};
+const mix3=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t];
+function rng(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+document.getElementById('title').textContent=TITLE;
+
+// ---------- hooks ----------
+// A new feature adds its own function to a list here, so the main code stays short.
+// update(dt): every frame in play.   draw(S): solid things, S = sky state.   hud(): after the bar was redrawn.
+// reset(): a new or loaded world starts.   broke(x,y,z,b): the player dug out block b.
+// use(hit): right button, hit(hit): left button goes down, key(code): a key goes down. These three stop at the first "true".
+const hooks={update:[],draw:[],hud:[],reset:[],broke:[],use:[],hit:[],key:[]};
+const run=(name,...a)=>{for(const f of hooks[name])if(f(...a)===true)return true;return false;};
+// What goes into the save besides the world: name:{get(),set(v)}. set gets undefined in a new world or an old save.
+const saveParts={};
+
+// ---------- textures (16x16 pixel art, drawn in code, no image files) ----------
+const TS=16,tiles=[];
+const hx=s=>[parseInt(s.slice(1,3),16),parseInt(s.slice(3,5),16),parseInt(s.slice(5,7),16)];
+function tile(draw){
+  const d=new Uint8ClampedArray(TS*TS*4),r=rng(977+tiles.length*131);
+  const px=(x,y,c,a)=>{const i=((y&15)*TS+(x&15))*4;d[i]=c[0];d[i+1]=c[1];d[i+2]=c[2];d[i+3]=a===undefined?255:a;};
+  draw(px,r,p=>p[r()*p.length|0]);
+  tiles.push(d);return tiles.length-1;
+}
+const fill=(px,pk,p)=>{for(let y=0;y<TS;y++)for(let x=0;x<TS;x++)px(x,y,pk(p));};
+const P_DIRT=['#8b5a33','#7d4f2c','#96643b','#6f4526'].map(hx);
+const P_GRASS=['#58b13c','#4fa436','#63bd45','#479631'].map(hx);
+const P_STONE=['#8e9197','#84878d','#989ba1'].map(hx);
+const P_BARK=['#6d4a2a','#644326','#775230','#5a3b21'].map(hx);
+const P_LEAF=['#3d8f2f','#357f29','#479d36','#2f7325'].map(hx);
+const P_SAND=['#e6d591','#decb85','#eedd9c'].map(hx);
+const P_BRICK=['#b5523c','#a94a35','#c05c45','#9e4230'].map(hx);
+const P_PLANK=['#c99c5c','#bf9152','#d2a767'].map(hx);
+const P_WATER=['#2f6fd8','#2a66cc','#3678e0'].map(hx);
+const P_CORE=['#2c2c36','#383844','#22222a','#44384c'].map(hx);
+const dirtFn=(px,r,pk)=>{fill(px,pk,P_DIRT);for(let i=0;i<5;i++)px(r()*16|0,r()*16|0,hx('#ab7b4e'));};
+const T_DIRT=tile(dirtFn);
+const T_GRASS=tile((px,r,pk)=>{fill(px,pk,P_GRASS);for(let i=0;i<7;i++)px(r()*16|0,r()*16|0,hx('#84d65e'));});
+const T_GRASS_S=tile((px,r,pk)=>{dirtFn(px,r,pk);for(let x=0;x<16;x++){const d=3+(r()<.4)+(r()<.15);for(let y=0;y<d;y++)px(x,y,y===d-1?hx('#3f8a2c'):pk(P_GRASS));}});
+const T_STONE=tile((px,r,pk)=>{fill(px,pk,P_STONE);for(let i=0;i<4;i++){let x=r()*16|0,y=r()*16|0;for(let j=0;j<5;j++){px(x,y,hx('#6a6e75'));px(x,y+1,hx('#a6a9af'));r()<.6?x++:y++;}}});
+const T_WOOD_S=tile((px,r,pk)=>{for(let x=0;x<16;x++){const c=pk(P_BARK);for(let y=0;y<16;y++)px(x,y,r()<.18?pk(P_BARK):c);}for(let i=0;i<3;i++){const x=r()*16|0,y=r()*16|0;px(x,y,hx('#3f2915'));px(x,y+1,hx('#3f2915'));}});
+const T_WOOD_T=tile(px=>{for(let y=0;y<16;y++)for(let x=0;x<16;x++){const d=Math.max(Math.abs(x-7.5),Math.abs(y-7.5))|0;px(x,y,d>=7?hx('#5a3b21'):d===0?hx('#8f6a3a'):d%2?hx('#c8a062'):hx('#aa8149'));}});
+// see-through pixels keep a leaf colour, so far-away (blended) leaves do not turn dark
+const T_LEAF=tile((px,r,pk)=>{for(let y=0;y<16;y++)for(let x=0;x<16;x++){const q=r();if(q<.17)px(x,y,hx('#357f29'),0);else px(x,y,q>.93?hx('#62bb49'):pk(P_LEAF));}});
+const T_SAND=tile((px,r,pk)=>{fill(px,pk,P_SAND);for(let i=0;i<10;i++)px(r()*16|0,r()*16|0,hx('#cdb96f'));});
+const T_GLASS=tile(px=>{const g=hx('#cdeeff');for(let y=0;y<16;y++)for(let x=0;x<16;x++){const e=x===0||y===0||x===15||y===15;px(x,y,e?hx('#e8f8ff'):g,e?255:0);}[[3,5],[4,4],[5,3],[9,12],[10,11],[11,10],[12,9],[11,12],[12,11]].forEach(p=>px(p[0],p[1],[255,255,255]));});
+const T_BRICK=tile((px,r,pk)=>{const cols={};for(let y=0;y<16;y++)for(let x=0;x<16;x++){const row=y>>2,o=row&1?4:0,key=row*2+(((x+o)&15)>>3);if((y&3)===3||((x+o)&7)===7)px(x,y,hx('#d2c9b8'));else{cols[key]=cols[key]||pk(P_BRICK);px(x,y,r()<.12?pk(P_BRICK):cols[key]);}}});
+const T_PLANK=tile((px,r,pk)=>{for(let b=0;b<4;b++){const c=pk(P_PLANK),j=(b*5+3)&15;for(let y=0;y<4;y++)for(let x=0;x<16;x++){const Y=b*4+y;if(y===3)px(x,Y,hx('#8c6636'));else if(x===j)px(x,Y,hx('#9a7340'));else px(x,Y,r()<.14?hx('#b3884c'):c);}px(j+1,b*4+1,hx('#6e4f28'));px(j-1,b*4+1,hx('#6e4f28'));}});
+const T_WATER=tile((px,r,pk)=>{for(let y=0;y<16;y++)for(let x=0;x<16;x++)px(x,y,pk(P_WATER),188);for(let i=0;i<4;i++){const x=r()*16|0,y=r()*16|0;px(x,y,hx('#6aa4f2'),188);px(x+1,y,hx('#6aa4f2'),188);}});
+const T_WATER_F=tile(px=>{for(let y=0;y<16;y++)for(let x=0;x<16;x++)px(x,y,hx('#2f6fd8'),188);});
+const T_CORE=tile((px,r,pk)=>fill(px,pk,P_CORE));
+
+// ---------- blocks ----------  t = tiles for [top, side, bottom], kind: 0 solid look, 1 with holes, 2 water
+const BL=[null,
+  {n:'Grass',t:[T_GRASS,T_GRASS_S,T_DIRT]},
+  {n:'Dirt',t:[T_DIRT,T_DIRT,T_DIRT]},
+  {n:'Stone',t:[T_STONE,T_STONE,T_STONE]},
+  {n:'Wood',t:[T_WOOD_T,T_WOOD_S,T_WOOD_T]},
+  {n:'Leaves',t:[T_LEAF,T_LEAF,T_LEAF],kind:1},
+  {n:'Sand',t:[T_SAND,T_SAND,T_SAND]},
+  {n:'Glass',t:[T_GLASS,T_GLASS,T_GLASS],kind:1},
+  {n:'Brick',t:[T_BRICK,T_BRICK,T_BRICK]},
+  {n:'Planks',t:[T_PLANK,T_PLANK,T_PLANK]},
+  {n:'Water',t:[T_WATER,T_WATER,T_WATER],kind:2},
+  {n:'Core',t:[T_CORE,T_CORE,T_CORE]},
+];
+const OPAQUE=new Uint8Array(16),SOLID=new Uint8Array(16),KIND=new Uint8Array(16);
+for(let i=1;i<BL.length;i++){KIND[i]=BL[i].kind||0;OPAQUE[i]=KIND[i]?0:1;SOLID[i]=i===WATER?0:1;}
+
+// ---------- WebGL ----------
+const cv=document.getElementById('c');
+const gl=cv.getContext('webgl2',{antialias:false,alpha:false,powerPreference:'high-performance'});
+if(!gl){document.getElementById('info').textContent='Sorry, this game needs WebGL2.';throw new Error('WebGL2 not available');}
+function mkProg(vs,fs){
+  const p=gl.createProgram();
+  for(const [t,s] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){
+    const sh=gl.createShader(t);gl.shaderSource(sh,s);gl.compileShader(sh);
+    if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(sh));
+    gl.attachShader(p,sh);
+  }
+  gl.linkProgram(p);
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
+  const u={},n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);
+  for(let i=0;i<n;i++){const nm=gl.getActiveUniform(p,i).name;u[nm]=gl.getUniformLocation(p,nm);}
+  return {p,u};
+}
+// Blocks. One vertex is 8 bytes: x,y,z inside the chunk, corner, then tile, shade, sky light, "lower me" flag.
+const blk=mkProg(`#version 300 es
+layout(location=0) in vec4 aPos;
+layout(location=1) in vec4 aDat;
+uniform mat4 uMVP;uniform vec3 uOff,uScale,uCam;
+out vec3 vUV;out float vShade,vSky,vDist;
+void main(){
+  vec3 p=aPos.xyz*uScale+uOff;
+  if(aDat.w>.5)p.y-=.125;
+  int c=int(aPos.w);
+  vUV=vec3(float(c&1),float(c>>1),aDat.x);
+  vShade=aDat.y/255.;vSky=aDat.z/255.;
+  vDist=distance(p,uCam);
+  gl_Position=uMVP*vec4(p,1.);
+}`,`#version 300 es
+precision highp float;precision highp sampler2DArray;
+in vec3 vUV;in float vShade,vSky,vDist;
+uniform sampler2DArray uTex;uniform vec3 uLight,uFog;uniform vec2 uFogR;
+out vec4 o;
+void main(){
+  vec4 t=texture(uTex,vUV);
+  if(t.a<.4)discard;
+  vec3 l=max(vSky*uLight,vec3(.13,.13,.17))*vShade;
+  float f=clamp((vDist-uFogR.x)/(uFogR.y-uFogR.x),0.,1.);
+  o=vec4(mix(t.rgb*l,uFog,f),t.a);
+}`);
+// Sky: one big triangle. Colours, square sun and moon, stars and clouds are all worked out per pixel.
+const sky=mkProg(`#version 300 es
+out vec2 vP;
+void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2))*2.-1.;vP=p;gl_Position=vec4(p,0.,1.);}`,`#version 300 es
+precision highp float;
+in vec2 vP;out vec4 o;
+uniform vec3 uR,uU,uF,uSun,uZen,uHor,uCam,uCloud;
+uniform float uNight,uTime;
+float h2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y);}
+void main(){
+  vec3 d=normalize(uF+vP.x*uR+vP.y*uU);
+  vec3 c=mix(uHor,uZen,smoothstep(0.,.6,d.y));
+  if(uNight>0.&&d.y>0.){
+    vec3 g=floor(d*260.);
+    float h=fract(sin(dot(g,vec3(12.9898,78.233,37.719)))*43758.5453);
+    if(h>.998)c+=uNight*smoothstep(0.,.15,d.y)*(.5+.5*fract(h*7919.))*vec3(.9,.95,1.);
+  }
+  vec3 a=normalize(cross(uSun,vec3(0.,0.,1.))),b=cross(uSun,a);
+  float ds=dot(d,uSun);vec2 q=vec2(dot(d,a),dot(d,b));
+  float m=max(abs(q.x),abs(q.y));
+  if(ds>0.){
+    c+=vec3(1.,.8,.5)*pow(ds,40.)*.35;
+    if(m<.055)c=vec3(1.,.95,.6);
+  }else if(m<.045){
+    vec2 cell=floor((q/.045*.5+.5)*6.);
+    c=mix(vec3(.9,.92,1.),vec3(.68,.72,.85),step(.72,h2(cell)));
+  }
+  if(d.y>.03){
+    vec2 p=uCam.xz+d.xz*((110.-uCam.y)/d.y);p.x+=uTime*1.6;
+    vec2 cell=floor(p/9.);
+    float n=vn(cell*.16)*.65+vn(cell*.41+7.)*.35;
+    c=mix(c,uCloud,step(.6,n)*smoothstep(.03,.22,d.y)*.9);
+  }
+  o=vec4(c,1.);
+}`);
+const emptyVao=gl.createVertexArray();
+// all tiles go into one texture array (one layer per tile), so tiles never bleed into each other
+const tex=gl.createTexture();
+{
+  const all=new Uint8Array(tiles.length*TS*TS*4);tiles.forEach((t,i)=>all.set(t,i*TS*TS*4));
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY,tex);
+  gl.texImage3D(gl.TEXTURE_2D_ARRAY,0,gl.RGBA,TS,TS,tiles.length,0,gl.RGBA,gl.UNSIGNED_BYTE,all);
+  gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_MIN_FILTER,gl.NEAREST_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+}
+function byteVao(){
+  const vao=gl.createVertexArray(),vbo=gl.createBuffer();
+  gl.bindVertexArray(vao);gl.bindBuffer(gl.ARRAY_BUFFER,vbo);
+  gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,4,gl.UNSIGNED_BYTE,false,8,0);
+  gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,4,gl.UNSIGNED_BYTE,false,8,4);
+  return {vao,vbo};
+}
+
+// ---------- world ----------
+const world=new Uint8Array(WX*WZ*WY);        // index = (z*WX+x)*WY+y
+const topY=new Int16Array(WX*WZ);            // highest block that stops light, per column
+let seed=1;
+const get=(x,y,z)=>y<0?CORE:y>=WY?AIR:(x<0||z<0||x>=WX||z>=WZ)?(y<=SEA?WATER:AIR):world[(z*WX+x)*WY+y];
+function makeNoise(r){
+  const p=new Uint8Array(512),a=[];
+  for(let i=0;i<256;i++)a[i]=i;
+  for(let i=255;i>0;i--){const j=r()*(i+1)|0,t=a[i];a[i]=a[j];a[j]=t;}
+  for(let i=0;i<512;i++)p[i]=a[i&255];
+  const fade=t=>t*t*t*(t*(t*6-15)+10),lerp=(a,b,t)=>a+t*(b-a);
+  const grad=(h,x,y,z)=>{h&=15;const u=h<8?x:y,v=h<4?y:h===12||h===14?x:z;return((h&1)?-u:u)+((h&2)?-v:v);};
+  return function(x,y,z){
+    const X=Math.floor(x),Y=Math.floor(y),Z=Math.floor(z);
+    x-=X;y-=Y;z-=Z;
+    const xi=X&255,yi=Y&255,zi=Z&255,u=fade(x),v=fade(y),w=fade(z);
+    const A=p[xi]+yi,AA=p[A]+zi,AB=p[A+1]+zi,B=p[xi+1]+yi,BA=p[B]+zi,BB=p[B+1]+zi;
+    return lerp(lerp(lerp(grad(p[AA],x,y,z),grad(p[BA],x-1,y,z),u),lerp(grad(p[AB],x,y-1,z),grad(p[BB],x-1,y-1,z),u),v),
+                lerp(lerp(grad(p[AA+1],x,y,z-1),grad(p[BA+1],x-1,y,z-1),u),lerp(grad(p[AB+1],x,y-1,z-1),grad(p[BB+1],x-1,y-1,z-1),u),v),w);
+  };
+}
+// The same seed always gives the same world. Saved games keep only the changed blocks,
+// so if this function changes, old saves no longer fit (then change the save key).
+function generate(){
+  const r=rng(seed),n1=makeNoise(r),n2=makeNoise(r),n3=makeNoise(r);
+  const hmap=new Uint8Array(WX*WZ),CT=.02;
+  world.fill(AIR);
+  for(let z=0;z<WZ;z++)for(let x=0;x<WX;x++){
+    const dx=(x-WX/2)/(WX/2),dz=(z-WZ/2)/(WZ/2);
+    const d=Math.sqrt(dx*dx+dz*dz)+n2(x*.016,z*.016,3.5)*.25;
+    const land=1-sm(.6,.95,d);                                     // 1 on the island, 0 far out at sea
+    const e=n1(x*.011,z*.011,.5)*.55+n1(x*.024,z*.024,7.5)*.28+n1(x*.05,z*.05,13.5)*.14+n1(x*.1,z*.1,21.5)*.07;
+    const m=sm(0,.4,n2(x*.007+40,z*.007,9.5));                     // where the hills are
+    const rid=Math.max(0,1-Math.abs(n3(x*.017,z*.017,5.5))*2.2);   // ridge lines
+    let h=SEA+3+e*13+m*m*(10+18*rid);
+    h=(SEA-9+e*4)*(1-land)+h*land;
+    h=clamp(Math.round(h),2,WY-10);
+    hmap[z*WX+x]=h;
+    const base=(z*WX+x)*WY,sandy=h<=SEA+1,rocky=h>SEA+24+n1(x*.09,z*.09,31.5)*4;
+    world[base]=CORE;
+    for(let y=1;y<=h;y++){
+      let b=STONE;
+      if(sandy){if(y>h-3)b=SAND;}
+      else if(!rocky){if(y===h)b=GRASS;else if(y>h-4)b=DIRT;}
+      if(y>1&&(!sandy||y<h-5)){                                    // caves: tunnels and a few big rooms
+        const a=n1(x*.05,y*.08,z*.05);
+        if(a*a<CT){const c=n2(x*.05+31.7,y*.08+11.3,z*.05+73.1);if(a*a+c*c<CT)b=AIR;}
+        if(b&&y<h-6&&n3(x*.035,y*.06+50,z*.035)>.5)b=AIR;
+      }
+      world[base+y]=b;
+    }
+    for(let y=h+1;y<=SEA;y++)world[base+y]=WATER;
+  }
+  // trees
+  const hash=(x,z,s)=>{let n=Math.imul(x,374761393)+Math.imul(z,668265263)+Math.imul(seed+s,1442695041)|0;n=Math.imul(n^(n>>>13),1274126177);return((n^(n>>>16))>>>0)/4294967296;};
+  const mark=new Uint8Array(WX*WZ);
+  const leaf=(x,y,z)=>{if(x<0||z<0||x>=WX||z>=WZ||y>=WY)return;const i=(z*WX+x)*WY+y;if(world[i]===AIR)world[i]=LEAVES;};
+  for(let z=3;z<WZ-3;z++)for(let x=3;x<WX-3;x++){
+    const h=hmap[z*WX+x],base=(z*WX+x)*WY;
+    if(world[base+h]!==GRASS)continue;
+    const forest=n2(x*.012+200,z*.012,17.5);
+    if(hash(x,z,1)>(forest>.05?.035:.004))continue;
+    let near=false;
+    for(let j=-2;j<=2&&!near;j++)for(let i=-2;i<=2;i++)if(mark[(z+j)*WX+x+i]){near=true;break;}
+    if(near)continue;
+    mark[z*WX+x]=1;
+    const k=hash(x,z,2),tall=hash(x,z,3)<(h>SEA+12?.7:.12);
+    const top=h+(tall?7+(k*3|0):5+(k*2|0));
+    if(tall){
+      const R=[0,1,1,2,1,2];
+      for(let i=0;i<R.length;i++){const q=R[i];for(let j=-q;j<=q;j++)for(let l=-q;l<=q;l++)if(Math.abs(j)+Math.abs(l)<=q)leaf(x+l,top+1-i,z+j);}
+    }else{
+      for(let i=0;i<4;i++){
+        const q=i<2?1:2,y=top+1-i;
+        for(let j=-q;j<=q;j++)for(let l=-q;l<=q;l++){
+          if(i===0&&Math.abs(j)+Math.abs(l)>1)continue;
+          if(q===2&&Math.abs(j)===2&&Math.abs(l)===2&&hash(x+l,z+j,y)<.6)continue;
+          leaf(x+l,y,z+j);
+        }
+      }
+    }
+    for(let y=h+1;y<=top;y++)world[base+y]=WOOD;
+  }
+}
+function colTop(x,z){const b=(z*WX+x)*WY;let y=WY-1;while(y>0&&!OPAQUE[world[b+y]])y--;topY[z*WX+x]=y;}
+
+// ---------- chunk meshes ----------
+// each face: direction, shade, then 4 corners (bottom-left, bottom-right, top-right, top-left seen from outside)
+const FACES=[
+  [ 1,0,0,178,[1,0,1, 1,0,0, 1,1,0, 1,1,1]],
+  [-1,0,0,178,[0,0,0, 0,0,1, 0,1,1, 0,1,0]],
+  [0, 1,0,255,[0,1,1, 1,1,1, 1,1,0, 0,1,0]],
+  [0,-1,0,128,[0,0,0, 1,0,0, 1,0,1, 0,0,1]],
+  [0,0, 1,216,[0,0,1, 1,0,1, 1,1,1, 0,1,1]],
+  [0,0,-1,216,[1,0,0, 0,0,0, 0,1,0, 1,1,0]],
+];
+const CORN=[2,3,1,0],ORDER=[0,1,2,0,2,3];
+const chunks=[];
+for(let cz=0;cz<NCZ;cz++)for(let cx=0;cx<NCX;cx++)chunks.push({cx,cz,vao:null,vbo:null,n:[0,0,0],d:0});
+const mb=[new Uint8Array(1<<17),new Uint8Array(1<<15),new Uint8Array(1<<14)],ml=[0,0,0];
+// How much sky a spot sees: counts the nearby columns that are open above it. Caves and rooms get dark.
+function skyAt(x,y,z){
+  let open=0;
+  for(let j=-2;j<=2;j++){const zz=z+j;for(let i=-2;i<=2;i++){const xx=x+i;if(xx<0||zz<0||xx>=WX||zz>=WZ||topY[zz*WX+xx]<y)open++;}}
+  return Math.round(255*(.3+.7*Math.min(1,open/12.5)));
+}
+function meshChunk(c){
+  ml[0]=ml[1]=ml[2]=0;
+  const bx=c.cx*CS,bz=c.cz*CS;
+  for(let lz=0;lz<CS;lz++)for(let lx=0;lx<CS;lx++){
+    const x=bx+lx,z=bz+lz,base=(z*WX+x)*WY;
+    for(let y=0;y<WY;y++){
+      const b=world[base+y];if(!b)continue;
+      const k=KIND[b],tl=BL[b].t,low=b===WATER&&get(x,y+1,z)!==WATER;
+      for(let f=0;f<6;f++){
+        const F=FACES[f],ax=x+F[0],ay=y+F[1],az=z+F[2],n=get(ax,ay,az);
+        if(OPAQUE[n]||n===b)continue;
+        if(ml[k]+48>mb[k].length){const nb=new Uint8Array(mb[k].length*2);nb.set(mb[k]);mb[k]=nb;}
+        const a=mb[k],C=F[4],t=f===2?tl[0]:f===3?tl[2]:tl[1],sk=skyAt(ax,ay,az);
+        let o=ml[k];
+        for(let i=0;i<6;i++){
+          const v=ORDER[i],q=v*3;
+          a[o]=lx+C[q];a[o+1]=y+C[q+1];a[o+2]=lz+C[q+2];a[o+3]=CORN[v];
+          a[o+4]=t;a[o+5]=F[3];a[o+6]=sk;a[o+7]=low&&C[q+1]?1:0;o+=8;
+        }
+        ml[k]=o;
+      }
+    }
+  }
+  if(!c.vao)Object.assign(c,byteVao());
+  gl.bindBuffer(gl.ARRAY_BUFFER,c.vbo);
+  gl.bufferData(gl.ARRAY_BUFFER,ml[0]+ml[1]+ml[2],gl.DYNAMIC_DRAW);
+  let o=0;
+  for(let k=0;k<3;k++){if(ml[k])gl.bufferSubData(gl.ARRAY_BUFFER,o,mb[k],0,ml[k]);c.n[k]=ml[k]/8;o+=ml[k];}
+}
+// flat sea around the island, so the world does not end with a hole
+const ocean=byteVao();
+{
+  const v=[],C=FACES[2][4];
+  for(const i of ORDER)v.push(C[i*3],1,C[i*3+2],CORN[i],T_WATER_F,255,255,1);
+  gl.bufferData(gl.ARRAY_BUFFER,new Uint8Array(v),gl.STATIC_DRAW);
+}
+const FAR=1500,OCEAN=[[-FAR,-FAR,FAR,WZ+2*FAR],[WX,-FAR,FAR,WZ+2*FAR],[0,-FAR,WX,FAR],[0,WZ,WX,FAR]];
+
+// ---------- changing the world ----------
+const changes=new Map();                     // world index -> block, only what differs from generate()
+function meshAround(x,z){                    // skyAt looks 2 columns away and faces 1 more, so the next chunks can change too
+  const a=clamp((x-3)>>4,0,NCX-1),b=clamp((x+3)>>4,0,NCX-1),c=clamp((z-3)>>4,0,NCZ-1),d=clamp((z+3)>>4,0,NCZ-1);
+  for(let j=c;j<=d;j++)for(let i=a;i<=b;i++)meshChunk(chunks[j*NCX+i]);
+}
+function setBlock(x,y,z,b){
+  if(x<0||z<0||x>=WX||z>=WZ||y<1||y>=WY)return false;
+  const i=(z*WX+x)*WY+y;
+  world[i]=b;changes.set(i,b);colTop(x,z);meshAround(x,z);
+  return true;
+}
+// the first block the ray meets (water does not count), with the side it came in through; null = nothing in reach
+function castBlock(ox,oy,oz,dx,dy,dz,reach){
+  let x=Math.floor(ox),y=Math.floor(oy),z=Math.floor(oz),nx=0,ny=0,nz=0,t=0;
+  const sx=dx>0?1:-1,sy=dy>0?1:-1,sz=dz>0?1:-1,ix=Math.abs(1/dx),iy=Math.abs(1/dy),iz=Math.abs(1/dz);
+  let tx=(dx>0?x+1-ox:ox-x)*ix,ty=(dy>0?y+1-oy:oy-y)*iy,tz=(dz>0?z+1-oz:oz-z)*iz;
+  while(t<=reach){
+    const b=get(x,y,z);
+    if(SOLID[b])return {x,y,z,b,nx,ny,nz,t};
+    if(tx<ty&&tx<tz){t=tx;tx+=ix;x+=sx;nx=-sx;ny=nz=0;}
+    else if(ty<tz){t=ty;ty+=iy;y+=sy;ny=-sy;nx=nz=0;}
+    else{t=tz;tz+=iz;z+=sz;nz=-sz;nx=ny=0;}
+  }
+  return null;
+}
+
+// ---------- things the player carries ----------
+// Slots 0-8 are the bar, 9-35 the bag. A slot is null or {id,n}. Ids below 64 are blocks, from 64 on other items.
+let mode='survival';                         // 'survival' or 'build' (no limits, no danger)
+let inv=new Array(36).fill(null),cur=0;
+const STACK=99;
+const ITEMS={};                              // id:{n:name,icon:canvas} for items that are not blocks
+const itemName=id=>id<64?BL[id].n:ITEMS[id].n;
+function give(id,n=1){                       // returns how many did not fit
+  for(const s of inv)if(s&&s.id===id&&s.n<STACK){const k=Math.min(n,STACK-s.n);s.n+=k;n-=k;if(!n)break;}
+  for(let i=0;i<inv.length&&n>0;i++)if(!inv[i]){const k=Math.min(n,STACK);inv[i]={id,n:k};n-=k;}
+  barDirty=true;return n;
+}
+const countItem=id=>inv.reduce((a,s)=>a+(s&&s.id===id?s.n:0),0);
+function takeItem(id,n=1){                   // all or nothing
+  if(countItem(id)<n)return false;
+  for(let i=inv.length-1;i>=0&&n>0;i--){const s=inv[i];if(s&&s.id===id){const k=Math.min(n,s.n);s.n-=k;n-=k;if(!s.n)inv[i]=null;}}
+  barDirty=true;return true;
+}
+function useOne(i){const s=inv[i];if(s&&mode!=='build'){s.n--;if(!s.n)inv[i]=null;barDirty=true;}}
+
+// ---------- digging and building ----------
+const REACH=5;
+const HARD=[0,.6,.5,1.6,1.1,.2,.5,.3,1.6,1,0,Infinity];   // seconds to dig out each block with bare hands
+let breakTime=b=>HARD[b]===undefined?1:HARD[b];
+let dropOf=b=>b===GRASS?DIRT:b===GLASS?0:b;               // what I get, 0 = nothing
+let mouseL=false,mouseR=false,digT=0,digAt=null,useT=0,target=null;
+const lookDir=()=>{const c=Math.cos(P.pitch);return [Math.sin(P.yaw)*c,Math.sin(P.pitch),-Math.cos(P.yaw)*c];};
+const aimBlock=()=>castBlock(P.x,P.y+EYE,P.z,...lookDir(),REACH);
+function digOut(h){
+  const b=h.b;
+  if(b===CORE)return;
+  setBlock(h.x,h.y,h.z,AIR);
+  if(mode!=='build'){const d=dropOf(b);if(d&&give(d))say('Your bag is full');}
+  run('broke',h.x,h.y,h.z,b);
+}
+function useAt(h){
+  if(run('use',h))return;
+  const s=inv[cur];
+  if(!h||!s||s.id>=64)return;
+  const x=h.x+h.nx,y=h.y+h.ny,z=h.z+h.nz,b=get(x,y,z);
+  if((b!==AIR&&b!==WATER)||y>=WY-1)return;
+  if(SOLID[s.id]&&x+1>P.x-HW&&x<P.x+HW&&z+1>P.z-HW&&z<P.z+HW&&y+1>P.y&&y<P.y+PH)return;   // not into myself
+  if(setBlock(x,y,z,s.id))useOne(cur);
+}
+function handUpdate(dt){
+  const h=target=aimBlock();
+  if(mouseL&&h){
+    if(!digAt||digAt.x!==h.x||digAt.y!==h.y||digAt.z!==h.z){digT=0;digAt=h;}
+    digT+=dt;
+    if(digT>=(mode==='build'?.18:breakTime(h.b))){digOut(h);digT=0;digAt=null;}
+  }else{digT=0;digAt=null;}
+  useT-=dt;
+  if(mouseR&&useT<=0){useT=.22;useAt(h);}
+}
+
+// ---------- player ----------
+const P={x:0,y:0,z:0,vx:0,vy:0,vz:0,yaw:0,pitch:0,ground:false,wall:false};
+let keys={},playing=false,ready=false,clock=0,dayT=.1;
+const DAYLEN=600;                            // seconds in one day and night
+const isNight=()=>dayT>DAYPART+.02&&dayT<.98;
+function hits(x,y,z){
+  const x0=Math.floor(x-HW),x1=Math.floor(x+HW),y0=Math.floor(y),y1=Math.floor(y+PH),z0=Math.floor(z-HW),z1=Math.floor(z+HW);
+  for(let yy=y0;yy<=y1;yy++)for(let zz=z0;zz<=z1;zz++)for(let xx=x0;xx<=x1;xx++)if(SOLID[get(xx,yy,zz)])return true;
+  return false;
+}
+function findSpawn(){
+  for(let r=0;r<120;r++)for(let i=0,n=Math.max(1,r*6);i<n;i++){
+    const a=i/n*6.2832,x=WX/2+Math.cos(a)*r|0,z=WZ/2+Math.sin(a)*r|0;
+    let y=WY-1;while(y>0&&!get(x,y,z))y--;
+    const b=get(x,y,z);
+    if(y>SEA&&(b===GRASS||b===SAND||b===STONE))return [x+.5,y+1,z+.5];
+  }
+  return [WX/2+.5,WY,WZ/2+.5];
+}
+function step(dt){
+  const f=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0),s=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0);
+  const wet=get(Math.floor(P.x),Math.floor(P.y+.5),Math.floor(P.z))===WATER;
+  let sp=keys.ShiftLeft||keys.ShiftRight?6.5:4.3;if(wet)sp*=.55;
+  const len=Math.hypot(f,s)||1,sy=Math.sin(P.yaw),cy=Math.cos(P.yaw);
+  const k=Math.min(1,dt*(P.ground||wet?14:5));
+  P.vx+=((f*sy+s*cy)/len*sp-P.vx)*k;P.vz+=((-f*cy+s*sy)/len*sp-P.vz)*k;
+  if(wet){
+    P.vy-=7*dt;if(keys.Space)P.vy+=24*dt;
+    P.vy-=P.vy*3*dt;
+    if(keys.Space&&P.wall&&P.vy<6.5)P.vy=6.5;           // hop out of the water onto the shore
+  }else P.vy=Math.max(-50,P.vy-27*dt);
+  if(keys.Space&&P.ground)P.vy=8.4;
+  P.wall=false;P.ground=false;
+  let n=P.x+P.vx*dt;
+  if(hits(n,P.y,P.z)){n=P.vx>0?Math.floor(n+HW)-HW-1e-4:Math.floor(n-HW)+1+HW+1e-4;P.vx=0;P.wall=true;}
+  P.x=clamp(n,HW+.01,WX-HW-.01);
+  n=P.z+P.vz*dt;
+  if(hits(P.x,P.y,n)){n=P.vz>0?Math.floor(n+HW)-HW-1e-4:Math.floor(n-HW)+1+HW+1e-4;P.vz=0;P.wall=true;}
+  P.z=clamp(n,HW+.01,WZ-HW-.01);
+  n=P.y+P.vy*dt;
+  if(hits(P.x,n,P.z)){
+    if(P.vy<0){n=Math.floor(n)+1;P.ground=true;}else n=Math.floor(n+PH)-PH-1e-4;
+    P.vy=0;
+  }
+  P.y=n;
+}
+function update(dt){
+  clock+=dt;
+  const n=Math.ceil(dt*120);
+  for(let i=0;i<n;i++)step(dt/n);
+  dayT=(dayT+dt/DAYLEN)%1;
+  handUpdate(dt);
+  run('update',dt);
+  if(msgT>0&&(msgT-=dt)<=0)msgEl.textContent='';
+  if((saveT-=dt)<=0){saveT=15;save();}
+}
+
+// ---------- coloured boxes: the frame around a block, creatures, bits and pieces ----------
+const boxP=mkProg(`#version 300 es
+layout(location=0) in vec4 aPos;
+uniform mat4 uMVP;uniform vec3 uPos,uSize,uCam;uniform vec2 uRot;
+out float vShade,vDist;
+void main(){
+  vec3 q=(aPos.xyz-vec3(.5,0.,.5))*uSize;
+  vec3 p=vec3(q.x*uRot.x-q.z*uRot.y,q.y,q.x*uRot.y+q.z*uRot.x)+uPos;
+  vShade=aPos.w;vDist=distance(p,uCam);gl_Position=uMVP*vec4(p,1.);
+}`,`#version 300 es
+precision highp float;
+in float vShade,vDist;uniform vec4 uCol;uniform vec3 uFog;uniform vec2 uFogR;out vec4 o;
+void main(){o=vec4(mix(uCol.rgb*vShade,uFog,clamp((vDist-uFogR.x)/(uFogR.y-uFogR.x),0.,1.)),uCol.a);}`);
+const boxVao=gl.createVertexArray();
+{
+  const v=[];
+  for(const F of FACES)for(const i of ORDER)v.push(F[4][i*3],F[4][i*3+1],F[4][i*3+2],F[3]/255);
+  for(const [a,b] of [[0,1],[1,3],[3,2],[2,0],[4,5],[5,7],[7,6],[6,4],[0,4],[1,5],[2,6],[3,7]])for(const c of [a,b])v.push(c&1,c>>2,c>>1&1,1);
+  gl.bindVertexArray(boxVao);gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(v),gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,4,gl.FLOAT,false,16,0);
+}
+// x,y,z = middle of the bottom side. sx,sy,sz = size. yaw as for the player. col = [r,g,b] from 0 to 1.
+// Only inside a draw hook. The box gets darker in caves and at night, bright=true keeps its colour.
+function drawBox(x,y,z,sx,sy,sz,yaw,col,bright,lines){
+  let l=[1,1,1];
+  if(!bright){const k=skyAt(Math.floor(x),Math.floor(y+.5),Math.floor(z))/255;l=curS.light.map(v=>Math.max(v*k,.15));}
+  gl.uniform3f(boxP.u.uPos,x,y,z);gl.uniform3f(boxP.u.uSize,sx,sy,sz);
+  gl.uniform2f(boxP.u.uRot,Math.cos(yaw),Math.sin(yaw));
+  gl.uniform4f(boxP.u.uCol,col[0]*l[0],col[1]*l[1],col[2]*l[2],1);
+  if(lines)gl.drawArrays(gl.LINES,36,24);else gl.drawArrays(gl.TRIANGLES,0,36);
+}
+let curS=null;
+hooks.draw.push(()=>{if(target&&playing)drawBox(target.x+.5,target.y-.003,target.z+.5,1.006,1.006,1.006,0,[.05,.05,.05],true,true);});
+
+// ---------- drawing ----------
+function mul(a,b){const o=new Float32Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++)o[c*4+r]=a[r]*b[c*4]+a[4+r]*b[c*4+1]+a[8+r]*b[c*4+2]+a[12+r]*b[c*4+3];return o;}
+let M=new Float32Array(16);
+function inView(x0,y0,z0,x1,y1,z1){
+  let l=0,r=0,b=0,t=0,n=0;
+  for(let i=0;i<8;i++){
+    const x=i&1?x1:x0,y=i&2?y1:y0,z=i&4?z1:z0;
+    const cx=M[0]*x+M[4]*y+M[8]*z+M[12],cy=M[1]*x+M[5]*y+M[9]*z+M[13],cw=M[3]*x+M[7]*y+M[11]*z+M[15];
+    if(cx<-cw)l++;if(cx>cw)r++;if(cy<-cw)b++;if(cy>cw)t++;if(cw<0)n++;
+  }
+  return !(l===8||r===8||b===8||t===8||n===8);
+}
+function skyState(){
+  const a=dayT<DAYPART?Math.PI*dayT/DAYPART:Math.PI*(1+(dayT-DAYPART)/(1-DAYPART));
+  const s=Math.sin(a),c=Math.cos(a),L=sm(-.2,.2,s),dusk=Math.max(0,1-Math.abs(s)/.3);
+  const light=mix3([.2,.25,.42],[1,1,1],L),len=Math.hypot(c,s,.3);
+  return {
+    L,night:1-sm(0,.4,L),sun:[c/len,s/len,.3/len],
+    zen:mix3([.015,.025,.08],[.24,.5,.95],L),
+    hor:mix3(mix3([.04,.06,.14],[.64,.83,1],L),[1,.55,.3],dusk*.6),
+    light:[light[0],light[1]*(1-dusk*.12),light[2]*(1-dusk*.28)],
+    cloud:mix3(mix3([.1,.12,.2],[1,1,1],L),[1,.7,.55],dusk*.5),
+  };
+}
+function resize(){
+  const s=Math.min(window.devicePixelRatio||1,1.5),w=Math.max(1,Math.round(innerWidth*s)),h=Math.max(1,Math.round(innerHeight*s));
+  if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;}
+}
+const wetEl=document.getElementById('wet');
+let vis=[];
+function draw(){
+  resize();
+  gl.viewport(0,0,cv.width,cv.height);
+  const S=curS=skyState(),ex=P.x,ey=P.y+EYE,ez=P.z;
+  const cp=Math.cos(P.pitch),sp=Math.sin(P.pitch),cy=Math.cos(P.yaw),sy=Math.sin(P.yaw);
+  const fx=sy*cp,fy=sp,fz=-cy*cp,rx=cy,rz=sy,ux=-sy*sp,uy=cp,uz=cy*sp;
+  const tf=Math.tan(FOV/2),asp=cv.width/cv.height,nr=.08,fr=600;
+  M=mul([1/(tf*asp),0,0,0, 0,1/tf,0,0, 0,0,(fr+nr)/(nr-fr),-1, 0,0,2*fr*nr/(nr-fr),0],
+        [rx,ux,-fx,0, 0,uy,-fy,0, rz,uz,-fz,0, -(rx*ex+rz*ez),-(ux*ex+uy*ey+uz*ez),fx*ex+fy*ey+fz*ez,1]);
+  // is the eye under water?
+  const wx=Math.floor(ex),wy=Math.floor(ey),wz=Math.floor(ez);
+  const under=get(wx,wy,wz)===WATER&&(get(wx,wy+1,wz)===WATER||ey-wy<.875);
+  wetEl.style.display=under?'block':'none';
+  const fog=under?[.06*(.3+.7*S.L),.22*(.3+.7*S.L),.5*(.3+.7*S.L)]:S.hor;
+  gl.depthMask(true);
+  gl.clearColor(fog[0],fog[1],fog[2],1);
+  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  if(!under){
+    gl.disable(gl.DEPTH_TEST);
+    gl.useProgram(sky.p);
+    gl.uniform3f(sky.u.uR,rx*tf*asp,0,rz*tf*asp);gl.uniform3f(sky.u.uU,ux*tf,uy*tf,uz*tf);gl.uniform3f(sky.u.uF,fx,fy,fz);
+    gl.uniform3fv(sky.u.uSun,S.sun);gl.uniform3fv(sky.u.uZen,S.zen);gl.uniform3fv(sky.u.uHor,S.hor);gl.uniform3fv(sky.u.uCloud,S.cloud);
+    gl.uniform3f(sky.u.uCam,ex,ey,ez);gl.uniform1f(sky.u.uNight,S.night);gl.uniform1f(sky.u.uTime,clock);
+    gl.bindVertexArray(emptyVao);gl.drawArrays(gl.TRIANGLES,0,3);
+  }
+  if(!ready)return;
+  // which chunks can be seen, near ones first
+  vis.length=0;
+  for(const c of chunks){
+    const x0=c.cx*CS,z0=c.cz*CS,dx=x0+8-ex,dz=z0+8-ez;
+    c.d=dx*dx+dz*dz;
+    if(c.d<(FOG1+12)*(FOG1+12)&&inView(x0,0,z0,x0+CS,WY,z0+CS))vis.push(c);
+  }
+  vis.sort((a,b)=>a.d-b.d);
+  gl.enable(gl.DEPTH_TEST);
+  gl.useProgram(blk.p);
+  gl.uniformMatrix4fv(blk.u.uMVP,false,M);
+  gl.uniform3f(blk.u.uCam,ex,ey,ez);gl.uniform3f(blk.u.uScale,1,1,1);
+  gl.uniform3fv(blk.u.uLight,S.light);gl.uniform3fv(blk.u.uFog,fog);
+  gl.uniform2f(blk.u.uFogR,under?.5:FOG0,under?24:FOG1);
+  const pass=k=>{
+    for(let i=0;i<vis.length;i++){
+      const c=vis[k===2?vis.length-1-i:i];if(!c.n[k])continue;
+      gl.uniform3f(blk.u.uOff,c.cx*CS,0,c.cz*CS);
+      gl.bindVertexArray(c.vao);
+      gl.drawArrays(gl.TRIANGLES,k===0?0:k===1?c.n[0]:c.n[0]+c.n[1],c.n[k]);
+    }
+  };
+  gl.enable(gl.CULL_FACE);pass(0);
+  gl.disable(gl.CULL_FACE);pass(1);
+  gl.useProgram(boxP.p);gl.bindVertexArray(boxVao);
+  gl.uniformMatrix4fv(boxP.u.uMVP,false,M);gl.uniform3f(boxP.u.uCam,ex,ey,ez);
+  gl.uniform3fv(boxP.u.uFog,fog);gl.uniform2f(boxP.u.uFogR,under?.5:FOG0,under?24:FOG1);
+  run('draw',S);
+  gl.useProgram(blk.p);
+  // water last: see-through, back to front
+  gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
+  gl.bindVertexArray(ocean.vao);
+  for(const q of OCEAN){gl.uniform3f(blk.u.uOff,q[0],SEA,q[1]);gl.uniform3f(blk.u.uScale,q[2],1,q[3]);gl.drawArrays(gl.TRIANGLES,0,6);}
+  gl.uniform3f(blk.u.uScale,1,1,1);
+  pass(2);
+  gl.depthMask(true);gl.disable(gl.BLEND);
+}
+
+// ---------- the bar and messages ----------
+const $=id=>document.getElementById(id);
+const msgEl=$('msg');
+let barDirty=true,msgT=0;
+function say(t,sec=2.5){msgEl.textContent=t;msgT=sec;}
+const tileIcon=t=>{const c=document.createElement('canvas');c.width=c.height=TS;c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(tiles[t]),TS,TS),0,0);return c;};
+const icons={};
+function iconOf(id){                         // a new canvas each time, because one canvas can only be in one place
+  const src=icons[id]||(icons[id]=id<64?tileIcon(BL[id].t[1]):ITEMS[id].icon);
+  const c=document.createElement('canvas');c.width=c.height=TS;c.getContext('2d').drawImage(src,0,0);return c;
+}
+function slotEl(s,on){
+  const d=document.createElement('div');d.className='slot'+(on?' on':'');
+  if(s){d.appendChild(iconOf(s.id));if(s.n>1){const b=document.createElement('b');b.textContent=s.n;d.appendChild(b);}}
+  return d;
+}
+function hudUpdate(){
+  const need=digAt&&mode!=='build'?breakTime(digAt.b):0;
+  $('dig').style.display=need>.05&&digT>0?'block':'none';
+  if(need)$('dig').firstElementChild.style.width=Math.min(100,digT/need*100)+'%';
+  if(barDirty){
+    barDirty=false;
+    $('bar').replaceChildren(...inv.slice(0,9).map((s,i)=>slotEl(s,i===cur)));
+    $('name').textContent=inv[cur]?itemName(inv[cur].id):'';
+  }
+  run('hud');
+}
+function choose(i){cur=(i+9)%9;barDirty=true;}
+
+// ---------- save ----------
+const SAVE='klocki-save-1';
+let saveT=15,saveBad=false;
+function save(){
+  if(!ready)return;
+  const o={seed,mode,dayT,cur,inv,p:[P.x,P.y,P.z,P.yaw,P.pitch],ch:[...changes].flat(),parts:{}};
+  for(const k in saveParts)o.parts[k]=saveParts[k].get();
+  try{localStorage.setItem(SAVE,JSON.stringify(o));saveBad=false;}
+  catch(e){if(!saveBad)say('Could not save the world',4);saveBad=true;}
+}
+function loadSave(){
+  try{const o=JSON.parse(localStorage.getItem(SAVE));return o&&Number.isFinite(o.seed)&&Array.isArray(o.ch)&&Array.isArray(o.inv)&&Array.isArray(o.p)&&o.p.length===5&&o.p.every(Number.isFinite)?o:null;}
+  catch(e){return null;}
+}
+addEventListener('pagehide',()=>save());
+
+// ---------- input ----------
+const menu=$('menu');
+let uiEl=null;                               // an open window (bag, crafting): the game waits, but the pause menu stays away
+function setPlaying(on){
+  if(playing&&!on)save();
+  playing=on;keys={};mouseL=mouseR=false;
+  menu.style.display=on||uiEl?'none':'flex';
+  $('hud').style.display=on||uiEl?'block':'none';
+}
+function grab(){const p=cv.requestPointerLock();if(p&&p.catch)p.catch(()=>{});}
+function openUi(el){uiEl=el;el.style.display='flex';document.exitPointerLock();setPlaying(false);}
+function closeUi(){if(uiEl){uiEl.style.display='none';uiEl=null;menu.style.display='flex';grab();}}
+$('play').onclick=grab;
+for(const [id,m] of [['newS','survival'],['newB','build']]){
+  const b=$(id),text=b.textContent;let sure=false;
+  b.onclick=()=>{
+    if(loadSave()&&!sure){sure=true;b.textContent='SURE? THE OLD WORLD IS LOST';setTimeout(()=>{sure=false;b.textContent=text;},4000);return;}
+    sure=false;b.textContent=text;
+    startWorld(null,m);grab();
+  };
+}
+cv.addEventListener('mousedown',e=>{
+  if(!playing)return;
+  if(e.button===0&&!run('hit',target))mouseL=true;
+  if(e.button===2){mouseR=true;useT=0;}
+});
+addEventListener('mouseup',e=>{if(e.button===0)mouseL=false;if(e.button===2)mouseR=false;});
+addEventListener('wheel',e=>{if(playing)choose(cur+(e.deltaY>0?1:-1));},{passive:true});
+document.addEventListener('pointerlockchange',()=>setPlaying(document.pointerLockElement===cv));
+document.addEventListener('mousemove',e=>{
+  if(!playing||document.pointerLockElement!==cv)return;
+  P.yaw+=e.movementX*.0024;P.pitch=clamp(P.pitch-e.movementY*.0024,-1.55,1.55);
+});
+addEventListener('keydown',e=>{
+  if(!e.repeat&&(playing||uiEl)&&!run('key',e.code)&&playing&&/^Digit[1-9]$/.test(e.code))choose(+e.code[5]-1);
+  keys[e.code]=true;if(playing&&(e.code==='Space'||e.code.startsWith('Arrow')))e.preventDefault();});
+addEventListener('keyup',e=>{keys[e.code]=false;});
+addEventListener('blur',()=>{keys={};mouseL=mouseR=false;});
+addEventListener('contextmenu',e=>e.preventDefault());
+
+// ---------- start ----------
+let last=performance.now();
+function frame(now){
+  const dt=Math.min(.05,(now-last)/1000);last=now;
+  if(playing&&ready)update(dt);
+  draw();
+  if(ready)hudUpdate();
+  requestAnimationFrame(frame);
+}
+// o = a save to go on with, or null for a new world of mode m
+function startWorld(o,m){
+  ready=false;
+  seed=o?o.seed:(Math.random()*2147483647)|0;mode=o?o.mode:m;
+  generate();changes.clear();
+  if(o)for(let i=0;i<o.ch.length;i+=2){world[o.ch[i]]=o.ch[i+1];changes.set(o.ch[i],o.ch[i+1]);}
+  for(let z=0;z<WZ;z++)for(let x=0;x<WX;x++)colTop(x,z);
+  for(const c of chunks)meshChunk(c);
+  P.vx=P.vy=P.vz=0;target=digAt=null;
+  if(o){[P.x,P.y,P.z,P.yaw,P.pitch]=o.p;dayT=o.dayT;cur=o.cur;inv=o.inv;}
+  else{
+    [P.x,P.y,P.z]=findSpawn();P.yaw=P.pitch=0;dayT=.1;cur=0;
+    inv=new Array(36).fill(null);
+    if(mode==='build')for(let i=0;i<9;i++)inv[i]={id:i+1,n:1};
+  }
+  barDirty=true;
+  const parts=o&&o.parts||{};
+  for(const k in saveParts)saveParts[k].set(parts[k]);
+  run('reset');
+  ready=true;
+}
+function start(){
+  const o=loadSave();
+  try{startWorld(o,'survival');}catch(e){console.warn('save not usable',e);startWorld(null,'survival');}
+  $('info').textContent=o?'Welcome back to your island.':'Dig and build on your own block island.';
+  $('play').textContent=o?'CONTINUE':'PLAY';
+  for(const id of ['play','newS','newB'])$(id).style.display='';
+}
+// small handle for testing from the browser console
+window.G={P,world,get,chunks,hits,setPlaying,get seed(){return seed;},get dayT(){return dayT;},set dayT(v){dayT=v;},keys:()=>keys};
+requestAnimationFrame(frame);
+setTimeout(start,30);
+</script>
+</body>
+</html>

@@ -37,7 +37,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Cour
 #bagN.pop{animation:bagpop .25s}
 @keyframes bagpop{0%{transform:scale(.8)}50%{transform:scale(1.15)}}
 #side{width:510px}
-@media(min-width:980px) and (max-width:1150px){#side{width:calc(100vw - 640px)}}   /* still next to the bag, not below it */
+@media(min-width:980px) and (max-width:1150px){#side{width:calc(100vw - 640px)}#bag #side .grid{grid-template-columns:repeat(6,54px)}}   /* still next to the bag, not below it */
 #mk{max-height:420px;overflow-y:auto;color-scheme:dark}
 .rec{display:flex;align-items:center;gap:10px;padding:3px 8px 3px 3px;margin-bottom:4px;border:3px solid #3a4462;background:#1d2438;opacity:.55}
 .rec.can{opacity:1;border-color:#4fb341;cursor:pointer}
@@ -96,8 +96,8 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Cour
   <h1 id="title"></h1>
   <p id="info">Building the world...</p>
   <button id="play" style="display:none">PLAY</button>
-  <button id="newS" class="small" style="display:none">NEW SURVIVAL WORLD</button>
-  <button id="newB" class="small" style="display:none">NEW BUILDING WORLD</button>
+  <button id="other" class="small" style="display:none"></button>
+  <button id="new" class="small" style="display:none"></button>
   <p id="help">WASD - walk &nbsp; MOUSE - look &nbsp; SPACE - jump &nbsp; SHIFT - run<br>LEFT BUTTON - dig &nbsp; RIGHT BUTTON - build &nbsp; 1-9 or WHEEL - choose &nbsp; ESC - pause</p>
 </div>
 <script>
@@ -219,7 +219,7 @@ for(let i=0;i<4;i++)BL.push({n:'Ladder',t:[T_LADDER,T_LADDER,T_LADDER],kind:1});
 BL.push({n:'Young bush',t:[T_BUSH,T_BUSH,T_BUSH],kind:1},{n:'Berry bush',t:[T_BUSH_R,T_BUSH_R,T_BUSH_R],kind:1});
 const isDoor=b=>b>=DOOR&&b<DOOR+4,isLadder=b=>b>=LADDER&&b<LADDER+4,isBush=b=>b===BUSH||b===RIPE;
 const STICK=64,COAL=65,COPPER=66,IRON=67,CRYSTAL=68,COPPER_BAR=69,IRON_BAR=70;   // items, tools are 72 to 87
-const SEED=88,ARMOUR=89,HSTONE=92,STAR=93,PIE=108,BERRY=100;   // ARMOUR: copper, iron, crystal = 89, 90, 91
+const SEED=88,ARMOUR=89,HSTONE=92,STAR=93,MACHINE=94,PIE=108,BERRY=100;   // ARMOUR: copper, iron, crystal = 89, 90, 91
 // All numbers that set the pace of digging and making things. Change one at a time and play the start again.
 const CRAFT={
   // ores: block, lowest y, highest y, lumps in the world, blocks in a lump
@@ -545,13 +545,13 @@ function setBlock(x,y,z,b){
   return true;
 }
 // the first block the ray meets (water does not count), with the side it came in through; null = nothing in reach
-function castBlock(ox,oy,oz,dx,dy,dz,reach){
+function castBlock(ox,oy,oz,dx,dy,dz,reach,thin=true){   // thin=false: look through torches, ladders, bushes and open doors
   let x=Math.floor(ox),y=Math.floor(oy),z=Math.floor(oz),nx=0,ny=0,nz=0,t=0;
   const sx=dx>0?1:-1,sy=dy>0?1:-1,sz=dz>0?1:-1,ix=Math.abs(1/dx),iy=Math.abs(1/dy),iz=Math.abs(1/dz);
   let tx=(dx>0?x+1-ox:ox-x)*ix,ty=(dy>0?y+1-oy:oy-y)*iy,tz=(dz>0?z+1-oz:oz-z)*iz;
   while(t<=reach){
     const b=get(x,y,z);
-    if(SOLID[b]||isThin(b))return {x,y,z,b,nx,ny,nz,t};
+    if(SOLID[b]||thin&&t>0&&isThin(b))return {x,y,z,b,nx,ny,nz,t};   // t>0: not the thin block around the eyes
     if(tx<ty&&tx<tz){t=tx;tx+=ix;x+=sx;nx=-sx;ny=nz=0;}
     else if(ty<tz){t=ty;ty+=iy;y+=sy;ny=-sy;nx=nz=0;}
     else{t=tz;tz+=iz;z+=sz;nz=-sz;nx=ny=0;}
@@ -595,22 +595,29 @@ function digOut(h){
   const b=h.b;
   if(b===CORE||!canDig(h))return;
   setBlock(h.x,h.y,h.z,AIR);taps=0;
-  if(mode!=='build'){const d=dropOf(b);if(d&&give(d))say('Your bag is full');}
+  if(mode!=='build'){const d=dropOf(b);if(d)keep(d);}
   run('broke',h.x,h.y,h.z,b);
 }
 function useAt(h){
   if(run('use',h))return;
   const s=inv[cur];
   if(!h||!s||s.id>=64)return;
-  const x=h.x+h.nx,y=h.y+h.ny,z=h.z+h.nz,b=get(x,y,z);
-  if((b!==AIR&&b!==WATER)||y>=WY-1)return;
+  const lamp=isTorch(h.b)&&SOLID[s.id],k=lamp?0:1;   // a block takes the place of a torch, so a torch cannot stop the way up
+  const x=h.x+h.nx*k,y=h.y+h.ny*k,z=h.z+h.nz*k,b=get(x,y,z);
+  if(y>=WY-1){say('This is the top of the world');return;}
+  if(b!==AIR&&b!==WATER&&!lamp){say('Something is in the way',1);return;}
   if(SOLID[s.id]&&x+1>P.x-HW&&x<P.x+HW&&z+1>P.z-HW&&z<P.z+HW&&y+1>P.y&&y<P.y+PH)return;   // not into myself
-  if(setBlock(x,y,z,s.id)){useOne(cur);run('placed',x,y,z,s.id);}
+  if(setBlock(x,y,z,s.id)){useOne(cur);if(lamp&&mode!=='build')keep(TORCH);run('placed',x,y,z,s.id);}
 }
+let noDig=()=>'',digThing=()=>false;         // set further down: why this block stays, and digging a box or the machine
 function handUpdate(dt){
   let h=target=aimBlock();
+  if(digThing(dt)){tapL=false;return;}
+  const no=(tapL||mouseL)&&h&&noDig(h.b);
+  if(no){say(no);taps=0;tapL=false;}
   if(tapL&&h&&mode==='build'){digOut(h);h=digAt=target=aimBlock();digT=-.12;}   // building: one click, one block
-  if(tapL&&h&&mode!=='build'&&++taps>3){taps=0;say('Hold the button down until the block breaks',3);}
+  // near a creature the clicks were meant for it
+  if(tapL&&h&&mode!=='build'&&!mobs.some(m=>mobDist(m)<6)&&++taps>3){taps=0;say('Hold the button down until the block breaks',3);}
   tapL=false;
   if(mouseL&&h){
     if(!digAt||digAt.x!==h.x||digAt.y!==h.y||digAt.z!==h.z){digT=0;digAt=h;}
@@ -678,7 +685,7 @@ function update(dt){
   clock+=dt;
   const n=Math.ceil(dt*120);
   for(let i=0;i<n;i++)step(dt/n);
-  dayT=(dayT+dt/DAYLEN)%1;
+  dayT=mode==='build'?.25:(dayT+dt/DAYLEN)%1;   // nobody can sleep in the building mode, so it is always day there
   handUpdate(dt);
   run('update',dt);
   if(msgT>0&&(msgT-=dt)<=0)msgEl.textContent='';
@@ -771,7 +778,7 @@ function hurtPlayer(n,why,fx,fz,push=6){
 function playerDies(why){
   run('mob','dead','player',P.x,P.y,P.z);
   LIFE.died=true;
-  const items=[];inv.forEach((s,i)=>{if(s)items.push([i,s]);});
+  const items=[],at={...P};inv.forEach((s,i)=>{if(s)items.push([i,s]);});
   if(items.length)lostBags.push({x:P.x,y:Math.max(1,P.y),z:P.z,items});
   inv=new Array(inv.length).fill(null);barDirty=true;
   [P.x,P.y,P.z]=wakeAt();P.vx=P.vy=P.vz=0;
@@ -781,7 +788,7 @@ function playerDies(why){
   mouseL=mouseR=false;
   const el=$('dead');
   el.firstElementChild.textContent=why||'You died';
-  el.lastElementChild.textContent=items.length?'Your things are in a bag. Look for the yellow light.':'';
+  el.lastElementChild.textContent=items.length?Math.hypot(at.x-P.x,at.y-P.y,at.z-P.z)<4?'Your things are right here':'Your things are in a bag. Look for the yellow light.':'';
   el.className='';void el.offsetWidth;el.className='on';      // starts the fade again
   save();
 }
@@ -819,6 +826,9 @@ function lifeUpdate(dt){
   // food goes down in about one and a half days, faster when running. It never hurts, it only stops the healing.
   const runs=(keys.ShiftLeft||keys.ShiftRight)&&Math.hypot(P.vx,P.vz)>5;
   L.food=Math.max(0,L.food-dt/MOB_TUNE.foodTime*(runs?MOB_TUNE.runFood:1));
+  const hungry=L.food<=0?2:L.food<6?1:0;
+  if(hungry>(L.hungry||0))say((hungry>1?'No food: you do not heal! ':'You are hungry. ')+(inv.some(s=>s&&FOODS[s.id])?'Choose food and press the right button':'Break leaves to find berries'),6);
+  L.hungry=hungry;
   if(L.hp<HPMAX&&L.food>0&&(L.healT+=dt)>MOB_TUNE.healSlow+(MOB_TUNE.healFast-MOB_TUNE.healSlow)*L.food/FOODMAX){L.healT=0;L.hp=Math.min(HPMAX,L.hp+1);L.food=Math.max(0,L.food-MOB_TUNE.healFood);}
 }
 hooks.update.push(lifeUpdate);
@@ -893,7 +903,7 @@ function mobHits(k,x,y,z){
 const mobDist=m=>Math.hypot(m.x-P.x,m.y-P.y,m.z-P.z);
 function seesPlayer(x,y,z){                  // no block between this point and the player's eyes
   const dx=P.x-x,dy=P.y+EYE-y,dz=P.z-z,d=Math.hypot(dx,dy,dz)||1e-6;
-  return !castBlock(x,y,z,dx/d,dy/d,dz/d,d-.1);
+  return !castBlock(x,y,z,dx/d,dy/d,dz/d,d-.1,false);
 }
 function inSight(x,y,z){                     // can the player see this point now?
   const l=lookDir(),dx=x-P.x,dy=y-P.y-EYE,dz=z-P.z,d=Math.hypot(dx,dy,dz)||1;
@@ -960,9 +970,9 @@ function hurtMob(m,n,fx,fz,push=6.5){
   const got=[];let lost=false;
   for(const [id,a,b,chance] of [...m.k.drop,[STAR,1,1,m.k.bad&&!m.k.boss&&isWild()?MOB_TUNE.starChance:0]])if(Math.random()<chance){
     const c=a+(Math.random()*(b-a+1)|0);
-    if(give(id,c))lost=true;else got.push('+'+c+' '+itemName(id));
+    if(keep(id,c))got.push('+'+c+' '+itemName(id));else lost=true;
   }
-  if(lost)say('Your bag is full');else if(got.length)say(got.join('   '));
+  if(!lost&&got.length)say(got.join('   '));
 }
 // the creature under the crosshair, or null. far = distance to the block behind it
 function aimMob(far){
@@ -977,8 +987,8 @@ function aimMob(far){
   return best;
 }
 let hitCool=0,eatCool=0;
-hooks.hit.push(h=>{
-  const m=aimMob(h?h.t:99);
+hooks.hit.push(()=>{
+  const h=castBlock(P.x,P.y+EYE,P.z,...lookDir(),REACH,false),m=aimMob(h?h.t:99);
   if(!m)return false;
   if(hitCool<=0){hitCool=MOB_TUNE.hitTime;hurtMob(m,hitPower(),P.x,P.z);}
   return true;                               // also while waiting, so a fast click does not dig
@@ -1141,7 +1151,7 @@ function thinkMonster(m,d,dt){
     if(Math.random()<dt*14)bitsAt(m.x,m.y+k.h*Math.random(),m.z,[1,.6,.15],1);
     if(m.burn>MOB_TUNE.burnTime){m.hp=0;bitsAt(m.x,m.y+.5,m.z,[.3,.3,.3],12);return;}
   }
-  const sees=d<24&&seesPlayer(m.x,m.y+k.h*.8,m.z),near=flat<k.w+HW+k.reach&&P.y<m.y+k.h+.4&&P.y+PH>m.y-.4;
+  const sees=d<24&&seesPlayer(m.x,m.y+Math.min(1.6,k.h*.8),m.z),near=flat<k.w+HW+k.reach&&P.y<m.y+k.h+.4&&P.y+PH>m.y-.4;
   if(m.fly>0){                               // the Springer in the air hurts by touching
     m.fly-=dt;if(m.ground&&m.fly<1)m.fly=0;
     if(near&&sees){m.fly=0;bite(m);}
@@ -1172,7 +1182,8 @@ function thinkMonster(m,d,dt){
   }else if(near&&sees){
     if(m.cool<=0){m.cool=k.rest;warnMob(m,k.warn);}
     facePlayer(m);return;
-  }else if(k.toss&&sees&&d>4&&d<18&&m.cool<=0){m.cool=k.tossRest;m.toss=true;warnMob(m,.6);return;
+  // m.wall: it is too wide for a doorway, but nobody is safe there
+  }else if(k.toss&&sees&&(d>4||m.wall)&&d<18&&m.cool<=0){m.cool=k.tossRest;m.toss=true;warnMob(m,.6);return;
   }else if(m.kind==='springer'&&m.ground&&m.cool<=0&&sees&&d>2.5&&d<7){m.cool=k.leapRest;warnMob(m,k.leapWarn);m.leap=true;return;}
   chase(m,d,dt);
 }
@@ -1393,17 +1404,18 @@ function hudUpdate(){
 function choose(i){cur=(i+9)%9;digT=0;barDirty=true;}   // digT: no digging with one tool and finishing with another
 
 // ---------- save ----------
-const SAVE='klocki-save-2';
+const SAVE='klocki-save-2',LAST='klocki-last';  // LAST: the mode played last
+const saveKey=m=>m==='build'?SAVE+'-build':SAVE;   // each mode has its own world
 let saveT=15,saveBad=false;
 function save(){
   if(!ready)return;
   const o={seed,mode,dayT,cur,inv,p:[P.x,P.y,P.z,P.yaw,P.pitch],ch:[...changes].flat(),parts:{}};
   for(const k in saveParts)o.parts[k]=saveParts[k].get();
-  try{localStorage.setItem(SAVE,JSON.stringify(o));saveBad=false;}
+  try{localStorage.setItem(saveKey(mode),JSON.stringify(o));localStorage.setItem(LAST,mode);saveBad=false;}
   catch(e){if(!saveBad)say('Could not save the world',4);saveBad=true;}
 }
-function loadSave(){
-  try{const o=JSON.parse(localStorage.getItem(SAVE));return o&&Number.isFinite(o.seed)&&Array.isArray(o.ch)&&Array.isArray(o.inv)&&Array.isArray(o.p)&&o.p.length===5&&o.p.every(Number.isFinite)?o:null;}
+function loadSave(m='survival'){
+  try{const o=JSON.parse(localStorage.getItem(saveKey(m)));return o&&Number.isFinite(o.seed)&&Array.isArray(o.ch)&&Array.isArray(o.inv)&&Array.isArray(o.p)&&o.p.length===5&&o.p.every(Number.isFinite)?o:null;}
   catch(e){return null;}
 }
 addEventListener('pagehide',()=>save());
@@ -1436,9 +1448,10 @@ const RECIPES=[],addRecipes=a=>{for(const [out,n,need,at] of a)RECIPES.push({out
   ITEMS[SEED]={n:'Bush seeds',icon:itemPic(['...aa.......','..abba...aa.','..abba..abba','...aa...abba','.....aa..aa.','....abba....','.aa.abba....','abba.aa.....','abba........','.aa.........'],{a:'#5b3a1e',b:'#b98540'})};
   ITEMS[PIE]={n:'Berry pie',icon:itemPic(['.....aaaaa......','...aabbbbbaa....','..abrbbrbbrba...','.abbbrbbbrbbba..','.abrbbbrbbbrba..','aaaaaaaaaaaaaaa.','.acacacacacaca..','..aaaaaaaaaaa...'],{a:'#9a6227',b:'#e3b368',c:'#c98f45',r:'#c8325a'})};
 }
-Object.entries({100:'food',101:'food',102:'food',103:'food',104:'a very high jump',105:'throw it at monsters',106:'monsters hurt you less for a while',107:'heals 4 hearts',
+Object.entries({100:'food, eat it with the right button',101:'food',102:'food',103:'food',104:'a very high jump',105:'throw it at monsters',106:'monsters hurt you less for a while',107:'heals 4 hearts',
   [PIE]:'food, heals 4 hearts',[SEED]:'plant it on grass',[ARMOUR]:'keep it in your bag, it works by itself',[ARMOUR+1]:'keep it in your bag, it works by itself',[ARMOUR+2]:'keep it in your bag, it works by itself'}).forEach(([i,t])=>{ITEMS[i].tip=t;});
 ITEMS[HSTONE]={n:'Heart stone',tip:'the lighthouse needs it',icon:itemPic(['..aaa..aaa..','.abbbaabbba.','abcbbbbbbbba','abcbbbbbbbba','abbbbbbbbbba','.abbbbbbbba.','..abbbbbba..','...abbbba...','....abba....','.....aa.....'],{a:'#7a1420',b:'#ff4a3a',c:'#ffd0a0'})};
+ITEMS[MACHINE]={n:'Light machine',tip:'put it down where you like',icon:itemPic(['.bb.oo......','.bb.oo.rr.yy','.......rr.yy','aaaaaaaaaaaa','cccccccccccc','cdddddddddic','cdddddddddic','cdddddddddic','cdddddddddic','cccccccccccc'],{a:'#c8ccd6',b:'#99e6ff',o:'#e6a633',r:'#fff299',y:'#d94033',c:'#4a4d58',d:'#6b6f7c',i:'#5a5e6a'})};
 ITEMS[STAR]={n:'Night star',tip:'the lighthouse needs it',icon:itemPic(['.....aa.....','.....ab.....','....abba....','aaaabcbbaaaa','.abbccbbbba.','..abcbbbba..','...abbbba...','..abbabbba..','..aba..aba..','.aa......aa.'],{a:'#7a4fd0',b:'#d9b8ff',c:'#ffffff'})};
 const armourLevel=()=>[3,2,1].find(l=>inv.some(s=>s&&s.id===ARMOUR+l-1))||0;   // the best one in the bag is worn
 // Tools: ids 72 to 87, four levels of each kind. level = how hard an ore it can dig, w = how many uses, hit = sword power
@@ -1487,7 +1500,7 @@ hooks.broke.push((x,y,z,b)=>{
   // torches that stood on this block or hung on it fall off
   [[0,1,0],[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]].forEach(([i,j,k],n)=>{
     if(get(x+i,y+j,z+k)!==TORCH+n)return;
-    setBlock(x+i,y+j,z+k,AIR);if(mode!=='build')give(TORCH);
+    setBlock(x+i,y+j,z+k,AIR);if(mode!=='build')keep(TORCH);
   });
 });
 // Chests: world index -> 27 slots. A chest without an entry is empty.
@@ -1505,7 +1518,7 @@ function canDig(h){                          // before a block is dug out, false
 function useStation(h){                      // C (sneak) lets the player build on a chest or a workbench
   if(!h||keys.KeyC)return;
   if(isDoor(h.b)){
-    if(h.b>=DOOR+2&&[...mobs.filter(m=>m.hp>0),{...P,k:{w:HW}}].some(m=>Math.abs(m.x-h.x-.5)<.5+m.k.w&&Math.abs(m.z-h.z-.5)<.5+m.k.w&&Math.abs(m.y-h.y)<2))return true;   // somebody stands in it
+    if(h.b>=DOOR+2&&[...mobs.filter(m=>m.hp>0),{...P,k:{w:HW}}].some(m=>Math.abs(m.x-h.x-.5)<.5+m.k.w&&Math.abs(m.z-h.z-.5)<.5+m.k.w&&Math.abs(m.y-h.y)<2)){say('Somebody stands in the door',1);return true;}
     const d=h.b>=DOOR+2?-2:2;
     for(const j of [-1,0,1])if(isDoor(get(h.x,h.y+j,h.z)))setBlock(h.x,h.y+j,h.z,get(h.x,h.y+j,h.z)+d);
     blockSound(PLANKS,.3);return true;
@@ -1565,26 +1578,28 @@ hooks.update.push(dt=>{
   plantT=0;
 });
 hooks.broke.push((x,y,z,b)=>{
-  if(b===RIPE&&mode!=='build'){give(BERRY,2);give(SEED);}
-  const u=get(x,y+1,z);if(isBush(u)){setBlock(x,y+1,z,AIR);if(mode!=='build')give(SEED);}   // nothing left to stand on
+  if(b===RIPE&&mode!=='build'){keep(BERRY,2);keep(SEED);}
+  const u=get(x,y+1,z);if(isBush(u)){setBlock(x,y+1,z,AIR);if(mode!=='build')keep(SEED);}   // nothing left to stand on
 });
 // fights: the thing in the hand decides, and it wears
 hitPower=()=>{const p=swordPower();wearTool();return p;};
 safeFromMobs=(x,y,z)=>{
   if(finalT>=0)return false;                 // the last fight: no torch helps
   const l=W.won&&places.find(p=>p.kind==='light');
-  return l&&Math.hypot(l.x-x,l.z-z)<BIG.safe||torchNear(x+.5,y+.5,z+.5);
+  return l&&Math.hypot(l.lx-x,l.lz-z)<BIG.safe||torchNear(x+.5,y+.5,z+.5);
 };
-let warned=null;
-hooks.update.push(()=>{                      // say it before the long dig, not after it
-  if(digAt&&digAt!==warned&&mode!=='build'&&tooHard(digAt.b))say(BL[digAt.b].n+' needs a better tool: '+itemName(toolId(0,ORE[digAt.b][0])));
-  warned=digAt;
-});
+noDig=b=>{
+  if(b===CORE)return 'This is the bottom of the island';
+  if(mode==='build'||!tooHard(b))return '';
+  const l=ORE[b][0],have=bestPick()>=l,n=itemName(toolId(0,have?bestPick():l)).toLowerCase();
+  return have?'Take your '+n+' in the hand':'You need '+(/^[aeiou]/.test(n)?'an ':'a ')+n;
+};
+
 const MAKE_GOALS=[PLANKS,STICK,toolId(0,1),WORKBENCH,toolId(0,2),toolId(3,2),TORCH,DOOR,FURNACE,COPPER_BAR,IRON_BAR,toolId(0,3),ARMOUR,LADDER,SEED,toolId(3,3),ARMOUR+1,PIE,CHEST,toolId(0,4),toolId(3,4),ARMOUR+2];   // the way through the game, the first one not made yet is "next"
 const TIPS={
   [WOOD]:'Hold the left button on a tree.',
   [BERRY]:'Break leaves, some have berries. Plant seeds to grow more.',
-  [STONE]:'Dig down through the dirt with your pickaxe.',
+  [STONE]:'Dig stairs down through the dirt, not a straight hole.',
   [COAL]:'Look for black lumps in stone.',
   [COPPER]:'Look for orange lumps, below height 30. Take a stone pickaxe.',
   [IRON]:'Look for pale lumps, below height 20. Take a stone pickaxe.',
@@ -1631,8 +1646,9 @@ function tipFor(id){
   const q=needs(r).find(q=>q.have<q.n);
   if(q)return tipFor(q.id);
   if(r.at&&!nearBlock(r.at)){
+    if(countItem(r.at)&&!inv.some((s,i)=>i<9&&s&&s.id===r.at))return 'Press E. Click your '+itemName(r.at)+', then click a place in the bottom row.';
     if(countItem(r.at))return 'Put down your '+itemName(r.at)+' (right button).';
-    return 'Go to your '+itemName(r.at)+(canMake(recipeOf(r.at))?' or make a new one.':'.');
+    return 'Go to your '+itemName(r.at)+' or make a new one ('+needs(recipeOf(r.at)).map(q=>q.n+' '+itemName(q.id)).join(', ')+').';
   }
   return 'Press E and make '+itemName(id)+'.';
 }
@@ -1918,17 +1934,21 @@ hooks.reset.push(()=>{bits.length=0;wasGround=true;wasWet=false;fallV=0;walked=0
 // --- goals ---
 // W is everything this section keeps in the save.
 let W;
-const newW=()=>({done:[],owed:[],found:[],open:[],known:[],parts:[],put:[],slain:[],power:{},lit:false,won:false,flow:[],stat:{wood:0,placed:0,ore:0,mob:0,eve:0,wild:0,picked:0,walk:0,time:0}});
+// W.mach: where the lighthouse machine is. null = where it was built, 'bag' = the player took it, [x,y,z] = put down there.
+// W.gone: boxes that were dug out.
+const newW=()=>({mach:null,gone:[],done:[],owed:[],found:[],open:[],known:[],parts:[],put:[],slain:[],power:{},lit:false,won:false,flow:[],stat:{wood:0,placed:0,ore:0,mob:0,eve:0,wild:0,picked:0,walk:0,time:0}});
 saveParts.explore={get:()=>W,set(v){W=newW();if(v){Object.assign(W,v);W.stat=Object.assign(newW().stat,v.stat);}}};
 // One line per goal. at(): how far the player is, need: when it is done, gift: [[item id, how many], ...].
 // Goals can be done in any order, the first open one is on the screen. New goals (tools, monsters): add a line where it fits.
-// survival:true = not shown in the building mode.
+// survival:true = not shown in the building mode, build:true = only shown there.
+const inMode=g=>mode==='build'?!g.survival:!g.build;
 const GOALS=[
+  {id:'build',t:'Place '+EXPLORE.blocks+' blocks',tip:'Right button. Press E to see all blocks',need:EXPLORE.blocks,at:()=>W.stat.placed,gift:[],build:true},
   {id:'walk',t:'Walk around',tip:'W A S D - walk, mouse - look, SPACE - jump',need:15,at:()=>W.done.length?15:Math.floor(W.stat.walk),gift:[]},
   {id:'wood',t:'Collect '+EXPLORE.wood+' wood',tip:'Hold the left button on a tree',need:EXPLORE.wood,at:()=>W.stat.wood,gift:[[PLANKS,10]],survival:true},
   {id:'tool',t:'Make a pickaxe',tip:'Press E. First planks, then sticks',need:1,at:()=>bestPick()?1:0,gift:[[TORCH,6]],survival:true},
   {id:'place',t:'Place '+EXPLORE.blocks+' blocks',tip:'Choose a block with 1-9, then the right button. Start a hut!',need:EXPLORE.blocks,at:()=>W.stat.placed,gift:[[GLASS,4]],survival:true},
-  {id:'hut',t:'Stand inside your hut',tip:'Walls 3 blocks high, then a roof',need:1,at:()=>inHut()?1:0,gift:[[100,4],[GLASS,4]],survival:true},
+  {id:'hut',t:'Stand inside your hut',tip:'About 50 blocks. Walls 3 high, jump to place the top row. Put the roof between the walls, not on top',need:1,at:()=>inHut()?1:0,gift:[[100,4],[GLASS,4]],survival:true},
   {id:'ore',t:'Dig out some ore',tip:'Black lumps in stone are coal',need:1,at:()=>W.stat.ore,gift:[[COAL,4],[TORCH,4]],survival:true},
 ];
 const mine=(x,y,z)=>SOLID[get(x,y,z)]&&changes.has((z*WX+x)*WY+y);   // a block the player put there
@@ -1956,10 +1976,14 @@ function closedRoom(){                       // true = no way out of here for a 
 }
 // The place where the player slept (or built the first hut) is home: the compass shows it and the player wakes there after death.
 wakeAt=()=>{const h=W.home;return h&&canStand(...h)?[h[0]+.5,h[1],h[2]+.5]:findSpawn();};
-let closed=false,closedT=0;
+let closed=false,closedT=0,openT=0;
 hooks.update.push(dt=>{
   if(mode==='build'||!isNight()){closed=false;return;}
-  if((closedT-=dt)<=0){closedT=.5;closed=closedRoom();}
+  openT-=dt;
+  if((closedT-=dt)<=0){
+    closedT=.5;closed=closedRoom();
+    if(!closed&&openT<=0&&inHut()){openT=12;say('Your hut is open! Close every hole',4);}
+  }
   if(!keys.KeyF)return;
   if(isWild()||finalT>=0){say('Nobody can sleep in a wild night',1);return;}
   if(!closed){say('You can only sleep in a closed room',1);return;}
@@ -1975,11 +1999,31 @@ function inCave(){                           // dark, and with enough free space
     if(y+k<topY[clamp(z+j,0,WZ-1)*WX+clamp(x+i,0,WX-1)]&&get(x+i,y+k,z+j)===AIR&&!changes.has(((z+j)*WX+x+i)*WY+y+k))free++;
   return free>11;
 }
+// Down in a hole or a cave a new player does not know the way up. Says it at most three times.
+let deepT=0;
+hooks.update.push(dt=>{
+  if(mode==='build'||(deepT-=dt)>0)return;
+  deepT=1;
+  if((W.stat.deep||0)>2||!P.ground)return;
+  const [x,y,z]=here();
+  for(const [a,b] of [[2,0],[-2,0],[0,2],[0,-2]]){
+    const t=topY[clamp(z+b,0,WZ-1)*WX+clamp(x+a,0,WX-1)],top=get(x+a,t,z+b);
+    if(t<y+4||top===LEAVES||top===WOOD)return;                // a tree is not a hole
+  }
+  W.stat.deep=(W.stat.deep||0)+1;deepT=60;say('To go up: jump and put a block under you',6);
+});
 // Gifts that do not fit in the bag wait in W.owed, so nothing is lost.
 function reward(list){
   if(mode==='build')return;
   W.owed.push(...real(list).map(e=>[...e]));
   if(payOwed())say('Your bag is full. The rest waits for you.',4);
+}
+// Like give() for things won or dug out. Only plain blocks such as dirt and stone are lost when the bag is full.
+function keep(id,n=1){                       // returns true if all of it fitted
+  if(!(n=give(id,n)))return true;
+  if(id<12){say('Your bag is full');return false;}
+  const o=W.owed.find(e=>e[0]===id);if(o)o[1]+=n;else W.owed.push([id,n]);
+  say('Your bag is full. The rest waits for you.',4);return false;
 }
 function payOwed(){W.owed=W.owed.map(([id,n])=>[id,give(id,n)]).filter(e=>e[1]>0);return W.owed.length>0;}
 const giftText=list=>real(list).map(([id,n])=>n+' '+itemName(id)).join(', ').toUpperCase();
@@ -1995,7 +2039,7 @@ hooks.update.push(dt=>{
   goalT=.4;
   if(W.owed.length)payOwed();
   for(const g of GOALS){
-    if(W.done.includes(g.id)||(g.survival&&mode==='build')||g.at()<g.need)continue;
+    if(W.done.includes(g.id)||!inMode(g)||g.at()<g.need)continue;
     W.done.push(g.id);reward(g.gift);winSound();
     if(g.id==='hut'&&!W.home)W.home=here();
     banner('GOAL DONE!',g.t+(mode==='build'||!g.gift.length?'':'  +  '+giftText(g.gift)));
@@ -2006,7 +2050,7 @@ hooks.mob.push((ev,name)=>{if(ev==='die'&&MOBK[name].bad)W.stat.mob++;});
 hooks.placed.push(()=>{W.stat.placed++;});
 let goalShown='';
 hooks.hud.push(()=>{
-  const list=GOALS.filter(g=>!(g.survival&&mode==='build')),left=list.filter(g=>!W.done.includes(g.id)),g=left.find(g=>!g.wait||!g.wait())||left[0];   // wait() = nothing to do for it now, show the next one
+  const list=GOALS.filter(inMode),left=list.filter(g=>!W.done.includes(g.id)),g=left.find(g=>!g.wait||!g.wait())||left[0];   // wait() = nothing to do for it now, show the next one
   const v=g?Math.min(g.at(),g.need):0,key=g?g.id+v+mode:'end';
   if(key===goalShown)return;
   goalShown=key;
@@ -2156,19 +2200,21 @@ function buildPlaces(){
   }
 
   // the lighthouse stands by the sea, with a small yard in front where the machine is
+  const lighthouse=(R,score)=>{
+    const s=spot(R,score);
+    if(!s)return;
+    const t=tower(s,13,y=>(y/3|0)%2?SAND:BRICK,6),{at,f,top}=t;
+    for(let v=-2;v<=2;v++)for(let u=-2;u<=2;u++){
+      const [x,z]=at(u,v);put(x,top+4,z,BRICK);
+      if(Math.abs(u)+Math.abs(v)===4)for(let y=1;y<4;y++)put(x,top+y,z,SAND);
+    }
+    for(let v=3;v<6;v++)for(let u=-2;u<=2;u++)floor(...at(u,v),f,4,STONE);
+    const p=add('light','Lighthouse',at(1,4),f+1,-1);
+    [p.lx,p.lz]=at(0,0);p.ly=top+1;p.yard=[p.x,p.y,p.z];
+  };
   {
     const coast=(x,z)=>{let n=0;for(let i=0;i<8;i++)if(ground(clamp(x+Math.cos(i*.785)*13|0,0,WX-1),clamp(z+Math.sin(i*.785)*13|0,0,WZ-1))<SEA-1)n++;return n;};
-    const s=spot(6,(x,z,lo,hi)=>hi>SEA+18?-1e8:flat(lo,hi)+Math.min(3,coast(x,z))*14-Math.max(0,hi-SEA-8)*4);
-    if(s){
-      const t=tower(s,13,y=>(y/3|0)%2?SAND:BRICK,6),{at,f,top}=t;
-      for(let v=-2;v<=2;v++)for(let u=-2;u<=2;u++){
-        const [x,z]=at(u,v);put(x,top+4,z,BRICK);
-        if(Math.abs(u)+Math.abs(v)===4)for(let y=1;y<4;y++)put(x,top+y,z,SAND);
-      }
-      for(let v=3;v<6;v++)for(let u=-2;u<=2;u++)floor(...at(u,v),f,4,STONE);
-      const p=add('light','Lighthouse',at(1,4),f+1,-1);
-      [p.lx,p.lz]=at(0,0);p.ly=top+1;
-    }
+    lighthouse(6,(x,z,lo,hi)=>hi>SEA+18?-1e8:flat(lo,hi)+Math.min(3,coast(x,z))*14-Math.max(0,hi-SEA-8)*4);
   }
 
   // Two deep halls, each with a Guardian. They come last, so old worlds keep everything else (the player's changes are put on top).
@@ -2188,6 +2234,8 @@ function buildPlaces(){
     for(const [u,v] of [[-4,-4],[4,-4],[-4,4],[4,4]])put(x+u,y+1,z+v,TORCH);
     const p=add('lair','Deep hall',[x+b*3,z+a*3],y+1,-1);p.gx=x;p.gz=z;
   }
+  // A few islands had no good spot for the lighthouse. Then any flat place will do. Last in the list, so the numbers in old saves stay right.
+  for(let i=0;i<4&&!places.some(p=>p.kind==='light');i++)lighthouse(4-i,(x,z,lo,hi)=>lo>SEA&&hi<WY-20?flat(lo,hi):-1e8);
 }
 const isFound=i=>W.found.includes(i),isOpen=i=>W.open.includes(i);
 const boxPlace=p=>LOOT[p.kind];
@@ -2215,7 +2263,7 @@ function givePower(p){
   let any=false;
   for(const [id,n] of missing()){const k=Math.min(n-given(id),countItem(id));if(k){takeItem(id,k);W.power[id]=given(id)+k;any=true;}}
   if(!any){say('The light still needs: '+missText(),4);return;}
-  tone(200,700,.5,.2);addBits(p.x+.5,p.y+1.2,p.z+.5,25,[.6,.9,1],3,true);
+  tone(200,700,.5,.2);addBits(...useSpot(p),25,[.6,.9,1],3,true);
   banner('MORE POWER!',missing().length?'It still needs: '+missText():'The big light is ready. Take a good sword and food, then start it',6);
   save();
 }
@@ -2238,14 +2286,14 @@ hooks.update.push(dt=>{
   if(finalT<0)return;
   const p=places.find(p=>p.kind==='light');
   dayT=clamp(dayT,.7,.9);
-  if(Math.hypot(p.x-P.x,p.z-P.z)>BIG.far){say('Go back to the lighthouse!',1);return;}
+  if(Math.hypot(p.lx-P.x,p.lz-P.z)>BIG.far){say('Go back to the lighthouse!',1);return;}
   finalT=Math.min(BIG.time,finalT+dt);
   const gl=mobs.find(m=>m.kind==='gloom');
   gloomFar=gl&&(mobDist(gl)>12||!seesPlayer(gl.x,gl.y+2,gl.z))?gloomFar+dt:0;
   if(finalT>BIG.time*.4&&!gloomDead&&(!gl||gloomFar>9)){          // it comes, or it got stuck far away and comes again
-    let x=p.x,y=p.y,z=p.z;                   // the yard, if no better place is found
+    let [x,y,z]=p.yard;                      // if no better place is found
     gloomFar=0;
-    for(let i=0;i<60;i++){const a=Math.random()*6.28,X=Math.floor(P.x+Math.sin(a)*11),Z=Math.floor(P.z+Math.cos(a)*11),Y=X>1&&Z>1&&X<WX-2&&Z<WZ-2?topY[Z*WX+X]+1:0;if(Y&&canStand(X,Y,Z)&&get(X,Y,Z)===AIR&&Math.abs(Y-P.y)<6){x=X;y=Y;z=Z;break;}}
+    for(let i=0;i<60;i++){const a=Math.random()*6.28,X=Math.floor(P.x+Math.sin(a)*11),Z=Math.floor(P.z+Math.cos(a)*11),Y=X>1&&Z>1&&X<WX-2&&Z<WZ-2?topY[Z*WX+X]+1:0;if(Y&&canStand(X,Y,Z)&&get(X,Y,Z)===AIR&&(Math.abs(Y-P.y)<6||Math.abs(Y-p.yard[1])<6)){x=X;y=Y;z=Z;break;}}
     if(gl){Object.assign(gl,{x:x+.5,y,z:z+.5,vx:0,vz:0});return;}
     addMob('gloom',x+.5,y,z+.5).awake=true;banner('THE GLOOM IS HERE','It wants the light. Beat it!',4);tone(50,90,1.2,.3,0,'sawtooth');
   }
@@ -2255,13 +2303,16 @@ hooks.mob.push((ev,name)=>{
   if(ev==='die'&&name==='gloom'){gloomDead=true;banner('THE GLOOM IS GONE',finalT<BIG.time?'Hold on until the light is full!':'',3);}
   if(ev==='dead'&&finalT>=0){finalT=-1;banner('THE LIGHT WENT OUT','Its power is still there. Get your bag and try again',6);}
 });
-function useMachine(p){
-  if(W.won||finalT>=0)return;
+const useSpot=p=>onLamp?[p.lx+.5,p.ly+1,p.lz+.5]:[p.x+.5,p.y+1.2,p.z+.5];
+function useMachine(p){                      // from the machine or from the lamp on the tower
+  if(W.won){say('The big light is on. The island is safe here');return;}
+  if(finalT>=0){say('Fight until the light is full!');return;}
+  if(W.lit&&!missing().length&&Math.hypot(p.lx-P.x,p.lz-P.z)>BIG.far){say('Start the big light at the lighthouse');return;}
   if(W.lit)return missing().length?givePower(p):startFinal();
   const n=W.parts.length-W.put.length,all=partCount();
   if(n<=0){say('Find the lighthouse parts in treasure boxes: '+W.put.length+' of '+all,3);return;}
   W.put=[...W.parts];
-  tone(200,500,.3,.2);noise(.3,1200,.2);addBits(p.x+.5,p.y+1.2,p.z+.5,25,[1,.85,.3],3,true);
+  tone(200,500,.3,.2);noise(.3,1200,.2);addBits(...useSpot(p),25,[1,.85,.3],3,true);
   if(W.put.length>=all){
     W.lit=true;winSound();banners.length=bannerT=0;
     if(mode==='build'){W.won=true;fireT=12;banner('THE LIGHT IS ON!','The island has its lighthouse back',9);}
@@ -2276,7 +2327,7 @@ hooks.draw.push(()=>{
   const on=W.won?1:finalT>=0?.35+.6*finalT/BIG.time:W.lit?.45:0;       // how bright the lamp is
   drawBox(x,p.ly+.5,z,.9,1.1,.9,on?clock*.4:0,on?[on,on*.96,on*.7]:[.3,.33,.4],on>0);
   if(W.won||finalT>=0)drawBox(x,p.ly+.9,z,W.won?130:6+60*finalT/BIG.time,.3,.3,clock*.4,[1,.95,.65],true);
-  if(Math.abs(p.x-P.x)>90||Math.abs(p.z-P.z)>90)return;
+  if(!stands(places.indexOf(p))||Math.abs(p.x-P.x)>90||Math.abs(p.z-P.z)>90)return;
   const mx=p.x+.5,y=boxY(p),mz=p.z+.5;
   drawBox(mx,y,mz,.9,.9,.9,0,[.4,.42,.48]);
   drawBox(mx,y+.9,mz,1,.1,1,0,[.62,.64,.7]);
@@ -2296,16 +2347,56 @@ hooks.update.push(dt=>{
   noise(.4,500,.25);
 });
 
-let aimed=-1;                                // the place whose box the player looks at
+let aimed=-1,onLamp=false;                   // the place whose box or machine the player looks at; onLamp: it is the lamp on the tower
+const stands=i=>boxPlace(places[i])?!W.gone.includes(i):W.mach!=='bag';
 function aimPlace(){
+  const far=target?target.t:REACH;
+  onLamp=false;
   for(let i=0;i<places.length;i++){
     const p=places[i];
-    if(Math.abs(p.x-P.x)>8||Math.abs(p.z-P.z)>8)continue;
+    if(p.kind==='light'&&rayBox(p.lx+.5,p.ly,p.lz+.5,.45,1.6)<far){onLamp=true;return i;}
+    if(!stands(i)||Math.abs(p.x-P.x)>8||Math.abs(p.z-P.z)>8)continue;
     const t=rayBox(p.x+.5,boxY(p),p.z+.5,.45,boxPlace(p)?.75:1.2);
-    if(t<(target?target.t:REACH))return i;
+    if(t<far)return i;
   }
   return -1;
 }
+// The left button on a box or on the machine. The machine keeps nothing inside: all progress is in W, and the lamp does the same work.
+digThing=dt=>{
+  const i=mouseL||tapL?aimPlace():-1;
+  if(i<0)return false;
+  const p=places[i],box=boxPlace(p);
+  const no=onLamp?'The lamp stays here. Use it with the right button':box?locked(p)?'Beat the Guardian first':isOpen(i)?'':'Open the box first (right button)':finalT>=0?'Not now! The light needs its machine':'';
+  if(no){say(no);digT=0;digAt=null;return true;}
+  if(!digAt||digAt.place!==i){digT=0;digAt={place:i,b:box?CHEST:WORKBENCH,x:p.x,y:boxY(p),z:p.z,nx:0,ny:1,nz:0};}
+  digT+=dt;
+  if(digT<(mode==='build'?.18:breakTime(digAt.b))&&!(tapL&&mode==='build'))return true;
+  blockSound(digAt.b,.35);addBits(p.x+.5,digAt.y+.4,p.z+.5,12,bitColor(digAt.b));
+  mouseL=false;digT=0;digAt=null;            // one box at a time, so the floor under it stays
+  if(box){W.gone.push(i);if(mode!=='build')say('+4 Planks',1.5);reward([[PLANKS,4]]);}
+  else{W.mach='bag';if(keep(MACHINE))say('You have the light machine. Put it down where you like',4);}
+  save();
+  return true;
+};
+function setMachine(){                       // moves the place in the list, so the compass and the goal follow
+  const p=places.find(p=>p.kind==='light');
+  if(p)[p.x,p.y,p.z]=Array.isArray(W.mach)?W.mach:p.yard;
+}
+function placeMachine(h){
+  if(!h||!inv[cur]||inv[cur].id!==MACHINE)return;
+  const p=places.find(p=>p.kind==='light'),q={x:h.x+h.nx,y:h.y+h.ny,z:h.z+h.nz};q.y=boxY(q);
+  if(!p||get(q.x,q.y,q.z)!==AIR||q.x<0||q.z<0||q.x>=WX||q.z>=WZ||places.some((o,i)=>o!==p&&stands(i)&&o.x===q.x&&o.z===q.z&&boxY(o)===q.y)){say('The machine needs a free place');return true;}
+  takeItem(MACHINE);W.mach=[q.x,q.y,q.z];setMachine();
+  blockSound(WORKBENCH,.35);save();return true;
+}
+// If the machine is in no bag and no chest, it comes back. So it can never be lost.
+let machT=0;
+hooks.update.push(dt=>{
+  if(W.mach!=='bag'||(machT-=dt)>0)return;
+  machT=3;
+  const is=s=>s&&s.id===MACHINE;
+  if(![held,...inv,...[...chests.values()].flat(),...lostBags.flatMap(b=>b.items.map(e=>e[1]))].some(is)&&!W.owed.some(e=>e[0]===MACHINE))W.owed.push([MACHINE,1]);
+});
 function nearestUnknown(p){                  // the deep halls are hard, so they come last
   let best=-1,bd=1e9;
   places.forEach((q,i)=>{const d=Math.hypot(q.x-p.x,q.z-p.z)+(q.kind==='lair'?1e4:0);if(boxPlace(q)&&!W.known.includes(i)&&d<bd){bd=d;best=i;}});
@@ -2329,19 +2420,19 @@ function openBox(i){
 function usePlace(h){
   const i=aimPlace();
   if(i>=0){
-    if(!boxPlace(places[i]))useMachine(places[i]);else if(locked(places[i]))say('Beat the Guardian first');else if(!isOpen(i))openBox(i);
+    if(!boxPlace(places[i]))useMachine(places[i]);else if(locked(places[i]))say('Beat the Guardian first');else if(!isOpen(i))openBox(i);else say('The box is empty. Hold the left button to dig it out');
     return true;
   }
   // no building in the spot where a box or the machine stands
-  if(!h||!inv[cur]||inv[cur].id>=64||!places.some(p=>p.x===h.x+h.nx&&p.z===h.z+h.nz&&boxY(p)===h.y+h.ny))return;
+  if(!h||!inv[cur]||inv[cur].id>=64||!places.some((p,i)=>stands(i)&&p.x===h.x+h.nx&&p.z===h.z+h.nz&&boxY(p)===h.y+h.ny))return;
   say('Something stands here. Build next to it.');
   return true;
 }
 // The order of the right button: what I look at first, then what I hold, then building.
-hooks.use.push(usePlace,useStation,useFood,useHelper,useTorch,useDoor,useLadder,useSeed);
+hooks.use.push(usePlace,placeMachine,useStation,useFood,useHelper,useTorch,useDoor,useLadder,useSeed);
 hooks.draw.push(()=>{
   places.forEach((p,i)=>{
-    if(!boxPlace(p)||Math.abs(p.x-P.x)>90||Math.abs(p.z-P.z)>90)return;
+    if(!boxPlace(p)||!stands(i)||Math.abs(p.x-P.x)>90||Math.abs(p.z-P.z)>90)return;
     const x=p.x+.5,y=boxY(p),z=p.z+.5,open=isOpen(i);
     drawBox(x,y,z,.8,.45,.6,0,[.5,.28,.12]);
     drawBox(x,y+.18,z,.83,.08,.63,0,[.85,.68,.2]);
@@ -2390,7 +2481,8 @@ hooks.update.push(dt=>{
 });
 hooks.hud.push(()=>{
   const p=playing&&places[aimed];
-  $('wHint').textContent=!p||isOpen(aimed)?(closed&&!isWild()&&finalT<0?(keys.KeyF?'Z z z ...':'HOLD F - SLEEP'):playing&&keys.KeyC&&P.ground?'SNEAKING':''):locked(p)?'BEAT THE GUARDIAN FIRST':boxPlace(p)?'RIGHT BUTTON - OPEN':W.parts.length>W.put.length?'RIGHT BUTTON - PUT THE PARTS IN':W.won||finalT>=0?'':!W.lit?'THE LIGHTHOUSE MACHINE':missing().length?'RIGHT BUTTON - GIVE POWER':'RIGHT BUTTON - START THE BIG LIGHT';
+  $('wHint').textContent=p&&isOpen(aimed)?'EMPTY BOX: HOLD THE LEFT BUTTON TO DIG':!p?(closed&&!isWild()&&finalT<0?(keys.KeyF?'Z z z ...':'HOLD F - SLEEP'):playing&&keys.KeyC&&P.ground?'SNEAKING':''):locked(p)?'BEAT THE GUARDIAN FIRST':boxPlace(p)?'RIGHT BUTTON - OPEN':W.parts.length>W.put.length?'RIGHT BUTTON - PUT THE PARTS IN':W.won||finalT>=0?'':!W.lit?onLamp?'THE BIG LAMP: IT NEEDS PARTS':'THE LIGHTHOUSE MACHINE: IT NEEDS PARTS':missing().length?'RIGHT BUTTON - GIVE POWER':'RIGHT BUTTON - START THE BIG LIGHT';
+  if(p&&!boxPlace(p)&&!onLamp&&finalT<0)$('wHint').textContent+=(W.won?'':'  -  ')+'HOLD LEFT BUTTON: TAKE IT';
   const key=W.won?'':[W.parts,W.put,W.lit,Object.values(W.power),Math.ceil(finalT)].join('/');
   if(key!==partsShown){
     partsShown=key;
@@ -2400,7 +2492,7 @@ hooks.hud.push(()=>{
   }
 });
 let partsShown;
-hooks.reset.push(()=>{aimed=-1;placeT=1;fireT=0;finalT=-1;partsShown=null;if(!W.known.length&&places.length)W.known.push(0);if(W.lit){
+hooks.reset.push(()=>{setMachine();machT=0;aimed=-1;placeT=1;fireT=0;finalT=-1;partsShown=null;if(!W.known.length&&places.length)W.known.push(0);if(W.lit){
   showHalls();if(mode==='build')W.won=true;
   if(!W.won&&!Object.keys(W.power).length)banner('THE LIGHT IS WEAK','It needs power: iron, crystals, heart stones and night stars',6);   // also tells players with an older save
 }});
@@ -2438,11 +2530,13 @@ hooks.hud.push(()=>{
   const at=a=>Math.atan2(Math.sin(a-P.yaw),Math.cos(a-P.yaw))/1.3*W2;      // pixels from the middle
   const word=(t,x,y,col,size)=>{g.font=`bold ${size}px "Courier New",monospace`;g.fillStyle=col;g.fillText(t,W2+x,y);};
   'NESW'.split('').forEach((c,i)=>{const x=at(i*Math.PI/2);if(Math.abs(x)<W2-8)word(c,x,14,'#8fa0c0',13);});
-  const side=[0,0];                          // how many marks already wait at the left and right edge
+  const side=[0,0],used=[];                  // side: how many marks already wait at the left and right edge
   const mark=(x,y,z,sign,col)=>{
-    const dx=x+.5-P.x,dz=z+.5-P.z,d=Math.hypot(dx,dz),dy=y-P.y,near=d<6&&Math.abs(dy)>5&&sign!=='HOME';
+    const dx=x+.5-P.x,dz=z+.5-P.z,d=Math.hypot(dx,dz),dy=y-P.y,near=d<6&&Math.abs(dy)>5&&(sign!=='HOME'||dy>0);
     let px=near?0:at(Math.atan2(dx,-dz));
     if(Math.abs(px)>W2-20){const r=px>0?1:0;px=(r?1:-1)*(W2-20-side[r]++*36);}
+    for(const s=px>0?-1:1;used.some(u=>Math.abs(u-px)<30);)px+=s*10;   // two marks in one direction stay readable
+    used.push(px);
     word(sign,px,28,col,sign.length>1?12:18);
     word(near?(dy<0?'DIG DOWN':'UP'):Math.round(d)+'',px,41,col,11);
   };
@@ -2500,20 +2594,30 @@ function setPlaying(on){
   playing=on;keys={};mouseL=mouseR=tapL=tapR=false;
   menu.style.display=on||uiEl?'none':'flex';
   $('hud').style.display=on||uiEl?'block':'none';
+  if(!on&&ready)menuText(saveBad?'Paused. The world could not be saved!':'Paused. Your world is saved.');
 }
 function grab(){const p=cv.requestPointerLock();if(p&&p.catch)p.catch(()=>setPlaying(false));}
 function openUi(el){uiEl=el;el.style.display='flex';document.exitPointerLock();setPlaying(false);}
 // the game goes on at once, so a key pressed before the mouse is caught again is not lost
 function closeUi(){if(uiEl){uiEl.style.display='none';uiEl=null;setPlaying(true);grab();}}
 $('play').onclick=grab;
-for(const [id,m] of [['newS','survival'],['newB','build']]){
-  const b=$(id),text=b.textContent;let sure=false;
-  b.onclick=()=>{
-    if(loadSave()&&!sure){sure=true;b.textContent='SURE? THE OLD WORLD IS LOST';setTimeout(()=>{sure=false;b.textContent=text;},4000);return;}
-    sure=false;b.textContent=text;
-    startWorld(null,m);grab();
-  };
+let sure=false;                              // the player clicked NEW WORLD once
+function menuText(info){
+  const o=loadSave(mode),name=mode==='build'?'BUILDING':'SURVIVAL';
+  $('info').textContent=info;
+  $('play').textContent=o?'CONTINUE':'PLAY';
+  $('other').textContent=mode==='build'?'GO TO SURVIVAL WORLD':'GO TO BUILDING WORLD';
+  $('new').textContent=sure?'SURE? THIS WORLD WILL BE LOST':'NEW '+name+' WORLD';
+  $('new').style.display=o?'':'none';        // on the first visit it would do the same as PLAY
 }
+function openWorld(m){                       // the saved world of this mode, or a new one
+  try{startWorld(loadSave(m),m);}catch(e){console.warn('save not usable',e);startWorld(null,m);}
+}
+$('other').onclick=()=>{sure=false;openWorld(mode==='build'?'survival':'build');grab();};
+$('new').onclick=()=>{
+  if(!sure){sure=true;menuText($('info').textContent);setTimeout(()=>{if(sure){sure=false;menuText($('info').textContent);}},4000);return;}
+  sure=false;startWorld(null,mode);grab();
+};
 cv.addEventListener('mousedown',e=>{
   if(!playing)return;
   if(e.button===0&&!run('hit',target))mouseL=tapL=true;
@@ -2565,11 +2669,12 @@ function startWorld(o,m){
   ready=true;
 }
 function start(){
-  const o=loadSave();
-  try{startWorld(o,'survival');}catch(e){console.warn('save not usable',e);startWorld(null,'survival');}
-  $('info').textContent=o?'Welcome back to your island.':'Dig and build on your own block island.';
-  $('play').textContent=o?'CONTINUE':'PLAY';
-  for(const id of ['play','newS','newB'])$(id).style.display='';
+  // before there were two saves, a building world was in the first one
+  try{const o=loadSave();if(o&&o.mode==='build'&&!loadSave('build')){localStorage.setItem(saveKey('build'),JSON.stringify(o));localStorage.removeItem(SAVE);}}catch(e){}
+  const last=localStorage.getItem(LAST),m=[last,'survival','build'].find(m=>m&&loadSave(m))||'survival';
+  openWorld(m);
+  menuText(loadSave(m)?'Welcome back to your island.':'Dig, build and live through the nights on your own block island.');
+  $('play').style.display=$('other').style.display='';
 }
 // small handle for testing from the browser console
 window.G={P,world,get,chunks,hits,setPlaying,get seed(){return seed;},get dayT(){return dayT;},set dayT(v){dayT=v;},keys:()=>keys};

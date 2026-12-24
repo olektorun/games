@@ -1948,7 +1948,7 @@ function useKey(){
     seaOK=true;
     for(const s of [-1,1,2,0]){   // step out on the left, or on the right if a wall is there, or behind or in front
       const out=(c.k.rad||.5)+.45, x=c.x+Math.cos(c.a+s*Math.PI/2)*out, y=c.y+Math.sin(c.a+s*Math.PI/2)*out;
-      if(!inWall(x,y,.25)){P.x=x;P.y=y;P.car=null;c.v=0;c.s=0;break;}
+      if(!inWall(x,y,.25)){P.x=x;P.y=y;P.car=null;c.v=0;c.s=0;knows.out=1;break;}
     }
     seaOK=false;
     if(P.car)say('No room to get out: move the car');
@@ -2013,7 +2013,7 @@ function drive(c,dt,gas,steer,hb){
   if(race&&race.wait>0&&c===race.car)gas=steer=0;   // nobody starts before GO
   const me=c===P.car, F=feel(c.k), f=flr[at(c.x|0,c.y|0)];
   const top=(me?c.k.max:c.top||c.k.max)*(f===0||f===SAND?.6:1);   // slower on grass and sand
-  if(hb&&!c.k.tank){c.v-=Math.sign(c.v)*Math.min(Math.abs(c.v),SLIDE.brake*dt);}
+  if(hb&&!c.k.tank){if(c===P.car)knows.slide=1;c.v-=Math.sign(c.v)*Math.min(Math.abs(c.v),SLIDE.brake*dt);}
   else if(gas>0)c.v+=(c.v<0?18:c.v>top?0:F.acc*(1.25-.75*clamp(c.v/top,0,1)))*dt;   // strong at the start, weaker near the top speed
   else if(gas<0)c.v-=(c.v>0?18:6)*dt; else c.v-=Math.sign(c.v)*Math.min(Math.abs(c.v),3*dt);
   if(c.v>top)c.v=Math.max(top,c.v-10*dt);
@@ -3165,7 +3165,7 @@ function progRows(){
 }
 function hudProg(){
   const l=level(), rows=progRows(), bar=(x,y,w,f)=>{R(h,'#03060a',x-1,y-1,w+2,8);R(h,'#22313f',x,y,w,6);R(h,'#fd4',x,y,w*clamp(f,0,1),6);};
-  if(state==='play'&&!banner&&!(streak>1&&time-streakT<STREAK)){   // a small strip under the radar, the take-down streak needs the same place
+  if(state==='play'&&!hot()&&!banner&&!(streak>1&&time-streakT<STREAK)){   // a small strip under the radar, the take-down streak needs the same place
     hudStrip(760,207,200,43); hudBig('LEVEL '+l,767,223,2,'#fd4','left');
     hudBig(isKing()?'KING':LVLNAME[l-1],953,223,2,'#8ac','right'); bar(767,226,186,rows[0][2]);
     const b=bizNear(), i=BIZ.indexOf(b);
@@ -3227,7 +3227,7 @@ let progT=0;
 function updateHome(dt){
   if(prog.paid<PAYMAX&&prog.biz.some(b=>b)){
     prog.payT-=dt;
-    if(prog.payT<=0&&msgT<=0){   // it waits until the last message is gone
+    if(prog.payT<=0&&msgT<=0&&!hot()){   // it waits until the last message is gone and the chase is over
       const sum=BIZ.reduce((s,b,i)=>s+(prog.biz[i]?b.pay:0),0);
       prog.payT=PAYTIME; prog.paid++; money+=sum; say('Your business paid you  +$'+sum+(prog.paid<PAYMAX?'':'  Now do a mission!')); tone(700,.15,'square',.05,1400); save();
     }
@@ -4744,6 +4744,10 @@ const HUDTICKS=spr(129,16,x=>{R(x,'rgba(255,255,255,.35)',0,0,129,4);R(x,'rgba(0
 const HUDDISC=spr(60,60,x=>{x.fillStyle='rgba(0,0,0,.5)';x.beginPath();x.arc(30,30,28,0,7);x.fill();x.strokeStyle='rgba(255,255,255,.35)';x.lineWidth=2;x.stroke();});
 // what the HUD showed last time. When a value changes, it starts a short "pop". hudPop() goes from 1 down to 0 in "len" seconds.
 const hudSeen={stars:0,starT:-9,cash:0,cashT:-9,ban:null,banT:0};
+// a chase or a fight: the screen shows only what I need in this second, the rest waits
+const hot=()=>state==='play'&&(stars>0||cops.some(c=>c.gang&&c.alert&&!c.dead));
+const busy=()=>job||race||taxi||gig;   // I have something to do, so the arrow and the top line matter
+const knows={};   // the keys I used before: no hint for them in a chase
 const hudPop=(t0,len)=>{const a=time-t0;return a>=0&&a<len?1-a/len:0;};
 // a short line that tells me what the light next to me is for (the paint shop says more when I am right on it)
 function lightHint(){
@@ -4781,7 +4785,7 @@ function fightHud(){
     if(!P.tired||time%.3<.2)R(h,P.tired?'#f55':'#6cf',18,488,132*P.sta,8);
   }
   if(P.weapon!==hudSeen.wpn){if(hudSeen.wpn!==undefined)hudSeen.wpnT=time;hudSeen.wpn=P.weapon;}
-  if(!P.car&&time-hudSeen.wpnT<2.2)hudHint(WP[P.weapon].name+': '+WP[P.weapon].tip,touchUsed?316:416,16,'#fff');
+  if(!P.car&&!hot()&&time-hudSeen.wpnT<2.2)hudHint(WP[P.weapon].name+': '+WP[P.weapon].tip,touchUsed?316:416,16,'#fff');
   const left=1-(time-streakT)/STREAK;
   if(streak>1&&left>0&&!banner){   // the streak under the radar, with the time I have for the next one
     hudBig('X'+streak,944,250,5,'#fd3','right',1+Math.max(0,.15-(time-streakT))*3); hudBig('TAKE-DOWNS',944,272,2,'#fff','right');
@@ -4834,17 +4838,18 @@ function driveHud(){
   chaseHud(); raceHud(); blockHud();
   tuneHud(); gigHud();
   if(P.car&&!inTank()){
-    if(!touchUsed&&time%8>=4)hudHint('SHIFT in a corner: slide',494,16,'#8ac');
+    if(!touchUsed&&time%8>=4&&!(hot()&&knows.slide))hudHint('SHIFT in a corner: slide',494,16,'#8ac');
   }
 }
 // the box of the chase: what I will get, and the texts that fly up when I do something wild
 function chaseHud(){
   if(!chase||(chase.t<2&&!chase.cash))return;
   const col=chase.on?'#fd4':'#8ac', full=chase.cash>=chaseCap();
-  hudStrip(8,92,232,50);
+  const tip=!prog.chase;   // who has got this money once knows the rule
+  hudStrip(8,92,232,tip?50:32);
   hudBig('CHASE',18,115,2,time%.5<.25?'#f55':'#6af','left');
   hudBig('$'+Math.floor(chaseSum())+(full?' MAX':''),228,117,3,col,'right');
-  T('escape = you get the money',18,134,13,'#fff','left');
+  if(tip)T('escape = you get the money',18,134,13,'#fff','left');
   chase.pops.forEach((p,i)=>{h.globalAlpha=Math.min(1,p.t*2);T(p.text,20,306+i*22-Math.max(0,p.t-1.4)*40,18,p.text[0]==='N'?'#fff':'#6d6','left');h.globalAlpha=1;});
 }
 function hud(){
@@ -4907,16 +4912,16 @@ function hud(){
 
   if(state==='play'||state==='down'||state==='brief'||state==='pause'||state==='menu'||state==='map'){
     // the top line on a dark strip: what to do now (smaller letters when the line is long), and the clock with a sun or a moon
-    const jt=touchText(jobText()), nt=nightF()>.5;
+    const cut=hot(), jt=cut&&!busy()?'':touchText(jobText()), nt=nightF()>.5;
     if(jt){const js=Math.min(20,600/(jt.length*.6)|0);hudStrip(8,12,Math.min(616,jt.length*js*.6+18),30);T(jt,16,34,js,'#fd3','left');}
-    hudStrip(632,12,120,30); h.drawImage(nt?HUDIC.moon:HUDIC.sun,638,18,nt?16:18,18); hudBig(clockText(),744,37,3,nt?'#9cf':'#fff','right');
+    if(!cut){hudStrip(632,12,120,30); h.drawImage(nt?HUDIC.moon:HUDIC.sun,638,18,nt?16:18,18); hudBig(clockText(),744,37,3,nt?'#9cf':'#fff','right');}
     if(state==='play'&&P.wet){
       if(P.car)T('THE CAR IS SINKING!  '+(touchUsed?'OUT':'E')+': get out',380,160,24,'#f55');
       else{T(P.swim>12?'YOU ARE DROWNING - swim to the beach!':'SWIMMING - you get tired, go back to the beach',380,150,18,P.swim>12?'#f55':'#6cf');R(h,'#234',280,158,200,10);R(h,'#6cf',280,158,200*clamp(1-P.swim/12,0,1),10);}
     }
     // an arrow to where I have to go, and how far it is
     const m=ms[0];
-    if(m&&(isTarget(m.k)||needGun())&&state==='play'){
+    if(m&&(isTarget(m.k)||needGun())&&state==='play'&&(!cut||busy())){   // a new mission can not start in a chase
       const d=Math.hypot(m.x-P.x,m.y-P.y);
       h.drawImage(HUDDISC,350,62); arrow(380,92,Math.atan2(m.y-P.y,m.x-P.x)-P.a,MARKCOL[m.k]);
       T(Math.round(d*2.5)+' m',380,132,18,'#fff');
@@ -4938,17 +4943,19 @@ function hud(){
       if(msg.startsWith('WANTED LEVEL'))hudBig(msg,380,176,hudFit(msg,4,730),time%.4<.2?'#f55':'#6af',0,1+Math.max(0,msgT-2.3)*(msg.length>20?.5:2));
       else hudHint(msg,172,24,'#fff');
     }
-    else if(state==='play'&&!banner){const q=lightHint();if(q){R(h,'rgba(0,0,0,.6)',10,161,740,28);T(q[0],380,181,18,MARKCOL[q[1]]);}}   // what the light next to me is for
+    else if(state==='play'&&!banner){const q=lightHint();if(q&&(!cut||q[1]==='paint')){R(h,'rgba(0,0,0,.6)',10,161,740,28);T(q[0],380,181,18,MARKCOL[q[1]]);}}   // what the light next to me is for
     if(state==='play')fightHud();
     if(state==='play'&&time%.3<.2&&cars.some(c=>c.aim))T('TANK FIRE - MOVE!',380,214,26,'#f55');   // the whistle before a shell
     if(state==='play'){
       const c=P.car?null:nearestCar(), di=P.car?-1:doorAhead();
       if(P.car){
-        hudStrip(258,449,478,30);
+        const rk=radio+1;if(hudSeen.rad!==rk||hudSeen.car!==P.car){hudSeen.rad=rk;hudSeen.car=P.car;hudSeen.radT=time;}
+        const rs=!cut||time-hudSeen.radT<4;   // in a chase the radio line goes away after a few seconds
+        hudStrip(258,449,rs?478:244,30);
         hudBig(Math.round(Math.hypot(P.car.v,P.car.s)*14),318,473,3,'#fff','right'); T('km/h',324,470,15,'#8ac','left');
         R(h,'#000',398,456,94,14); R(h,'#234',400,458,90,10); R(h,P.car.hp>2?'#6d6':'#f44',400,458,90*clamp(P.car.hp/5,0,1),10);   // how broken the car is
-        T('RADIO: '+(radio?RADIO[radio].name:'off')+(touchUsed?' (tap)':'   [Z]'),612,470,16,radio?'#fd3':'#8ac');
-        if(P.car.k.taxi&&!taxi&&!job&&!touchUsed&&time%6<3)hudHint('T: taxi job',440,16,'#fd3');
+        if(rs)T('RADIO: '+(radio?RADIO[radio].name:'off')+(touchUsed?' (tap)':'   [Z]'),612,470,16,radio?'#fd3':'#8ac');
+        if(P.car.k.taxi&&!taxi&&!job&&!cut&&!touchUsed&&time%6<3)hudHint('T: taxi job',440,16,'#fd3');
       }
       if(banner&&P.grab<=0){   // it waits when the police hold me: then the help is more important
         // a banner is an event: a dark band over the street, big pixel letters that pop in, the second line a moment later
@@ -4958,7 +4965,7 @@ function hud(){
         hudBig(banner.text,480,274,hudFit(banner.text,8,900),age<.08?'#fff':bc,0,1+Math.max(0,.2-age)*1.25);
         if(banner.sub&&age>.25)hudBig(banner.sub,480,311,hudFit(banner.sub,4,900),'#6d6',0,1+Math.max(0,.4-age)*2);
       }
-      if(P.car&&!touchUsed&&time%8<4)hudHint('E: get out',494,16,'#8ac');
+      if(P.car&&!touchUsed&&time%8<4&&!(cut&&knows.out))hudHint('E: get out',494,16,'#8ac');
       driveHud();
       if(atHeli()&&rideT<=0)hudHint((touchUsed?'USE':'E')+': fly to the other helipad '+(rideFee()?'($100)':'(free)'),468,18,'#fd3');
       else if(!P.car&&!air&&padAt(P.x,P.y)>=0)hudHint('Helipad: wait here, a helicopter will come',468,16,'#8ac');

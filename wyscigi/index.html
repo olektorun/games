@@ -469,7 +469,10 @@ function store(){try{localStorage.setItem(CKEY,JSON.stringify(save));}catch(e){}
 const stepPrice=(c,l)=>STEPS[l]*(STEPX[c.name]||1);
 const lvl=(c,i)=>clamp((save.up[c.name]||[])[i]|0,0,3);
 function myCar(){   // a copy, so the numbers in CARS never change
-  const c=CARS[sel], [e,t,n,b]=PARTS.map((p,i)=>lvl(c,i));
+  const c=CARS[sel];
+  return carWith(c,PARTS.map((p,i)=>lvl(c,i)));
+}
+function carWith(c,[e,t,n,b]){
   return {...c,max:c.max*(1+UP.max*e),acc:c.acc*(1+UP.acc*e),turn:c.turn*(1+UP.turn*t),tank:1+UP.tank*n,off:c.off*(1+UP.off*b)};
 }
 // a car or track from an old record stays open
@@ -911,7 +914,7 @@ function act(code){
   if(code==='KeyM')mute=!mute;
   if(duoKey(code,go))return;
   if(go&&overT>0&&(state==='finish'||state==='over'))return;   // a late SPACE for nitro must not skip the result
-  if(ownKey(code,go))return;
+  if(chalKey(code)||ownKey(code,go))return;
   if(careerKey(code,go))return;
   if(state==='menu'){
     if(code==='ArrowLeft'||code==='KeyA')carStep(-1);
@@ -941,7 +944,7 @@ const frac=t=>{const r=wrap.getBoundingClientRect();return[(t.clientX-r.left)/r.
 const onExit=(fx,fy)=>fx<.2&&fy<.1;
 function tap(fx,fy){
   const x=fx*960, y=fy*600;
-  if(duoTap(x,y)||ownTap(x,y)||careerTap(x,y))return;
+  if(duoTap(x,y)||chalTap(x,y)||ownTap(x,y)||careerTap(x,y))return;
   if(state==='menu'&&x<310&&y<122)return act('KeyG');
   if(state==='menu'&&mode===RACE&&x<262&&y<192)return act('KeyL');
   if(state==='menu'){
@@ -1448,6 +1451,7 @@ const modesTried=()=>{const m=loadModeBest();return [OUT,POLICE].some(i=>Object.
 function endRace(r){
   Object.assign(r,{mode,track:tsel,time,dist:myDist()});
   state=mode===RACE?'finish':'over'; over=r; overT=1; newRec=false;
+  if(chalDone())return;
   if(own)return ownDone(r);
   if(mode===RACE){
     const b=best[tsel]; newRec=!b||time<b.time;
@@ -1464,7 +1468,7 @@ function endRace(r){
   }
   if(mode===GHOST){
     r.old=ghost&&ghost.t; newRec=!ghost||time<ghost.t;
-    if(newRec)saveMode(ghostKey(),{t:time,c:sel,d:ghostRec});
+    if(newRec)saveMode(ghostKey(),{t:time,c:sel,u:carUps(),d:ghostRec});
   }
   if(mode===DAY)dayDone(r);
   // money for the other modes (the race pays in raceDone)
@@ -1477,7 +1481,7 @@ function endRace(r){
 }
 function startMode(){
   msgT=0; over=null; resetRoad();
-  if(mode===GHOST){cars=[];place=1;ghostRec=[];ghostLast=0;ghost=loadGhost();}
+  if(mode===GHOST){cars=[];place=1;ghostRec=[];ghostLast=0;if(chalOn)chalReady();else ghost=loadGhost();}
   if(mode===OUT){
     outT=OUTTIME+10;   // more time at first, everybody starts in front of me
     for(const c of cars)c.top*=(OUTPACE-(tr.diff-1)*OUTEASE)*(1+OUTCAR*(myMax()/CARS[0].max-1))*(1+OUTSTEP*outLevel());
@@ -1814,7 +1818,7 @@ function hudMode(){
   }
   if(mode===GHOST){
     const d=ghost?ghostDiff():0;
-    modeBox(2,'GHOST',ghost?(d>0?'+':'')+d.toFixed(1):'-',d>0?'#f66':'#6f6');
+    modeBox(2,chalOn?chal.by:'GHOST',ghost?(d>0?'+':'')+d.toFixed(1):'-',d>0?'#f66':'#6f6');
   }
   if(mode===OUT){
     const n=carsLeft(), last=state==='race'&&place>=n, hot=last&&(outT>6||frame%20<10);
@@ -1857,6 +1861,7 @@ function hudMode(){
       a='Place '+over.place+' of '+(RIVALS+1);
       b=!over.medal?'Top 6 gives bronze. Try again!':over.medal<3?'Try again for '+dayName(over.medal+1)+'!':dayText(dayStreak(day.n))+' in a row! Come back tomorrow';
     }
+    if(chalOn)[title,a,b]=chalText();
     T(title,480,170,title.length>12?64:80,'#fd4'); T(a,480,245,40,'#fff'); T(b,480,290,26,'#fff');
     if(newRec)T(mode===GHOST?'NEW RECORD!':'YOUR BEST SO FAR!',480,328,24,'#fd4');
     if(overT<=0)endKeys('again');
@@ -2089,7 +2094,7 @@ function ownStart(o,from,m){
   ownUse(t); start();
 }
 // leave the track: back to the page I came from
-function ownBack(){if(!own)return;own=null;mode=ownMode;setTrack(tsel);page=ownFrom;ownSay='';}
+function ownBack(){if(chalOn)return chalBack();if(!own)return;own=null;mode=ownMode;setTrack(tsel);page=ownFrom;ownSay='';}
 function ownDone(r){
   if(ownBotOn)return;
   const o=ownNow, k=own.k, rec=o.rec.k===k?o.rec:(o.rec={k}); ownWon=[];
@@ -2101,13 +2106,14 @@ function ownDone(r){
   }
   if(mode===OUT)better('out',r.place,true);
   if(mode===POLICE){r.old=rec.dist;better('dist',Math.round(r.dist));}
-  if(mode===GHOST){r.old=ghost&&ghost.t;newRec=!ghost||time<ghost.t;if(newRec)saveMode(ownGhost(o.id),{t:time,c:sel,d:ghostRec,k});}
+  if(mode===GHOST){r.old=ghost&&ghost.t;newRec=!ghost||time<ghost.t;if(newRec)saveMode(ownGhost(o.id),{t:time,c:sel,u:carUps(),d:ghostRec,k});}
   ownStore();
 }
 // the ghost of an older shape does not fit any more
 const ownGhostOk=g0=>!own||(!ownBotOn&&!!g0&&g0.k===own.k);
 
 // ---- editor: what the buttons do ----
+const OWNPAGES=['own','edit','chal'];
 let ownCur=0, edit=null, editCur=-1, undo=[], ownSay='', ownSayBad=false, ownSure=false, ownFoc='', ownFocOn=false;
 function tell(t,bad){ownSay=t;ownSayBad=!!bad;if(bad)chime(160,120);}
 function ownFree(){for(let i=0;i<OWNMAX;i++)if(!owns.some(o=>o.id===i))return i;return -1;}
@@ -2196,7 +2202,7 @@ const ownRandomName=()=>{let s,n=0;do s=pickOf(NAMEA)+' '+pickOf(NAMEB);while(ow
 
 // ---- a small window for text: name, share code, paste. It is HTML, so the keyboard of a tablet and copying work ----
 let askBox=null;
-function ask(title,value,button,done,ro){
+function ask(title,value,button,done,ro,max){
   if(askBox)askClose();
   for(const k in keys)keys[k]=0;
   const make=(tag,css,p)=>{const e=document.createElement(tag);e.style.cssText=css;p.appendChild(e);return e;};
@@ -2204,10 +2210,10 @@ function ask(title,value,button,done,ro){
   const b=make('div','margin:14px auto 0;width:min(92vw,620px);box-sizing:border-box;padding:14px;background:#0b1520;border:3px solid #4a6a8a',back);
   const head=make('div','margin-bottom:12px;color:#fd4',b); head.textContent=title;
   const i=make('input','width:100%;box-sizing:border-box;height:48px;padding:0 10px;font:bold 18px monospace;color:#fff;background:#1c2b3a;border:2px solid #4a6a8a',b);
-  i.value=value; i.readOnly=!!ro; i.autocomplete='off'; i.spellcheck=false; if(!ro&&value)i.maxLength=14;
+  i.value=value; i.readOnly=!!ro; i.autocomplete='off'; i.spellcheck=false; if(max)i.maxLength=max;
   const css='margin:12px 6px 0;min-width:140px;height:50px;font:bold 20px monospace;color:#fff;border:3px solid #fd4;background:';
   const yes=make('button',css+'#2a6a2a',b), no=make('button',css+'#345',b); yes.textContent=button; no.textContent='CLOSE';
-  const ok=()=>{const r=done(i.value,i);if(r)head.textContent=r;else askClose();};
+  const ok=()=>{const r=done(i.value,i);if(r)head.textContent=r;else if(askBox===back)askClose();};   // done() can open the next window
   yes.onclick=ok; no.onclick=askClose;
   // the game must not hear these keys
   back.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter'&&e.target===i){e.preventDefault();ok();}if(e.key==='Escape')askClose();});
@@ -2215,12 +2221,15 @@ function ask(title,value,button,done,ro){
   setTimeout(()=>{if(askBox===back){i.focus();i.select();}},0);
 }
 function askClose(){if(askBox)askBox.remove();askBox=null;}
-function ownRename(){ask('Name of the track',edit.name,'OK',v=>{const n=cleanName(v);if(n!==edit.name)ownChange(()=>{edit.name=n;});});}
+const askTitle=t=>{if(askBox)askBox.firstChild.firstChild.textContent=t;};
+function ownRename(){ask('Name of the track',edit.name,'OK',v=>{const n=cleanName(v);if(n!==edit.name)ownChange(()=>{edit.name=n;});},false,14);}
 function ownShare(o){
   const m=o&&ownMissing(o); if(!o||m)return tell(m||'No track yet',true);
-  ask('Code of '+o.name+'. Send it to a friend!',ownCode(o),'COPY',(v,i)=>{
+  shareBox('Code of '+o.name+'. Send it to a friend!',ownCode(o),()=>{tell('Copied! Now paste it in a message');chime(660,990);askClose();});
+}
+function shareBox(title,text,good){
+  ask(title,text,'COPY',(v,i)=>{
     i.focus(); i.select();
-    const good=()=>{tell('Copied! Now paste it in a message');chime(660,990);askClose();};
     const old=()=>{try{return document.execCommand('copy');}catch(e){return false;}};
     if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(v).then(good,()=>{if(old())good();});
     else if(old())good();
@@ -2228,8 +2237,8 @@ function ownShare(o){
   },true);
 }
 function ownPaste(){
-  if(owns.length>=OWNMAX)return tell('You have '+OWNMAX+' tracks. Delete one first',true);
-  ask('Paste the code of a track here','','ADD',v=>{
+  ask('Paste the code of a track or a challenge','','ADD',v=>{
+    const c=chalRead(v); if(c){chalOpen(c);chime(440,660,880);return;}
     const o=ownRead(v);
     if(!o||ownMissing(o)){chime(160,120);return v.trim()?'This code is not complete. Copy all of it again':'Paste the code first, then press ADD';}
     const i=owns.findIndex(x=>ownCode(x)===ownCode(o));
@@ -2254,7 +2263,8 @@ function ownBtns(){
       add('mode',560,350,232,60,'MODE: '+MODES[mode].name,()=>{mode=(mode+1)%MODES.length;}); add('car',798,350,152,60,'CAR: '+CARS[sel].name,ownCar);
     }
     add('go',280,512,400,80,o?'START':'NEW TRACK',ownRace,{big:1});
-  }else{
+  }else if(page==='chal')chalBtns(add);
+  else{
     add('back',10,8,130,54,'◄ BACK',()=>{page='own';ownSay='';ownFoc='go';});
     add('name',146,8,290,54,edit.name+' ✎',ownRename);
     add('undo',442,8,120,54,'UNDO',ownUndo,{off:!undo.length});
@@ -2275,7 +2285,7 @@ function ownPress(b){if(!b.keep)ownSure=false;ownFoc=b.id;b.on();}
 function ownTap(x,y){
   if(state!=='menu')return false;
   if(!page){if(x>262||y<192||y>258)return false;audio();ownOpen();return true;}
-  if(page!=='own'&&page!=='edit')return false;
+  if(!OWNPAGES.includes(page))return false;
   audio(); ownFocOn=false;
   const b=ownBtns().find(b=>x>=b.x-3&&x<=b.x+b.w+3&&y>=b.y-3&&y<=b.y+b.h+3);
   if(b)ownPress(b);
@@ -2289,7 +2299,7 @@ function ownTap(x,y){
 function ownKey(code,go){
   if(state!=='menu')return false;
   if(!page){if(code!=='KeyE')return false;ownOpen();ownFocOn=true;return true;}
-  if(page!=='own'&&page!=='edit')return false;
+  if(!OWNPAGES.includes(page))return false;
   const list=ownBtns(), now=list.find(b=>b.id===ownFoc)||list[list.length-1];
   const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[code];
   if(code==='Escape')ownPress(list[0]);
@@ -2365,8 +2375,9 @@ function ownButton(b){
 }
 // called at the end of hud(). true = nothing else to draw
 function ownHud(){
+  chalHud();
   if(state==='menu'&&!page){
-    R(h,'#fd4',10,194,250,60); R(h,'#13212f',13,197,244,54); T(touchUsed?'MY TRACKS':'[E] MY TRACKS',135,221,20,'#fd4'); T('Build your own!',135,243,18,'#6f6');
+    R(h,'#fd4',10,194,250,60); R(h,'#13212f',13,197,244,54); T(touchUsed?'MY TRACKS':'[E] MY TRACKS',135,221,20,'#fd4'); T('Build or paste code',135,243,18,'#6f6');
     return false;
   }
   if(own){
@@ -2378,14 +2389,15 @@ function ownHud(){
     if(state==='count')T(own.name,480,60,28,'#fd4');
     if(state==='finish'||state==='over'){
       if(ownWon.length)T(ownWon[0]+' TIME!',480,290,40,ownWon[1]);
-      if(overT<=0&&ownFrom!=='edit')T('My tracks are for fun: no money here',480,492,18,'#3cf');
+      if(overT<=0&&ownFrom!=='edit'&&!chalOn)T('My tracks are for fun: no money here',480,492,18,'#3cf');
     }
     return true;
   }
-  if(state!=='menu'||(page!=='own'&&page!=='edit'))return false;
+  if(state!=='menu'||(!OWNPAGES.includes(page)))return false;
   R(h,'#0b1520',0,0,960,600);
   const list=ownBtns();
-  if(page==='own'){
+  if(page==='chal')chalDraw();
+  else if(page==='own'){
     T('MY TRACKS',480,48,36,'#fd4'); T(owns.length+'/'+OWNMAX,900,46,24,'#8ac');
     const o=owns[ownCur];
     box(560,70,390,274);
@@ -2416,6 +2428,154 @@ function ownHud(){
   }
   list.forEach(ownButton);
   return true;
+}
+
+// ---------- beat my time: send a challenge to a friend ----------
+// The code has the track, the car with its upgrades, the time, a small ghost and the name.
+// The friend drives the same car, also when it is not in their garage. A challenge saves no record and pays no money.
+// BT1-<X and track number | place, weather-pieces-name>-<car><upgrades><time>-<ghost>-<name>-<check>
+const CHALKNOTS=12;                 // points of the ghost in one lap; 3 letters for each: 2 for the time, 1 for the side
+const CHALSTEP=.02, CHALSIDE=1.24;  // exactness of these times (seconds); the side goes from -this to +this
+const CHALMAX=600, CHALNAME='racing-name-1';   // longest time that can be sent
+let chal=null, chalOn=false, chalSel=0, chalRun=null, chalEnd=null;   // the challenge, driving it now, the track of the menu, my last time trial, the result
+const b32=(v,n)=>v.toString(32).toUpperCase().padStart(n,'0');
+const playerName=s=>/[A-Z0-9ĄĆĘŁŃÓŚŹŻ]/i.test(s)?cleanName(s).slice(0,10).trim():'';
+const fmt2=t=>{t=Math.round(t*100);return Math.floor(t/6000)+':'+(t%6000/100).toFixed(2).padStart(5,'0');};
+const carUps=()=>PARTS.map((p,i)=>lvl(CARS[sel],i));
+
+// when (and where on the road) did this drive pass every point? d = the list that the time trial records
+function chalPack(run,len){
+  const pts=[]; let z=0, i=0, sum=0;
+  for(let k=1;k<=CHALKNOTS*LAPS;k++){
+    const want=k*len/CHALKNOTS;
+    while(i+3<run.d.length&&(z+run.d[i+2])*10<want){z+=run.d[i+2];i+=2;}
+    const next=run.d[i+2]*10||1, f=clamp((want-z*10)/next,0,1), last=k===CHALKNOTS*LAPS;
+    const t=last?run.t:Math.min(run.t,(i/2+f)*GT), v=clamp(Math.round((t-sum)/CHALSTEP),1,1023);
+    sum+=v*CHALSTEP;
+    const side=lerp(run.d[i+1],run.d[i+3]??run.d[i+1],f)/100;
+    pts.push(b32(v,2)+b32(Math.round((clamp(side,-CHALSIDE,CHALSIDE)/CHALSIDE+1)*15),1));
+  }
+  return Math.abs(sum-run.t)<.05?pts.join(''):'';
+}
+// back to a ghost like the one of the time trial: a smooth curve through the points
+function chalGhost(c){
+  const ts=[0], xs=[.35], n=CHALKNOTS*LAPS, D=c.len/CHALKNOTS;
+  for(let k=0;k<n;k++){ts.push(ts[k]+parseInt(c.ghost.substr(k*3,2),32)*CHALSTEP);xs.push((parseInt(c.ghost[k*3+2],32)/15-1)*CHALSIDE);}
+  ts[n]=c.t;
+  const v=ts.map((t,k)=>k?D/(t-ts[k-1]):0), m=v.map((a,k)=>!k?0:k===n?a:2*a*v[k+1]/(a+v[k+1])), z=[], x=[];
+  for(let i=0,k=0;i*GT<=c.t;i++){
+    while(k<n-1&&ts[k+1]<i*GT)k++;
+    const w=ts[k+1]-ts[k], f=(i*GT-ts[k])/w, g1=1-f;
+    z.push(D*k+D*f*f*(3-2*f)+w*f*g1*(g1*m[k]-f*m[k+1])); x.push(lerp(xs[k],xs[k+1],f));
+  }
+  z.push(c.len*LAPS); x.push(xs[n]);
+  return {t:c.t,z,x,img:CARS[c.car].imgs[1]};
+}
+function chalCode(c){
+  const s='BT1-'+(c.own?shapeOf(c.own)+'-'+c.own.name.replace(/ /g,'_'):'X'+String(c.track).padStart(2,'0'))+'-'+String.fromCharCode(65+c.car)
+    +b32(c.ups.reduce((a,u)=>a*4+u,0),2)+Math.round(c.t*100).toString(36).toUpperCase().padStart(4,'0')+'-'+c.ghost+'-'+c.by.replace(/ /g,'_');
+  return s+'-'+ownCheck(s);
+}
+// Finds a challenge in any text. null = no code, or something in it can not be true
+function chalRead(text){
+  const m=/BT1-(?:X(\d\d)|([A-Z][A-Z]-[A-Z]+-[^-]{1,14}))-([A-Z])([0-7][0-9A-V])([0-9A-Z]{4})-([0-9A-V]+)-([^-]{1,10})-([0-9A-Z]{4})/
+    .exec(String(text).slice(0,2000).toUpperCase().replace(/\s/g,''));
+  if(!m)return null;
+  const c={car:m[3].charCodeAt(0)-65,t:parseInt(m[5],36)/100,ghost:m[6],by:m[7].replace(/_/g,' ')}, u=parseInt(m[4],32);
+  c.ups=[u>>6,u>>4&3,u>>2&3,u&3];
+  if(m[1]){c.track=+m[1];if(!TRACKS[c.track])return null;c.len=TRACKS[c.track].TL;}
+  else{
+    const s='RT1-'+m[2]; c.own=ownRead(s+'-'+ownCheck(s)); if(!c.own||ownMissing(c.own))return null;
+    c.own.id=-1; c.own.rec={k:''}; c.len=ownMake(c.own).TL;
+  }
+  if(!CARS[c.car]||u>255||c.t<5||c.t>CHALMAX||c.ghost.length!==CHALKNOTS*LAPS*3||playerName(c.by)!==c.by||chalCode(c)!==m[0])return null;
+  // nobody drives faster than nitro, boost and slipstream together
+  let sum=0; const quick=c.len/CHALKNOTS/(CARS[c.car].max*2);
+  for(let k=0;k<c.ghost.length;k+=3){const v=parseInt(c.ghost.substr(k,2),32)*CHALSTEP;if(v<quick||c.ghost[k+2]>'U')return null;sum+=v;}
+  return Math.abs(sum-c.t)<.06?c:null;
+}
+
+// ---- driving ----
+function chalOpen(c){chal=c;chalEnd=null;page='chal';ownFoc='go';ownSay='';}
+function chalStart(){
+  chalSel=tsel; ownMode=mode; ownWon=[]; mode=GHOST; page=''; inCup=false;
+  if(chal.own){ownNow=chal.own;ownFrom='chal';ownUse(ownMake(chal.own));}else setTrack(chal.track);
+  chalOn=true; start();
+}
+function chalBack(){chalOn=false;own=null;mode=ownMode;setTrack(chalSel);page='chal';ownSay='';ownFoc=chalEnd&&chalEnd.diff<0?'send':'go';}
+// at the start of the time trial: the car and the ghost of my friend
+function chalReady(){car=carWith(CARS[chal.car],chal.ups);ghost=chalGhost(chal);}
+// at the end of every time trial; true = it was a challenge, so nothing else is saved
+function chalDone(){
+  if(mode!==GHOST||ownBotOn)return false;
+  chalRun={t:time,c:chalOn?chal.car:sel,u:chalOn?chal.ups:carUps(),d:ghostRec,own:own&&{place:ownNow.place,sky:ownNow.sky,pieces:ownNow.pieces,name:ownNow.name},track:tsel,len:TL};
+  if(!chalOn)return false;
+  const diff=(Math.round(time*100)-Math.round(chal.t*100))/100, laps=[];
+  // time of every lap against the ghost
+  const at=(z,d)=>{const i=z.findIndex(q=>q>=d);return i<1?0:(i-1+(d-z[i-1])/((z[i]-z[i-1])||1))*GT;}, z=[]; let s=0;
+  for(let i=0;i<ghostRec.length;i+=2){s+=ghostRec[i];z.push(s*10);}
+  for(let k=1,was=0;k<=LAPS;k++){const e=k===LAPS?diff:at(z,k*TL)-at(ghost.z,k*TL);laps.push(e-was);was=e;}
+  chalEnd={diff,laps};
+  if(!chal.mine||time<chal.mine.t)chal.mine=chalRun;
+  if(diff<0)chime(660,880,1100,1320,1760); else chime(300,240);
+  return true;
+}
+const chalAbs=d=>Math.abs(d).toFixed(2)+' s';
+function chalText(){
+  const d=chalEnd.diff;
+  return [d<0?'YOU BEAT '+chal.by+'!':d?d<1?'SO CLOSE!':'NOT YET!':'THE SAME TIME!',d<0?chalAbs(d)+' faster':d?chalAbs(d)+' too slow':'What a race!','You '+fmt2(time)+'   '+chal.by+' '+fmt2(chal.t)];
+}
+
+// ---- sending ----
+function chalSend(){
+  let r=chalOn||page==='chal'?chal.mine:chalRun; if(!r)return;
+  if(!chalOn&&page!=='chal'){   // my best drive here, if I know with which upgrades it was
+    const g0=loadMode(own?ownGhost(ownNow.id):ghostKey());
+    if(g0&&g0.t<r.t&&Array.isArray(g0.u)&&(!own||g0.k===own.k)&&loadGhost())r={...r,t:g0.t,c:g0.c,u:g0.u.map(v=>clamp(v|0,0,3)),d:g0.d};
+  }
+  const c={own:r.own,track:r.track,car:r.c,ups:r.u,t:Math.round(r.t*100)/100,by:'',ghost:r.t>CHALMAX?'':chalPack(r,r.len)};
+  if(!c.ghost)return ask('This drive was too long to send. Try again!','','OK',()=>'',true);
+  let name=''; try{name=playerName(localStorage.getItem(CHALNAME)||'');}catch(e){}
+  ask('Your name for your friend',name,'OK',v=>{
+    c.by=playerName(v); if(!c.by)return 'Write a name first';
+    try{localStorage.setItem(CHALNAME,c.by);}catch(e){}
+    const text='Beat my time '+fmt2(c.t)+'! Racing: MY TRACKS, PASTE A CODE: '+chalCode(c);
+    shareBox('Your time '+fmt2(c.t)+'. Send all of this to a friend!',text,()=>{askTitle('Copied! Now paste it in a message');chime(660,990);});
+  },false,10);
+}
+// the big button on the last screen of a time trial
+const chalCan=()=>state==='over'&&mode===GHOST&&overT<=0&&!!chalRun;
+function chalKey(code){if(code!=='KeyC'||!chalCan())return false;chalSend();return true;}
+function chalTap(x,y){if(!chalCan()||y<504)return false;audio();if(x>220&&x<740)chalSend();return true;}
+function chalHud(){
+  if(chalOn&&state==='count')T('Beat '+chal.by+': '+fmt2(chal.t),480,100,28,'#6f6');
+  if(chalOn&&state==='over')chalEnd.laps.forEach((d,i)=>T('Lap '+(i+1)+' '+(d<0?'-':'+')+Math.abs(d).toFixed(2),260+i*220,335,22,d<0?'#6f6':'#f93'));
+  if(!chalCan())return;
+  R(h,'#1c2b3a',0,508,960,88); R(h,'#fd4',220,512,520,80); R(h,'#2a6a2a',224,516,512,72);
+  T('[C] '+(chalOn?'SEND YOURS BACK':'CHALLENGE A FRIEND'),480,563,32,'#fff');
+}
+function chalBtns(add){
+  add('back',10,8,140,54,'◄ BACK',ownOpen);
+  if(chal.own)add('keep',10,416,290,60,'SAVE THIS TRACK',()=>{
+    const i=owns.findIndex(o=>ownCode(o)===ownCode(chal.own));
+    if(i>=0)return tell('It is in MY TRACKS already');
+    if(ownAdd({...chal.own})){tell('Now it is in MY TRACKS');chime(520,660,780);}
+  });
+  if(chal.mine)add('send',610,416,340,60,'SEND YOURS BACK',chalSend,{hot:1});
+  add('go',280,512,400,80,chal.mine?'AGAIN':'DRIVE!',chalStart,{big:1});
+}
+function chalDraw(){
+  const c=chal, t=c.own?ownMake(c.own):TRACKS[c.track], q=CARS[c.car], m=ownView(t,10,102,592,308), n=t.map.length;
+  T(c.by+' CHALLENGES YOU!',555,48,34,'#fd4');
+  box(10,70,592,340); R(h,t.theme.grass[0],13,73,586,334);
+  if(c.own)ownMap(t,m,20,undefined,c.own.pieces);
+  else{h.lineJoin='round';ownLine(t,m,0,n+2,'#000',28);ownLine(t,m,0,n+2,t.theme.rumble[1],23);ownLine(t,m,0,n+2,'#667',20);ownLine(t,m,0,n+2,'#fff',2,[7,9]);}
+  T(c.own?c.own.name:t.name,306,104,26,'#fff');
+  box(610,70,340,340); h.drawImage(q.imgs[1],690,84,180,108);
+  T('You both drive',780,222,18,'#8ac'); T(q.name,780,250,28,'#fff');
+  T('Time to beat',780,292,18,'#8ac'); T(fmt2(c.t),780,330,40,'#6f6');
+  T(c.mine?'Your best '+fmt2(c.mine.t):'A ghost shows the way',780,372,18,c.mine&&c.mine.t<c.t?'#6f6':'#fff');
+  T(ownSay||'Only for the glory: no money, no records',480,498,20,ownSay&&ownSayBad?'#f93':'#3cf');
 }
 
 // ---------- 3D drawing ----------

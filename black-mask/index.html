@@ -1729,7 +1729,7 @@ function scare(x,y,r){for(const p of peds)if(!p.dead&&p.call<=0&&Math.hypot(p.x-
 const KOPART=.05, KOMAX=1000;   // the part of my cash that a knock-out costs, and the most. Under $2000 it stays at $100
 function knock(text,spot,fine,loseAmmo){
   if(state!=='play')return;
-  if(job)jobFail({ARRESTED:'THE POLICE GOT YOU',DROWNED:'YOU DROWNED'}[text]||'YOU WERE '+text);
+  if(job&&!heistKeep())jobFail({ARRESTED:'THE POLICE GOT YOU',DROWNED:'YOU DROWNED'}[text]||'YOU WERE '+text);
   taxi=null; evEnd();
   if(fine)fine=Math.max(fine,stars?paintFee():0,Math.min(KOMAX,Math.round(money*KOPART/10)*10));   // the hospital wants more from a rich man, and it is no cheap way out of a chase
   state='down'; down={t:3,text,spot,fine,loseAmmo,why:text==='KNOCKED OUT'?hurtBy:''};
@@ -1746,6 +1746,7 @@ function wakeUp(){
   if(down.loseAmmo)Object.assign(P,noGuns());
   if(down.loseAmmo)partsKept();
   state='play'; say(down.loseAmmo?'You are free. The police kept your weapons':pay?'You paid $'+pay:'You are free to go'); down=null;
+  if(job&&job.big)heistBack();
   save();
 }
 const inTank=()=>!!(P.car&&P.car.k.tank);
@@ -2045,7 +2046,7 @@ function useKey(){
   if(indoors()&&near(SPOT.home[0],SPOT.home[1],1.3)){openList('YOUR HOME',homeRows);return;}
   const bz=bizNear(); if(bz){openList(bz.name,()=>bizRows(bz));return;}
   const c=nearestCar(); if(!c)return;
-  if(c.mine||c.ai==='ev')tone(900,.15,'square',.05,1300);   // my own car: no crime
+  if(c.mine||c.heist||c.ai==='ev')tone(900,.15,'square',.05,1300);   // my own car: no crime
   else if(c.ai===1){   // somebody is driving it: the driver gets out and runs
     newPed(c.x+Math.sin(c.a)*.9,c.y-Math.cos(c.a)*.9,5);
     crime(1.5); say(c.k.bike?'Bike stolen!':'Car stolen!');
@@ -2729,6 +2730,7 @@ function startJob(c){
   if(job.hard){job.pay*=2;}
   brief={name:MIS[type].name+(job.hard?': HARD':''),how:job.hard?[...MIS[type].how,(type==='gang'?'More men than before.':'The police know about it: 3 stars at once.')+' Double pay!']:MIS[type].how,pay:job.pay,from:c}; state='brief'; mAtk=false;   // the game waits while I read what to do
   if(st)storyCard(st,type);
+  if(type==='bank'&&!st&&level()>=HEIST.lvl)heistStart();
   job.how=brief.how;   // the pause screen shows it again
   tone(520,.15,'square',.05,780);
 }
@@ -2787,6 +2789,7 @@ function updateJob(dt){
       if(P.car&&near(j.b.x,j.b.y,2)&&Math.abs(P.car.v)<3)jobDone(); else if(j.t<=0)jobFail(LATE);
     }
   }
+  if(j.big)return heistTick(j,dt);
   if(j.type==='bank'){
     const [bx,by]=SPOT.bank;
     if(j.step===0){if(!P.car&&near(bx,by,1.3)){j.step=1;j.t=5;say('Stay here until the bar is full');}}
@@ -3040,6 +3043,7 @@ function jobText(){
   if(!job&&works(NINA))return'STORY: Nina waits at the red light';
   if(!job)return CONTACTS.some(works)?'Follow the arrow to a blue, pink or white light':'';
   const j=job, t='  ('+Math.ceil(j.t)+' s left)';
+  if(j.big)return heistText(j,t);
   if(j.type==='delivery')return j.step?'Bring the package to the yellow light'+t:'Go to the yellow light: pick up the package';
   if(j.type==='steal')return j.step?'Drive this car to the garage (yellow light)':'Go to the yellow light: get in the car (E)';
   if(j.type==='copcar')return j.step?'Drive the police car to the garage (yellow light)':'Go to the yellow light: get in the police car (E)';
@@ -3072,6 +3076,7 @@ function marks(){
   else if(j.type==='delivery'||j.type==='getaway'||j.type==='vip')m.push({k:'goal',x:j.step?j.b.x:j.a.x,y:j.step?j.b.y:j.a.y});
   else if(j.type==='steal'||j.type==='copcar')m.push(j.step?{k:'goal',x:SPOT.garage[0],y:SPOT.garage[1]}:{k:'goal',x:j.car.x,y:j.car.y});
   else if(j.type==='wreck')m.push({k:'goal',x:j.car.x,y:j.car.y});
+  else if(j.big)m.push({k:'goal',...heistGoal(j)});
   else if(j.type==='bank')m.push(j.step<2?{k:'goal',x:SPOT.bank[0],y:SPOT.bank[1]}:{k:'goal',x:SPOT.paint[0],y:SPOT.paint[1]});   // on foot nobody gets away from this one
   else if(j.type==='burglar'){if(!j.step)m.push({k:'goal',x:j.h[0],y:j.h[1]});}
   else if(j.type==='jail')m.push(j.step<2?{k:'goal',x:SPOT.jail[0],y:SPOT.jail[1]}:{k:'goal',x:j.b.x,y:j.b.y});
@@ -4598,6 +4603,101 @@ function seaWon(){
 }
 const newSea=()=>({seaWins:0,seaBest:0});
 function loadSea(s){prog.seaWins=Math.floor(num(s.seaWins,0,9999,0));prog.seaBest=num(s.seaBest,0,9999,0);}
+// ---------- vehicles: the big bank job ----------
+// From level 4 the bank job of Mama Rosa has three parts: 0-1 bring the vehicle for my way out to the bank, 2 the bags, 3 the escape.
+// After an arrest or a knock-out the same part starts again.
+const HEIST={lvl:4,pay:1,bag:.2,bags:3,heat:8,more:2,coast:3,   // pay = times the normal bank job, bag = extra pay for every bag after the first, more = extra heat for it, coast = extra heat on the sea
+  door:[64.5,23.2], wait:[67,23.7], ramp:1, run:18, hide:[70,95], speed:7.6, spare:4.5,   // ramp = its number in RAMPS, run = where the run-up starts, hide = how far the hideout is
+  sea:[[112,150],[20,152]]};   // where a friend waits on the sea: from the west pier, from the east pier
+const WAYS={
+  bike:{name:'MOTORBIKE: jump over a ramp',kind:15,get:'Get the motorbike: yellow light'},
+  boat:{name:'SPEED BOAT: from the pier to the open sea',kind:3,get:'Get the car: yellow light'},
+  car:{name:'FAST CAR: a race against the clock',kind:7,get:'Get the fast car: yellow light'},
+};
+function heistStart(){
+  const pay=Math.round(jobPay('bank',job.by)*HEIST.pay/10)*10;
+  Object.assign(job,{big:1,part:0,bags:0,hard:false,pay,base:pay});
+  brief.name='THE BIG BANK JOB'; brief.pay=pay;
+  brief.how=['Choose your way out and bring that vehicle to the bank.','Fill a bag at the yellow light in the back room. More bags: more police!','Get away. If they catch you, you try this part again.'];
+}
+function heistCar(x,y,a){
+  cars=cars.filter(c=>c===P.car||Math.hypot(c.x-x,c.y-y)>2.2);
+  const c=newCar(x,y,a,CK[WAYS[job.way].kind]); c.heist=1; cars.push(c); job.car=c;
+}
+function heistChoose(way){
+  job.way=way;
+  const [x,y]=HEIST.door, l=carSpots   // not in a row: other cars would block it
+    .filter(s=>!s.police&&Math.hypot(s.x-x,s.y-y)>8&&!near(s.x,s.y,8)&&!carSpots.some(o=>o!==s&&Math.hypot(o.x-s.x,o.y-s.y)<4)).sort((a,b)=>Math.hypot(a.x-x,a.y-y)-Math.hypot(b.x-x,b.y-y)), s=l[Math.random()*4|0]||l[0];
+  heistCar(s.x,s.y,s.a);
+}
+const heistRows=()=>Object.keys(WAYS).map(k=>({text:WAYS[k].name,right:'choose',on:true,fn:()=>{closeMenu();heistChoose(k);}}));
+function heistEscape(){   // part 3 starts
+  const j=job; j.part=3; j.step=0; j.run=0; j.guard=0; myJump=null; j.pay=Math.round(j.base*(1+HEIST.bag*(j.bags-1))/10)*10;
+  if(j.way==='car'){j.b=roadSpot(HEIST.hide[0],P.x,P.y,HEIST.hide[1]);j.t=(Math.abs(j.b.x-P.x)+Math.abs(j.b.y-P.y))/HEIST.speed+HEIST.spare;}
+}
+function heistTick(j,dt){
+  if(!j.way){if(j.asked)heistChoose('car');else{j.asked=1;openList('YOUR WAY OUT',heistRows);}return;}   // list closed without a choice: the car
+  const [bx,by]=SPOT.bank, [x,y]=HEIST.door;
+  if(j.part<2){
+    if(j.car.wreck||!cars.includes(j.car)){j.part=0;heistChoose(j.way);say('It is broken. There is another one');}
+    j.part=P.car!==j.car?0:near(x,y,4)&&Math.abs(P.car.v)<3?2:1;
+    if(j.part===2){say('Good place. Now go in');tone(700,.1,'square',.05,1000);}
+  }else if(j.part===2){
+    if(P.car||!near(bx,by,j.step?2:1.3)){j.step=0;if(j.bags)heistEscape();return;}
+    if(!j.step){j.step=1;j.t=5;}
+    j.t-=dt; if(j.t>0)return;
+    j.bags++; j.t=5; tone(700,.1,'square',.05,1000+j.bags*200);
+    addHeat(j.bags>1?HEIST.more:HEIST.heat); alertAround(P.x,P.y,30);
+    if(j.bags===1)say('ALARM!');
+    if(j.bags>=HEIST.bags)heistEscape();
+  }else{
+    if(j.way==='car'){
+      j.t-=dt;
+      if(near(j.b.x,j.b.y,2.5))return heistDone();
+      if(j.t<=0){banner={text:LATE,sub:'TRY THE ESCAPE AGAIN',t:3,bad:1};heistBack();}
+    }else if(j.way==='boat'){
+      const q=heistGoal(j);
+      if(atSea()&&!j.guard){j.guard=1;boatT=0;addHeat(HEIST.coast);}   // the first police boat comes at once
+      if(!atSea()||!near(q.x,q.y,4))j.step=0;   // the friend needs some seconds to take the bags
+      else if(!j.step){j.step=1;j.t=5;}
+      else if((j.t-=dt)<=0)heistDone();
+    }else{
+      const q=RAMPS[HEIST.ramp], a=(P.x-q.x)*DX[q.d]+(P.y-q.y)*DY[q.d], s=Math.abs((P.x-q.x)*DY[q.d]-(P.y-q.y)*DX[q.d]);
+      if(a<-HEIST.run+3&&a>-HEIST.run-8&&s<4)j.run=1; else if(a>1||s>7)j.run=0;   // first the light at the run-up, then the one at the ramp
+      if(myJump&&myJump.done&&myJump.ok)heistDone();   // any other ramp is fine too
+    }
+  }
+}
+function heistDone(){heat=0;setStars();for(const c of cops)c.alert=false;jobDone();}
+// the light for this moment
+function heistGoal(j){
+  if(j.part===0)return j.car?{x:j.car.x,y:j.car.y}:{x:HEIST.door[0],y:HEIST.door[1]};
+  if(j.part===1)return{x:HEIST.door[0],y:HEIST.door[1]};
+  if(j.part===2)return{x:SPOT.bank[0],y:SPOT.bank[1]};
+  if(j.way==='car')return{x:j.b.x,y:j.b.y};
+  if(j.way==='boat'){
+    if(atSea()){if(j.sea===undefined)j.sea=P.x<72?0:1;return{x:HEIST.sea[j.sea][0],y:HEIST.sea[j.sea][1]};}
+    j.sea=undefined; const b=near2(cars.filter(c=>isBoat(c)&&!c.ai&&!c.wreck&&c.y<128)); return b?{x:b.x,y:b.y}:{x:PIERS[0]+.5,y:125};
+  }
+  const q=RAMPS[HEIST.ramp], o=j.run?0:HEIST.run; return{x:q.x-DX[q.d]*o,y:q.y-DY[q.d]*o};
+}
+function heistText(j,t){
+  if(!j.way||j.part===0)return j.way?WAYS[j.way].get:'';
+  if(j.part===1)return'Drive to the bank: yellow light';
+  if(j.part===2)return j.bags?'Bag '+j.bags+' of '+HEIST.bags+': run now, or stay for more':j.step?'Stay here...':'Go into the bank: yellow light in the back room';
+  return j.way==='car'?'Drive to the hideout: yellow light'+t:j.way==='boat'?atSea()?j.step?'Stay here...':'Sail to the yellow light and stop':'Take a boat at the pier: yellow light':'Jump over the ramp: they can not follow!';
+}
+// arrest or knock-out: the job waits for me
+const heistKeep=()=>!!job.big&&!!job.way;
+function heistBack(){
+  const j=job; if(j.part<2)return;
+  if(j.part===2){j.bags=0;j.step=0;}
+  P.car=null; P.x=HEIST.door[0]; P.y=HEIST.door[1]-.9; P.a=0; P.hp=maxHp(); P.wet=false;
+  cops=cops.filter(c=>c.dead||c.gang||!near(c.x,c.y,14)); cars=cars.filter(c=>c.ai!==2||!near(c.x,c.y,18));   // a fair start
+  heistCar(...HEIST.wait,0);
+  if(j.part===3){heat=0;setStars();addHeat(HEIST.heat+HEIST.more*(j.bags-1));heistEscape();}
+}
+
 // ---------- vehicles: a bet on my own race ----------
 // Before GO the horn raises the bet: a part of my money, so it stays exciting when I am rich. The rivals drive harder for it.
 const BET={part:[0,.05,.1,.2],skill:.05,min:1000,time:2.5};   // part of my money, extra skill for every step, the money I need, seconds left after a press

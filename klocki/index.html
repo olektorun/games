@@ -372,7 +372,7 @@ const BED=200,BED_DIR=[[-1,0],[1,0],[0,-1],[0,1]],isBed=b=>b>=BED&&b<BED+8,isLow
 // Machines, ids 210 to 242 (see the section "machines"). isGear = the thin ones: they have no picture here, gearMesh() draws them.
 // RAIL: along z, along x, 4 curves, 4 slopes up to the west, east, north, south. STATION: along z, along x.
 // LEVER: off on the floor, on a wall in the west, east, north, south, then the same five switched on. BUTTON: the same five places.
-const RAIL=210,STATION=220,BLAST=222,LEVER=223,BUTTON=233,PLATE=238,WIRE=239,LAMPOFF=240,LAUNCH=241,CUSHION=242,CART=120;
+const RAIL=210,STATION=220,BLAST=222,LEVER=223,BUTTON=233,PLATE=238,WIRE=239,LAMPOFF=240,LAUNCH=241,CUSHION=242,CART=120,ROD=121,SMALLFISH=122,BIGFISH=123,BOOT=124;
 const isRail=b=>b>=RAIL&&b<BLAST,isLever=b=>b>=LEVER&&b<BUTTON,isButton=b=>b>=BUTTON&&b<PLATE,isSwitch=b=>b>=LEVER&&b<=PLATE;
 const isGear=b=>isRail(b)||b>=LEVER&&b<=WIRE,isFlat=b=>isRail(b)||b===PLATE||b===WIRE,isMach=b=>b>=RAIL&&b<=CUSHION;
 const machBase=b=>b>=STATION&&b<BLAST?STATION:isRail(b)?RAIL:isLever(b)?LEVER:isButton(b)?BUTTON:b===LAMPOFF?LAMP:b;   // the block in the bag
@@ -2006,7 +2006,7 @@ function make(r,many){                       // many: up to one full stack
 }
 // The list of recipes has tabs. NOW: all I have the things for, sorted when the window opens. All other tabs always keep their order.
 let recTab='NOW';
-const TABS={NOW:0,TOOLS:id=>TOOLS[id]||[STICK,TORCH,WORKBENCH,FURNACE,CHEST,BED,LADDER,BOAT,ARMOUR,ARMOUR+1,ARMOUR+2].includes(id),
+const TABS={NOW:0,TOOLS:id=>TOOLS[id]||[STICK,TORCH,WORKBENCH,FURNACE,CHEST,BED,LADDER,BOAT,ROD,ARMOUR,ARMOUR+1,ARMOUR+2].includes(id),
   STONE:id=>[STONE,COBBLE,MOSSY,POLISHED,DARKSTONE,MARBLE,SBRICK,BRICK,CLAY,TILES,ROOF,GRAVEL,ICE,SNOW].includes(id),
   WOOD:id=>[PLANKS,LIGHTWOOD,DARKWOOD,CARVED,BOOKS,CLOTH,THATCH,DOOR].includes(id),
   STAIRS:id=>isHalf(id)||isStairs(id),COLOURS:id=>id>=COLOUR&&id<COLOUR+8,
@@ -2346,6 +2346,7 @@ const GOALS=[
   {id:'place',t:'Place '+EXPLORE.blocks+' blocks',tip:'Choose a block with 1-9, then the right button. Start a hut!',need:EXPLORE.blocks,at:()=>W.stat.placed,gift:[[GLASS,4]],survival:true},
   {id:'hut',t:'Stand inside your hut',tip:'Make walls 3 blocks high, then a roof between them. Jump to reach the top',need:1,at:()=>inHut()?1:0,gift:[[100,4],[GLASS,4]],survival:true},
   {id:'ore',t:'Dig out some ore',tip:'Black lumps in stone are coal',need:1,at:()=>W.stat.ore,gift:[[COAL,4],[TORCH,4]],survival:true},
+  {id:'fish',t:'Catch a fish',tip:'Make a fishing rod from sticks and leaves. Throw it into water and wait',need:1,at:()=>fishKinds(),gift:[[PIE,1]],survival:true},
 ];
 const mine=(x,y,z)=>SOLID[get(x,y,z)]&&changes.has((z*WX+x)*WY+y);   // a block the player put there
 function inHut(){
@@ -3716,7 +3717,7 @@ let fly=false,spaceT=-9;                     // spaceT: when SPACE went down las
 const baseOf=b=>isTorch(b)?TORCH:isDoor(b)?DOOR:isLadder(b)?LADDER:isBush(b)?0:isStairs(b)?b-(b-STAIRS)%4:isFence(b)?FENCE:isBed(b)?BED:isMach(b)?machBase(b):b;   // the block in the bag for each turned form
 // All blocks for the bag window, in groups. A block that is in no group comes at the end, so none is forgotten.
 const GROUPS=[
-  ['TOOLS',[...[1,2,3,4].flatMap(l=>[0,1,2,3].map(k=>toolId(k,l))),BOAT]],
+  ['TOOLS',[...[1,2,3,4].flatMap(l=>[0,1,2,3].map(k=>toolId(k,l))),BOAT,ROD]],
   ['STONE AND BRICK',[STONE,COBBLE,MOSSY,POLISHED,DARKSTONE,MARBLE,SBRICK,BRICK,TILES,ROOF]],
   ['WOOD AND CLOTH',[WOOD,PLANKS,LIGHTWOOD,DARKWOOD,CARVED,BOOKS,CLOTH,THATCH]],
   ['HALF BLOCKS AND STAIRS',[0,1,2].flatMap(i=>[HALF+i,STAIRS+4*i])],
@@ -3725,7 +3726,7 @@ const GROUPS=[
   ['GARDEN',[GRASS,DIRT,LEAVES,SNOWLEAF,ORANGELEAF,REDLEAF,YELLOWLEAF,PALMLEAF,HEDGE,FLOWERS,REED,SHROOM,GLOWSHROOM,FERN,DRYBUSH,FIREBLOOM,SHELL,CACTUS,STEM,REDCAP,BLUECAP,FENCE]],
   ['LAND AND WATER',[SAND,REDSAND,REDROCK,BANDROCK,ASH,HOTROCK,AUTGRASS,SOFTMOSS,GRAVEL,CLAY,SNOW,ICE,WATER]],
   ['ORE AND METAL',[COAL_ORE,COPPER_ORE,IRON_ORE,CRYSTAL_ORE,COPPERB,IRONB]],
-  ['FOOD AND SEEDS',[BERRY,101,102,103,110,PIE,SEED,104]],
+  ['FOOD AND SEEDS',[BERRY,101,102,103,110,SMALLFISH,BIGFISH,PIE,SEED,104]],
   ['MACHINES',[BLAST,RAIL,STATION,CART,LEVER,BUTTON,PLATE,WIRE,LAUNCH,CUSHION]],
   ['THINGS',[BED,DOOR,LADDER,CHEST,WORKBENCH,FURNACE]],
 ];
@@ -4766,7 +4767,7 @@ hooks.broke.push((x,y,z,b)=>{if(b===PALMLEAF&&mode!=='build'&&Math.random()<.25&
 ITEMS[BOAT]={n:'Boat',tip:'Hold it in your hand in the water and you sail, fast',icon:itemPic(['.....aa.....','.....abb....','.....abbb...','.....abbbb..','.....aa.....','wwwwwwwwwwww','.wccccccccw.','..wwwwwwww..'],{a:'#6b4522',b:'#f4f0e0',w:'#a8672d',c:'#c98a4a'})};
 addRecipes([[BOAT,1,[PLANKS,6,STICK,2],0]]);
 const isWet=y=>get(Math.floor(P.x),Math.floor(y),Math.floor(P.z))===WATER;
-function sailing(){return !fly&&inv[cur]&&inv[cur].id===BOAT&&isWet(P.y-.35);}
+function sailing(){return !fly&&inv[cur]&&(inv[cur].id===BOAT||inv[cur].id===ROD&&countItem(BOAT))&&isWet(P.y-.35);}
 function sail(dt,x,z){
   const sp=(keys.ShiftLeft||keys.ShiftRight?14:10)*Math.min(1,Math.hypot(x,z)),k=Math.min(1,dt*2.5);
   P.vx+=(x*sp-P.vx)*k;P.vz+=(z*sp-P.vz)*k;
@@ -6374,7 +6375,7 @@ function nearBlast(){                        // a blast block in front of the pl
   return best;
 }
 let nowT=0,nowDo=null;                       // what the button (key G) does here: [word, action]
-function whatNow(){
+let whatNow=function(){
   if(ride)return [ride.on?'STOP':'GO',()=>cartGo(ride)];
   if(tool)return null;
   let c=null,d=3;for(const q of carts){const e=Math.hypot(q.fx-P.x,q.fy-P.y,q.fz-P.z);if(e<d){d=e;c=q;}}
@@ -6382,7 +6383,7 @@ function whatNow(){
   const i=nearBlast();return i>=0?['LIGHT',()=>lightFuse(i)]:null;
 }
 hooks.key.push(code=>{if(code==='KeyG'&&playing){const w=whatNow();if(w){w[1]();nowT=0;}return true;}});
-$('touch').insertAdjacentHTML('beforeend','<style>#tDo{right:108px;bottom:134px;width:80px;height:52px;border-color:#ffd94a;color:#ffd94a;font-size:16px}</style><div id="tDo" class="tb" style="display:none"></div>');
+$('touch').insertAdjacentHTML('beforeend','<style>#tDo{right:108px;bottom:180px;width:84px;height:50px;border-color:#ffd94a;color:#ffd94a;font-size:16px}</style><div id="tDo" class="tb" style="display:none"></div>');
 $('tDo').addEventListener('pointerdown',()=>{sendKey('keydown','KeyG');sendKey('keyup','KeyG');});
 hooks.hud.push(()=>{
   if(!playing)return;
@@ -7454,6 +7455,185 @@ function drawWild(m){
   }
 }
 hooks.draw.push(()=>{for(const m of herd)if(m.sky!==undefined&&mobDist(m)<58&&inView(m.x-1,m.y-1,m.z-1,m.x+1,m.y+2.2,m.z+1))drawWild(m);});
+
+// ---------- fishing ----------
+const FISH={                                 // times in seconds, distances in blocks
+  far:18,line:24,wait:[2.5,6],bite:1.9,      // how far a throw goes and the line holds, how long nothing happens, time to pull when the float dips
+  start:.45,tap:.11,gap:.2,rush:[1.5,2.8],rushT:.45,rushK:2,   // tug of war: 0 = gone, 1 = caught. One tap, shortest time between two taps that count, pause between two jerks of the fish, how long and how strong a jerk is
+  lost:.04,small:3,big:6,                    // a fish of another land may come by too (share), food from a small and a big one
+};
+FOODS[SMALLFISH]=FISH.small;FOODS[BIGFISH]=FISH.big;
+// n: name, col: body and fins, cm: size, pull: strength (part of the bar each second, a big one is stronger), w: how often, in: lands (landMap numbers, none = everywhere), night: 1 only then, 0 only by day, deep: far from the shore
+const CATCH=[
+  {id:'dottle',n:'Dottle',col:['#7fb2d9','#f0c64a'],cm:[8,24],pull:.1,w:6,night:0,give:SMALLFISH},
+  {id:'moonfin',n:'Moonfin',col:['#b9b4ee','#fff3b8'],cm:[14,38],pull:.13,w:7,night:1,give:SMALLFISH},
+  {id:'noodle',n:'Frost noodle',col:['#e8f6ff','#74c3e8'],cm:[30,75],pull:.12,w:7,in:[1,9],give:SMALLFISH},
+  {id:'grumbler',n:'Sun grumbler',col:['#f2a03c','#c8452e'],cm:[18,45],pull:.14,w:7,in:[2,7,11],give:BIGFISH},
+  {id:'whisker',n:'Mudwhisker',col:['#7d6a48','#4c7a3c'],cm:[25,70],pull:.14,w:7,in:[3,10],give:BIGFISH},
+  {id:'skipper',n:'Leaf skipper',col:['#6fbf52','#d97a2e'],cm:[10,28],pull:.11,w:7,in:[4,5,6],give:SMALLFISH},
+  {id:'ember',n:'Ember gill',col:['#3a2a30','#ff6a1e'],cm:[16,40],pull:.15,w:7,in:[8],give:BIGFISH},
+  {id:'lantern',n:'Deep lantern',col:['#2f4a7d','#7dffe0'],cm:[35,90],pull:.16,w:2,deep:true,give:BIGFISH},
+  {id:'snorble',n:'Grand snorble',col:['#c56bb8','#ffd94a'],cm:[80,165],pull:.17,w:.6,rare:true,give:BIGFISH},
+  {id:'boot',n:'Old boot',col:['#7a4b2a','#4a2c18'],cm:[24,46],pull:.08,w:1,give:BOOT},
+  {id:'chest',n:'Small chest',col:['#a8672d','#e8c23a'],cm:[20,35],pull:.13,w:.6,rare:true},
+];
+const LOOT_F=[[COAL,5],[COPPER_BAR,2],[IRON_BAR,1],[TORCH,6],[SEED,4]];
+let line=null,caught={},leap=null;           // line: the float in the water.  caught: id -> biggest size.  leap: the catch that flies to the player
+const holdsRod=()=>handId()===ROD;
+const fishKinds=()=>Object.keys(caught).length;
+function endLine(t){line=null;nowT=0;if(t)say(t,3);}
+function waterAt(){                          // the first water on the way of the look
+  const [dx,dy,dz]=lookDir();
+  for(let t=.5;t<FISH.far;t+=.15){
+    const x=P.x+dx*t,y=P.y+EYE+dy*t,z=P.z+dz*t,b=get(Math.floor(x),Math.floor(y),Math.floor(z));
+    if(b===WATER)return x>1&&z>1&&x<WX-1&&z<WZ-1?[x,y,z]:null;
+    if(SOLID[b])return null;
+  }
+  return null;
+}
+function throwLine(){
+  if(get(Math.floor(P.x),Math.floor(P.y+EYE),Math.floor(P.z))===WATER){say('Not under water!',2);return;}
+  const p=waterAt();
+  if(!p){say(touchOn?'Tap the water to throw the float':'Look at water and click',2.5);return;}
+  let y=Math.floor(p[1]);while(get(Math.floor(p[0]),y+1,Math.floor(p[2]))===WATER)y++;
+  line={x:p[0],y:y+.875,z:p[2],st:'fly',t:0,dip:0,early:-9,nib:1};
+  noise(.25,2200,.14);tone(300,700,.18,.08);nowT=0;
+}
+function pickCatch(){
+  const x=Math.floor(line.x),z=Math.floor(line.z),l=landMap[z*WX+x]||0;let d=0;while(d<6&&get(x,Math.floor(line.y)-d,z)===WATER)d++;
+  const w=CATCH.map(c=>c.night!==undefined&&c.night!==(isNight()?1:0)||c.deep&&d<5?c.w*FISH.lost*.3:c.in&&!c.in.includes(l)?c.w*FISH.lost*.5:c.w);
+  let r=Math.random()*w.reduce((a,b)=>a+b,0),i=0;while((r-=w[i])>0&&i<w.length-1)i++;
+  const c=CATCH[i],s=Math.random()**1.6;return {c,cm:Math.round(c.cm[0]+(c.cm[1]-c.cm[0])*s),pull:c.pull*(.85+1.1*s)};   // big ones are rare
+}
+function rodAction(){                        // one click, tap or press of the button
+  if(leap)return;
+  const f=line;
+  if(!f){throwLine();return;}
+  if(f.st==='fly')return;
+  if(f.st==='wait'){                         // too soon. A second tap takes the float back
+    if(clock-f.early<1.6)endLine('The float is back');
+    else{f.early=clock;say(touchOn?'Wait until the float goes down. Tap again - take it back':'Wait until the float goes down. Click again - take it back',3);}
+    return;
+  }
+  if(f.st==='bite'){f.st='fight';f.t=0;f.k=FISH.start;f.rush=1.2;f.jerk=0;f.tap=-9;say('',.1);nowT=0;}
+  if(clock-f.tap<FISH.gap)return;
+  f.tap=clock;f.k+=FISH.tap;f.dip=.25;tone(420+f.k*420,520+f.k*420,.05,.1);
+}
+function landIt(){
+  const {c,cm}=line.fish,old=caught[c.id],rec=old&&cm>old;
+  leap={c,t:0,x:line.x,y:line.y,z:line.z,cm};
+  splashSound(.35);line=null;nowT=0;
+  if(!old||rec)caught[c.id]=cm;
+  let more='';
+  if(mode!=='build'){
+    if(c.give)keep(c.give);else{const [id,n]=LOOT_F[Math.random()*LOOT_F.length|0];keep(id,n);more='   +'+n+' '+itemName(id);}
+  }
+  if(!old||c.rare){winSound();banner(c.n.toUpperCase()+'!',(old?'':'NEW!   ')+cm+' cm'+more+'   '+fishKinds()+' / '+CATCH.length);}
+  else{popSound();say(c.n+'   '+cm+' cm'+(rec?'   YOUR BIGGEST ONE!':'')+more,3.5);if(rec)winRail();}
+}
+hooks.update.push(dt=>{
+  if(leap&&(leap.t+=dt)>1)leap=null;
+  const f=line;if(!f)return;
+  if(!holdsRod()||ride){endLine();return;}
+  if(Math.hypot(f.x-P.x,f.y-P.y,f.z-P.z)>FISH.line){endLine('The line was too short');return;}
+  if(get(Math.floor(f.x),Math.floor(f.y-.1),Math.floor(f.z))!==WATER){endLine();return;}
+  f.t+=dt;f.dip=Math.max(0,f.dip-dt*1.5);
+  if(f.st==='fly'){if(f.t>.55){f.st='wait';f.t=0;f.end=FISH.wait[0]+Math.random()*(FISH.wait[1]-FISH.wait[0]);splashSound(.12);addBits(f.x,f.y,f.z,6,[.7,.85,1],2);}return;}
+  if(f.st==='wait'){
+    if(f.nib&&f.t>f.end-.9){f.nib=0;f.dip=.12;noise(.06,1400,.06);}      // a small touch comes first
+    if(f.t<f.end)return;
+    f.st='bite';f.t=0;f.fish=pickCatch();nowT=0;
+    splashSound(.35);tone(880,1320,.16,.2);tone(880,1320,.16,.2,.2);addBits(f.x,f.y,f.z,16,[.75,.88,1],4);
+    say(touchOn?'NOW! PULL!':'NOW! CLICK!',FISH.bite);
+    return;
+  }
+  if(f.st==='bite'){
+    f.dip=.3;if((f.t*5|0)!==((f.t-dt)*5|0))addBits(f.x,f.y,f.z,2,[.75,.88,1],2.5);
+    if(f.t>FISH.bite){f.st='wait';f.t=0;f.nib=1;f.end=2+Math.random()*2.5;f.fish=null;nowT=0;say('Too late. Wait, another one will come',2.5);}
+    return;
+  }
+  // tug of war
+  f.jerk-=dt;if((f.rush-=dt)<=0){f.rush=FISH.rush[0]+Math.random()*(FISH.rush[1]-FISH.rush[0]);f.jerk=FISH.rushT;splashSound(.16);addBits(f.x,f.y,f.z,8,[.75,.88,1],3.5);}
+  f.k-=f.fish.pull*(f.jerk>0?FISH.rushK:1)*dt;
+  if(f.k>=1)landIt();
+  else if(f.k<=0){const c=f.fish;tone(400,160,.3,.15);endLine('It got away!  It was '+c.cm+' cm long. Try again');}
+});
+hooks.reset.push(()=>{line=leap=null;});
+hooks.use.unshift(()=>{
+  if(tool||ride||!holdsRod())return;
+  if(!line&&!waterAt()&&target)return;       // a door, a chest or a friend in front of the player works as always
+  mouseR=false;useT=0;rodAction();return true;
+});
+hooks.hit.unshift(()=>{if(!tool&&holdsRod()&&line&&(line.st==='bite'||line.st==='fight')){rodAction();return true;}});
+{
+  const old=whatNow;whatNow=()=>!ride&&!tool&&holdsRod()&&(line||waterAt()||!old())?[!line?'THROW':line.st==='bite'||line.st==='fight'?'PULL!':'WAIT',rodAction]:old();
+}
+// --- pictures ---
+$('hud').insertAdjacentHTML('beforeend',`<style>
+#fBar{position:absolute;left:50%;top:30%;width:220px;margin-left:-110px;text-align:center;font-weight:bold;font-size:17px;text-shadow:2px 2px #000;display:none}
+#fBar div{height:16px;margin-top:4px;background:rgba(0,0,0,.6);border:3px solid #fff}
+#fBar i{display:block;height:100%}
+#fBook{display:none;background:rgba(8,12,24,.6);border-left:4px solid #6ab8ff;padding:5px 8px;font-size:10px;text-shadow:1px 1px #000}
+#fBook>b{font-size:13px;color:#6ab8ff}
+#fBook div{display:grid;grid-template-columns:repeat(3,1fr);gap:2px 4px;margin-top:3px}
+#fBook p{margin:0;white-space:nowrap;line-height:1.15}
+#fBook canvas{width:20px;height:20px;image-rendering:pixelated;vertical-align:-5px;margin-right:3px}
+#fBook .no{opacity:.45}
+#tDo.now{background:#c8302a;color:#fff;border-color:#fff}
+.fishing #wGoal,.fishing #goal{display:none!important}
+</style><div id="fBar"><span></span><div><i></i></div></div>`);
+$('left').insertAdjacentHTML('beforeend','<div id="fBook"></div>');
+const fishIcon=([a,b])=>itemPic(['...........','....bb.....','b..aaaaa...','bbaaaaaaaa.','.baaaaaewaa','bbaaaaaaaa.','b..aaaaa...','....bb.....'].map(r=>r.padEnd(16,'.')).map(r=>'..'+r.slice(0,14)),{a,b,e:'#101018',w:a});
+const bootPic=itemPic(['...aaaaaa.......','...abbbba.......','...abbbba.......','...abbbba.......','...abbbbaaa.....','...abbbbbbbaa...','...abbbbbbbbba..','...aaaaaaaaaaa..','...ccc..ccccc...'],{a:'#4a2c18',b:'#8a5a34',c:'#2a1a10'});
+const chestPic=itemPic(['..aaaaaaaaaaaa..','..abbbbbbbbbba..','..aaaaaccaaaaa..','..abbbbccbbbba..','..abbbbbbbbbba..','..abbbbbbbbbba..','..aaaaaaaaaaaa..'],{a:'#5e3714',b:'#a8672d',c:'#e8c23a'});
+const catchPic=c=>c.id==='boot'?bootPic:c.id==='chest'?chestPic:fishIcon(c.col);
+ITEMS[ROD]={n:'Fishing rod',tip:'Throw it into water, wait, then pull',icon:itemPic(['............HH..','..........HHh...','.........Hh.w...','........Hh..w...','.......Hh...w...','......Hh....w...','.....Hh.....w...','....Hh......w...','...gHg.....rrr..','..gHg......www..','..Hh............'],{...WOODC,w:'#e8f0ff',r:'#e0392f',g:'#d2d6df'})};
+ITEMS[SMALLFISH]={n:'Small fish',tip:'food',icon:fishIcon(['#8fb8d6','#4f7fa8'])};
+ITEMS[BIGFISH]={n:'Big fish',tip:'good food',icon:fishIcon(['#e09a5a','#a8552a'])};
+ITEMS[BOOT]={n:'Old boot',tip:'Who lost it? You can throw it away',icon:bootPic};
+addRecipes([[ROD,1,[STICK,3,LEAVES,2],0]]);
+let bookKey='';
+hooks.hud.push(()=>{
+  const on=playing&&holdsRod()&&!ride,fight=on&&line&&line.st==='fight',book=on&&!fight&&!(line&&line.st==='bite');
+  document.body.classList.toggle('fishing',on);
+  $('fBar').style.display=fight?'block':'none';
+  if(fight){$('fBar').firstChild.textContent=touchOn?'TAP, TAP, TAP!':'CLICK, CLICK, CLICK!';const i=$('fBar').querySelector('i');i.style.width=clamp(line.k,0,1)*100+'%';i.style.background=line.jerk>0?'#ff5a3a':line.k>.6?'#5fe07a':'#ffd94a';}
+  const now=on&&line&&(line.st==='bite'||fight);$('tDo').classList.toggle('now',!!now);
+  $('fBook').style.display=book?'block':'none';
+  if(book&&!touchOn&&!line&&$('wHint').textContent==='')$('wHint').textContent=waterAt()?'RIGHT BUTTON - THROW THE FLOAT':'LOOK AT WATER TO FISH';
+  const key=JSON.stringify(caught);if(!book||key===bookKey)return;
+  bookKey=key;
+  const e=$('fBook'),g=document.createElement('div');e.innerHTML='<b>FISH BOOK '+fishKinds()+' / '+CATCH.length+'</b>';
+  for(const c of CATCH){const p=document.createElement('p'),cm=caught[c.id];if(cm)p.append(catchPic(c),cm+' cm');else{p.className='no';p.append('   ?');}const s=c.n.split(' ').pop();p.append(document.createElement('br'),cm?s[0].toUpperCase()+s.slice(1):'...');g.append(p);}
+  e.append(g);
+});
+function drawCatch(c,x,y,z,yaw,s){
+  const [a,b]=c.col.map(q=>hx(q).map(v=>v/255)),q=Math.sin(yaw),k=Math.cos(yaw),at=(f,u,w,h,l,col,o=0)=>drawBox(x+q*f*s+k*o*s,y+u*s,z-k*f*s+q*o*s,w*s,h*s,l*s,yaw,col);
+  if(c.id==='boot'){at(0,0,.3,.22,.7,a);at(-.18,.2,.3,.5,.32,a);at(0,-.06,.32,.07,.74,b);return;}
+  if(c.id==='chest'){at(0,0,.7,.35,.5,a);at(0,.35,.72,.16,.52,a);at(.26,.25,.14,.16,.05,b);return;}
+  const long=c.id==='noodle'?1.5:1;
+  at(0,0,.26,.36,.8*long,a);at(.45*long,.06,.2,.24,.22,a);at(-.52*long,-.04,.08,.46,.24,b);at(0,.34,.07,.16,.4,b);
+  for(const o of [-.13,.13])at(.42*long,.18,.05,.08,.08,[.05,.05,.08],o);
+}
+hooks.draw.push(()=>{
+  if(leap){
+    const k=Math.min(1,leap.t),e=k*k,x=P.x+Math.sin(P.yaw)*1.4,z=P.z-Math.cos(P.yaw)*1.4;
+    drawCatch(leap.c,leap.x+(x-leap.x)*e,leap.y+(P.y+1.1-leap.y)*e+Math.sin(k*3.14)*1.8,leap.z+(z-leap.z)*e,k*7,.55+leap.cm/160);
+  }
+  if(!playing||!holdsRod()||ride)return;
+  const s=Math.sin(P.yaw),c=Math.cos(P.yaw),p=(f,r,u)=>[P.x+s*f+c*r,P.y+EYE-eyeLow+u,P.z-c*f+s*r];
+  const bend=line&&line.st==='fight'?.25+.1*Math.sin(clock*22):line&&line.st==='bite'?.15:0,a=p(.45,.4,-.5),t=p(1.5-bend*.6,.3,.35-bend);
+  const row=(a,b,n,w,col,sag=0)=>{for(let i=0;i<=n;i++){const k=i/n;drawBox(a[0]+(b[0]-a[0])*k,a[1]+(b[1]-a[1])*k-sag*Math.sin(k*3.14)-w/2,a[2]+(b[2]-a[2])*k,w,w,w,P.yaw,col);}};
+  row(a,t,26,.045,[.55,.37,.2]);
+  if(!line){row(t,[t[0],t[1]-.35,t[2]],5,.015,[.9,.93,1]);drawBox(t[0],t[1]-.45,t[2],.07,.1,.07,0,[.88,.22,.18]);return;}
+  const f=line,q=f.st==='fly'?Math.min(1,f.t/.55):1,fight=f.st==='fight',near=fight?clamp(f.k-FISH.start,0,1)*.45:0,sw=fight?Math.sin(clock*7)*.35+(f.jerk>0?Math.sin(clock*31)*.25:0):0;
+  const x=t[0]+(f.x+(P.x-f.x)*near+c*sw-t[0])*q,z=t[2]+(f.z+(P.z-f.z)*near+s*sw-t[2])*q;
+  const y=t[1]+(f.y-t[1])*q+(q<1?Math.sin(q*3.14)*2:Math.sin(clock*2.6)*.025)-Math.min(.2,f.dip*.8);
+  row(t,[x,y+.1,z],22,.018,[.92,.95,1],f.st==='wait'?.5:f.st==='fly'?.1:0);
+  drawBox(x,y-.08,z,.17,.13,.17,0,[.97,.97,.97],true);drawBox(x,y+.04,z,.17,.11,.17,0,[.9,.2,.16],true);drawBox(x,y+.15,z,.04,.1,.04,0,[.95,.9,.4],true);
+  if(f.st==='bite'){const h=y+.75+Math.abs(Math.sin(clock*9))*.15;drawBox(x,h+.22,z,.16,.5,.16,P.yaw,[1,.85,.2],true);drawBox(x,h,z,.16,.15,.16,P.yaw,[1,.85,.2],true);}
+});
+saveParts.fish={get:()=>caught,set(v){caught={};for(const c of CATCH)if(v&&v[c.id]>0)caught[c.id]=Math.min(999,+v[c.id]);bookKey='';}};
 
 // ---------- start ----------
 let last=performance.now();

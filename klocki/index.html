@@ -1197,7 +1197,8 @@ function eatSlot(i){                         // false = no food in this slot
   const s=inv[i],f=s&&FOODS[s.id];
   if(!f)return false;
   if(mode==='build'&&isBlock(s.id))return false;   // a mushroom is a block too
-  if(eatCool>0||mode==='build')return true;
+  if(mode==='build'){say('You are never hungry in the building world',2);return true;}
+  if(eatCool>0)return true;
   if(LIFE.food>19&&!(s.id===PIE&&LIFE.hp<HPMAX)){say('You are not hungry',1);return true;}
   if(s.id===PIE)LIFE.hp=Math.min(HPMAX,LIFE.hp+CRAFT.pieHeal);
   eatCool=.6;LIFE.food=Math.min(FOODMAX,LIFE.food+f);
@@ -1424,7 +1425,8 @@ function shotsUpdate(dt){
 function useHelper(){
   const s=inv[cur],id=s&&s.id;
   if(!(id>=104&&id<=107))return false;
-  if(eatCool>0||mode==='build')return true;
+  if(mode==='build'&&id!==104)return true;
+  if(eatCool>0)return true;
   if(id===104){
     if(!P.ground)return true;
     P.vy=MOB_TUNE.jelly;P.ground=false;LIFE.soft=true;say('Boing!',1);
@@ -1435,7 +1437,8 @@ function useHelper(){
     if(LIFE.hp>=HPMAX){say('You are healthy',1);return true;}
     LIFE.hp=Math.min(HPMAX,LIFE.hp+MOB_TUNE.moonHeal);say('You feel better',1.5);
   }
-  eatCool=id===105?.4:.6;useOne(cur);return true;
+  if(mode!=='build')eatCool=id===105?.4:.6;   // there it is not counted down
+  useOne(cur);return true;
 }
 // ---- where monsters appear: near, but out of sight and never closer than 12 blocks
 function spawnMonster(){
@@ -1975,7 +1978,7 @@ function drawBag(){
 function drawSide(){
   const g=$('sideG');
   if(mode==='build'){
-    $('sideT').textContent='ALL BLOCKS';g.className='grid';
+    $('sideT').textContent='ALL BLOCKS AND TOOLS';g.className='grid';
     const top=g.scrollTop;g.replaceChildren(...blockList());g.scrollTop=top;
   }else drawRecipes();
 }
@@ -3535,6 +3538,7 @@ let fly=false,spaceT=-9;                     // spaceT: when SPACE went down las
 const baseOf=b=>isTorch(b)?TORCH:isDoor(b)?DOOR:isLadder(b)?LADDER:isBush(b)?0:isStairs(b)?b-(b-STAIRS)%4:isFence(b)?FENCE:isBed(b)?BED:b;   // the block in the bag for each turned form
 // All blocks for the bag window, in groups. A block that is in no group comes at the end, so none is forgotten.
 const GROUPS=[
+  ['TOOLS',[...[1,2,3,4].flatMap(l=>[0,1,2,3].map(k=>toolId(k,l))),BOAT]],
   ['STONE AND BRICK',[STONE,COBBLE,MOSSY,POLISHED,DARKSTONE,MARBLE,SBRICK,BRICK,TILES,ROOF]],
   ['WOOD AND CLOTH',[WOOD,PLANKS,LIGHTWOOD,DARKWOOD,CARVED,BOOKS,CLOTH,THATCH]],
   ['HALF BLOCKS AND STAIRS',[0,1,2].flatMap(i=>[HALF+i,STAIRS+4*i])],
@@ -3543,6 +3547,7 @@ const GROUPS=[
   ['GARDEN',[GRASS,DIRT,LEAVES,SNOWLEAF,HEDGE,FLOWERS,REED,SHROOM,CACTUS,FENCE]],
   ['LAND AND WATER',[SAND,GRAVEL,CLAY,SNOW,ICE,WATER]],
   ['ORE AND METAL',[COAL_ORE,COPPER_ORE,IRON_ORE,CRYSTAL_ORE,COPPERB,IRONB]],
+  ['FOOD AND SEEDS',[BERRY,101,102,103,PIE,SEED,104]],
   ['THINGS',[BED,DOOR,LADDER,CHEST,WORKBENCH,FURNACE]],
 ];
 function toggleFly(){fly=!fly;spaceT=-9;jumpT=0;say(fly?'FLYING   SPACE - up   C - down   SHIFT - fast':'Flying is off',2);}
@@ -3560,7 +3565,7 @@ function pickBlock(){                        // the block I look at comes into t
 }
 function toHand(id){                         // a full bar: it takes the place of the block in the hand
   let i=inv.findIndex((s,j)=>j<9&&s&&s.id===id);
-  if(i<0){i=inv[cur]?inv.findIndex((s,j)=>j<9&&!s):cur;if(i<0)i=cur;inv[i]={id,n:1};}
+  if(i<0){i=inv[cur]?inv.findIndex((s,j)=>j<9&&!s):cur;if(i<0)i=cur;inv[i]=TOOLS[id]?{id,n:1,w:TOOLS[id].w}:{id,n:1};}
   choose(i);
 }
 // The bag in the building mode: only the bar and the list of all blocks. A click brings a block into the hand.

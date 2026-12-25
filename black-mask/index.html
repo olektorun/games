@@ -1659,7 +1659,7 @@ function resetWorld(){
   for(const o of objs){o.broken=false;if(o.k.r)objAt[at(o.x|0,o.y|0)]=o;}   // put back what cars knocked over
   for(const d of doors){d.want=0;door[d.i]=0;}
   cars=carSpots.map(s=>newCar(s.x,s.y,s.a,s.police?PCK:anyKind()));
-  seaReset();
+  homeBike(); seaReset();
   for(let i=0;i<16;i++)newTraffic(0);
   for(let i=0;i<4;i++)newCop(false,false,20);
   for(let i=0;i<26;i++)newPed();
@@ -2535,7 +2535,7 @@ function raceTick(dt){
     }
     tone(700,.1,'square',.05,1000);
   }
-  if(race.place===race.cars.filter(q=>!q.wreck).length&&race.place)raceEnd('YOU ARE THE LAST ONE',0);
+  if(race.place===race.cars.filter(q=>!q.wreck).length&&race.place)race.duel?duelEnd(2):raceEnd('YOU ARE THE LAST ONE',0);
 }
 // one of the other racers. It brakes before a corner, waits a bit when it is far in front, and hurries when it is far behind.
 function raceCar(c,dt){
@@ -3177,6 +3177,7 @@ function continueGame(){
   }
   picks=picks.filter(p=>!near(p.x,p.y,25));   // or loading again and again would drop new cash next to me
   state='play'; lookOut(); say('Welcome back!'); heat=num(s.heat,0,22,0); setStars();
+  if(!s.jumps&&NINA.n)for(const l of [2,3])if(level()>=l)sideNews(l);   // a save from before the bikes: tell what is new
   const by=CONTACTS.find(c=>c.name===s.on);   // a running mission is not in the save, so tell where to start it again
   if(by&&works(by)){by.wait=5;banner={text:'MISSION STOPPED',sub:'START IT AGAIN AT THE LIGHT OF '+by.name,t:5,bad:1};}
 }
@@ -3492,7 +3493,8 @@ function evRun(p,sp,dt){
 const evNear=(x,y,r)=>1-Math.min(1,Math.hypot(P.x-x,P.y-y)/r);   // how loud a thing is
 // Money that lies there for a while. v = how much
 function evCash(x,y,v,sec){picks.push({k:'cash',x,y,v,till:time+sec});return picks[picks.length-1];}
-const evFree=()=>state==='play'&&!job&&!race&&!taxi&&!gig&&!stars&&!banner&&!later.length&&!hot()&&!P.wet&&!indoors()&&!inTank()&&NINA.n>0&&!needGun()&&!inFight()&&
+const evFree=()=>state==='play'&&!job&&!race&&!taxi&&!gig&&!stars&&!banner&&!later.length&&!hot()&&P.y<123&&!indoors()&&!inTank()&&NINA.n>0&&!(needGun()&&money<600)&&!inFight()&&   // right after the first mission the way to the gun shop comes first
+ 
   !CONTACTS.some(c=>works(c)&&near(JOBSPOTS[c.spot][0],JOBSPOTS[c.spot][1],5));
 function evStart(k){
   const list=k?[k]:Object.keys(EVENTS).map(n=>[n,(evSeen[n]||0)+Math.random()*.9]).sort((a,b)=>a[1]-b[1]).map(q=>q[0]);   // the ones I met least often come first
@@ -3520,7 +3522,7 @@ function evTick(dt){
     if(!evFree()){evWait=Math.max(evWait,6);return;}
     evWait-=dt; if(evWait<=0)evStart(); return;
   }
-  if(job||race||taxi||gig||P.wet||stars>(ev.on?1:0)||Math.hypot(ev.x-P.x,ev.y-P.y)>LIFE.far)return evEnd();   // one star while I help is no chase yet
+  if(job||race||taxi||gig||P.wet||atSea()||stars>(ev.on?1:0)||Math.hypot(ev.x-P.x,ev.y-P.y)>LIFE.far)return evEnd();   // one star while I help is no chase yet
   for(const p of peds)if(p.ev&&!p.dead)p.gone=false;   // the city must not tidy them away
   ev.t-=dt; EVENTS[ev.k].tick(ev,dt);
 }
@@ -3536,7 +3538,7 @@ const EVENTS={
     tick(e,dt){
       e.age+=dt; e.x=e.p.x; e.y=e.p.y; const d=gapTo(e.p,P);
       if(d<9)e.on=true;
-      if(d<(P.car?1.2:.85))e.got(); else if(e.t<=0||d>40)evEnd(0,e.on?'The thief got away':'');
+      if(d<(P.car?1.2:.85)&&myZ()<.6)e.got(); else if(e.t<=0||d>40)evEnd(0,e.on?'The thief got away':'');
     },
     text:()=>'PURSE THIEF: catch them!',
   },
@@ -3746,7 +3748,7 @@ function boxMan(p,dt){
 const WX={clear:{rain:0,fog:0,grey:0},rain:{rain:.65,fog:.15,grey:.7},storm:{rain:1,fog:.3,grey:1},fog:{rain:0,fog:1,grey:.45}};
 const WET={grip:.45,brake:.35};   // how much of the grip and of the brakes is gone on a wet street
 const wx={k:'clear',t:99,rain:0,fog:0,grey:0,wet:0,bolt:0,flash:0,boom:0,far:0};
-const wxGrip=n=>1-n*wx.wet, wxSee=()=>1-.45*wx.fog-.12*wx.rain;   // wxSee: how far the police and other people see now
+const wxGrip=n=>1-n*(carB?0:wx.wet), wxSee=()=>1-.45*wx.fog-.12*wx.rain;   // wxSee: how far the police and other people see now
 let wxNow=0, wxNext=0;
 // The colours are made again only when this number changes. That takes some milliseconds, so at most once in 1.2 seconds.
 function wxKey(){if(time>=wxNext||time<wxNext-2){const k=Math.round(wx.grey*8)+Math.round(wx.fog*10)*9+Math.round(wx.wet*5)*99;if(k!==wxNow){wxNow=k;wxNext=time+1.2;}}return wxNow;}
@@ -3899,7 +3901,8 @@ function loadSide(s){
   fitGuns();
 }
 // a new level: tell what is new and where it is
-const SIDENEWS={4:[['CAR WORKSHOP','AT THE PAINT SHOP. LETTER S ON THE MAP'],['SHOOTING RANGE','ON THE BEACH. LETTER T ON THE MAP']],5:[['GUN PARTS','IN THE GUN SHOP'],['PIZZA ROUND','LETTER D ON THE MAP. COME WITH A CAR']],6:[['YOUR OWN TANK','FOR SALE IN THE CAR WORKSHOP']]};
+const SIDENEWS={2:[['MOTORBIKES','LOOK FOR ONE NEAR YOUR HOME. DO NOT CRASH!'],['RAMPS','JUMP WITH A CAR. LETTER J ON THE MAP']],3:[['SPEED BOATS','AT THE BEACH. LETTER Y ON THE MAP']],
+  4:[['CAR WORKSHOP','AT THE PAINT SHOP. LETTER S ON THE MAP'],['SHOOTING RANGE','ON THE BEACH. LETTER T ON THE MAP']],5:[['GUN PARTS','IN THE GUN SHOP'],['PIZZA ROUND','LETTER D ON THE MAP. COME WITH A CAR']],6:[['YOUR OWN TANK','FOR SALE IN THE CAR WORKSHOP']]};
 function sideNews(l){for(const [text,sub] of SIDENEWS[l]||[])later.push({text:'NEW: '+text,sub,t:3.5,lvl:1});}
 
 // --- the workshop: upgrades for the car of my garage. They belong to the garage, so a lost car comes back with all of them ---
@@ -4229,6 +4232,10 @@ function flyTick(dt){
   hurtPlayer(Math.min(BIKE.max,BIKE.hurt+(f.dv-BIKE.fall)*BIKE.per),'you fell off the bike');
 }
 // a rider who is not me falls: an officer lies there for a moment and then goes on on foot
+function homeBike(){   // one bike always stands near my home, so a new player finds it
+  const l=cars.filter(c=>!c.k.police).sort((a,b)=>Math.hypot(a.x-SPOT.start[0],a.y-SPOT.start[1])-Math.hypot(b.x-SPOT.start[0],b.y-SPOT.start[1]));
+  if(l.length)l[0].k=CK[CARN];
+}
 function riderFalls(c){
   const cop=c.ai===2, far=Math.hypot(c.x-P.x,c.y-P.y);
   c.ai=0; c.v*=.4; c.s=0; c.lie=1; if(far<14)bang(.25,.2);
@@ -4339,7 +4346,7 @@ function airDrive(c,dt,steer){
   // the landing: the car must look where it flies
   const v=Math.hypot(f.vx,f.vy), bad=f.bad||(v>4&&Math.abs(angTo(c.a,Math.atan2(f.vy,f.vx)))>RAMP.ok);
   c.z=0; c.air=null; thud(c);
-  for(let i=0;i<4;i++)fx.push({puff:2,x:c.x+Math.random()-.5,y:c.y+Math.random()-.5,z:.05,t:.5,s:.3});
+  for(let i=0;i<4;i++)fx.push({puff:2,x:c.x+Math.random()-.5,y:c.y+Math.random()-.5,z:.05,t:.25,s:.2});   // short: at this speed my camera flies through it
   if(me)stuntEnd(!bad);
   if(bad){
     if(c.k.bike){if(me)throwOff(c,11,f.vx,f.vy);else if(c.ai)riderFalls(c);}
@@ -4389,7 +4396,7 @@ function drawRamp(s){
   const q=s.q, w=(q.w||RAMP.wid)/2, H=RAMP.h, [cu,cs]=onRamp(q,camX,camY);
   g.save(); g.beginPath();   // only the columns that are in front of the walls
   let run=-1; for(let x=0;x<=W;x++){const vis=x<W&&zbuf[x]>s.d0-.8;if(vis&&run<0)run=x;else if(!vis&&run>=0){g.rect(run,0,x-run,VH);run=-1;}}
-  g.clip(); g.globalAlpha=clamp(1.6-s.d0/24,.3,1);
+  g.clip(); g.globalAlpha=clamp(1.6-s.d0/(24-13*wx.fog),.3-.26*wx.fog,1);   // the fog hides it like all other things
   if(cu>1){drawFace(q,[[1,-w,0],[1,w,0],[1,w,H],[1,-w,H]],'#7a5230');for(const a of [-.45,.05,.45])drawFace(q,[[1,a-.06,0],[1,a+.06,0],[1,a+.06,H],[1,a-.06,H]],'#4a2e1c');}
   for(const e of [-1,1])if(cs*e>w){drawFace(q,[[0,w*e,0],[1,w*e,0],[1,w*e,H]],e>0?'#8a5c38':'#6a4428');drawFace(q,[[.55,w*e,0],[.62,w*e,0],[.62,w*e,H*.62],[.55,w*e,H*.55]],'#4a2e1c');}
   if(CAMH>cu*H){
@@ -4427,7 +4434,7 @@ function stuntHud(){
   if(s&&s.done&&!banner){
     hudBig(s.ok?'STUNT '+s.pts:'BAD LANDING',380,300,5,s.ok?'#fd4':'#f55',0,1+Math.max(0,stuntT-2.8)*2);
     hudHint(Math.round(s.len*2.5)+' m long, '+(s.top*2.5).toFixed(1)+' m high'+(s.over.size?', over '+s.over.size+(s.over.size>1?' cars':' car'):''),328,17,'#fff');
-    if(s.note)hudBig(s.note,380,360,hudFit(s.note,3,720),'#6d6');
+    if(s.note)hudBig(s.note,380,360,hudFit(s.note,3,touchUsed?430:720),'#6d6');
     return;
   }
   if(P.car&&!prog.jumps.length&&!banner&&!hot()){const q=RAMPS.find(q=>near(q.x,q.y,12)&&(P.x-q.x)*DX[q.d]+(P.y-q.y)*DY[q.d]<0&&Math.abs((P.x-q.x)*DY[q.d]-(P.y-q.y)*DX[q.d])<3);if(q)hudHint('RAMP: go straight and fast!',416,18,'#fd3');}
@@ -4439,7 +4446,7 @@ const stuntBlips=blip=>{RAMPS.forEach((q,i)=>{if(near(q.x,q.y,24))blip(q.x+DX[q.
 // The sea starts at row 123 and goes on to row M-2. Boats only move on water, cars only on land: see carB in carSolid.
 // max = my boat. cop, star, copMax = how fast a police boat is, more for every star. see = how far it sees me, off = when it gives up,
 // first, every = seconds until it comes, board = seconds next to my slow boat until I am arrested
-const BOATS={max:14,cop:10.4,star:.45,copMax:12.6,see:18,seeN:14,off:42,first:3,every:14,board:2};
+const BOATS={max:14,cop:9.4,star:.45,copMax:12.2,see:18,seeN:14,off:42,first:3,every:14,board:2};
 const SEAPRIZE={first:300,win:50,max:500};
 const RIVALB={skill:.9,step:.05,win:.04};   // the other boats: part of RIVAL.top for the slowest one, more for each next one, more for every race I won
 const BOATFEEL={acc:8.5,turn:2.1,grip:2.3,mass:1.3};   // it slides a lot
@@ -4547,7 +4554,7 @@ function boatAI(c,dt){
 }
 function boatCop(c,dt){
   c.cop=true; c.ramT-=dt;
-  const m=P.car, d=Math.hypot(c.x-P.x,c.y-P.y), pv=m?Math.hypot(m.v,m.s):0, sees=stars>0&&d<(nightF()>.5?BOATS.seeN:BOATS.see)&&los(c.x,c.y,P.x,P.y);
+  const m=P.car, d=Math.hypot(c.x-P.x,c.y-P.y), pv=m?Math.hypot(m.v,m.s):0, sees=stars>0&&d<(nightF()>.5?BOATS.seeN:BOATS.see)*wxSee()&&los(c.x,c.y,P.x,P.y);
   if(sees){lastX=P.x;lastY=P.y;seenNow=true;c.lost=0;}else c.lost+=dt;
   if(!stars||d>BOATS.off||c.lost>12){   // it goes home
     if(d>20){c.gone=1;return;}
@@ -5263,7 +5270,7 @@ function update(dt){
       P.res[w]=Math.min(ammoMax(w),P.res[w]+WP[w].cap); if(msgT<1||!msg.startsWith('WANTED'))say('+'+WP[w].cap+' '+WP[w].name.toLowerCase()+' ammo');
     }
     else if(p.k==='cash'){const v=p.v||50+(Math.random()*5|0)*25;money+=v;say('+$'+v);}
-    else if(P.med<medMax()){P.med++;say('Medkit in the bag (H to use)');}
+    else if(P.med<medMax()){P.med++;say(touchUsed?'Medkit in the bag':'Medkit in the bag (H to use)');}
     else continue;
     p.gone=true; tone(700,.1,'square',.05,1000);
   }
@@ -5953,13 +5960,13 @@ function hud(){
       PADS.forEach((q,i)=>{dot(q[0],q[1],'#fd3',7,'^');if(!i)legend.push(['#fd3','^','Helipad: fly to the other one']);});
       SPOT.guns.forEach((q,i)=>{dot(q.out[0],q.out[1],'#f93',7,'W');if(!i)legend.push(['#f93','W','Gun shop: weapons, vest, medkits']);});
       put(RACE.x,RACE.y,'#57f','R','Street race: come with a car');
-      PIERS.forEach(x=>dot(x+.5,125,'#5ff',7,'V')); legend.push(['#5ff','V','Speed boats. The boat race is near']); dot(SEARACE.x,SEARACE.y,'#57f',7,'R');
+      PIERS.forEach(x=>dot(x+.5,125,'#5ff',7,'Y')); legend.push(['#5ff','Y','Speed boats. The boat race is near']); dot(SEARACE.x,SEARACE.y,'#57f',7,'R');
       if(level()>=GIGLVL.range)put(RANGE.x,RANGE.y,MARKCOL.range,'T','Shooting range');
       if(level()>=GIGLVL.pizza)put(PIZZA.x,PIZZA.y,MARKCOL.pizza,'D','Pizza round: come with a car');
       put(SPOT.start[0],SPOT.start[1],'#7f8','H','Your home: sleep here');
       BIZ.forEach((b,i)=>{dot(b.x,b.y,MARKCOL.biz,7,'B');if(!i)legend.push([MARKCOL.biz,'B','Business: buy it, it pays you']);});
       for(const c of CONTACTS)if(!c.story||STORY[c.n])put(JOBSPOTS[c.spot][0],JOBSPOTS[c.spot][1],MARKCOL[c.k],c.name[0],c.name+(c.story?': the story':': missions'));
-      for(const i of prog.jumps)dot(RAMPS[i].x,RAMPS[i].y,'#fff',4);
+      RAMPS.forEach((q,i)=>dot(q.x,q.y,prog.jumps.includes(i)?'#fff':'#fc3',6,'J')); legend.push(['#fc3','J','Ramp: jump with a car (white: done)']);
       for(const m of marks())if(m.k==='goal'){dot(m.x,m.y,time%.6<.3?'#fd3':'#a80',8,'');}
       for(const c of cops)if(!c.dead&&(c.gang||(stars>0&&c.alert)))dot(c.x,c.y,c.gang?'#f80':'#f33',3);
       if(cops.some(c=>c.gang))legend.push(['#f80','','Orange: the gang']);

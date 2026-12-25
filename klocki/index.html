@@ -1177,8 +1177,9 @@ hooks.hit.push(()=>{
   if(hitCool<=0){hitCool=MOB_TUNE.hitTime;hurtMob(m,hitPower(),P.x,P.z);}
   return true;                               // also while waiting, so a fast click does not dig
 });
-function useFood(){
-  const s=inv[cur],f=s&&FOODS[s.id];
+const useFood=()=>eatSlot(cur);
+function eatSlot(i){                         // false = no food in this slot
+  const s=inv[i],f=s&&FOODS[s.id];
   if(!f)return false;
   if(mode==='build'&&isBlock(s.id))return false;   // a mushroom is a block too
   if(eatCool>0||mode==='build')return true;
@@ -1186,7 +1187,7 @@ function useFood(){
   if(s.id===PIE)LIFE.hp=Math.min(HPMAX,LIFE.hp+CRAFT.pieHeal);
   eatCool=.6;LIFE.food=Math.min(FOODMAX,LIFE.food+f);
   run('mob','eat','player',P.x,P.y,P.z);
-  say('Yum!',1);useOne(cur);return true;
+  say('Yum!',1);useOne(i);return true;
 }
 hooks.broke.push((x,y,z,b)=>{if(b===LEAVES&&mode!=='build'&&Math.random()<.1&&!give(100))say('+1 Berries',1.5);});
 function spawnAnimals(near,far){             // a small group on the grass
@@ -4441,6 +4442,8 @@ $('hud').insertAdjacentHTML('afterbegin',`<style>
 #tSneak,#tSleep{right:18px;width:80px;height:42px}
 #tSneak{bottom:108px}
 #tSleep{bottom:158px;color:#b9c8ff}
+#tEat{right:108px;bottom:62px;width:64px;height:64px;flex-direction:column;font-size:13px;gap:1px}
+#tEat canvas{width:28px;height:28px;image-rendering:pixelated;pointer-events:none}
 #tPause,#tBag{top:12px;width:56px;height:50px}
 #tPause{right:12px}
 #tBag{right:76px}
@@ -4475,7 +4478,7 @@ $('hud').insertAdjacentHTML('afterbegin',`<style>
 .touch #life{bottom:52px;width:160px;height:42px;margin-left:-80px}
 .touch #name{bottom:52px;font-size:13px}
 .touch .surv #name,.touch.surv #name,.touch #hud.surv #name{bottom:95px}
-.touch #msg,.touch #hud.surv #msg{left:150px;right:110px;bottom:113px;font-size:15px}
+.touch #msg,.touch #hud.surv #msg{left:150px;right:176px;bottom:113px;font-size:15px}
 .touch #left{left:8px;top:8px;width:min(230px,calc(50vw - 136px));max-width:none;gap:4px}
 .touch #wGoal,.touch #goal,.touch #wParts{font-size:11px;line-height:1.25;padding:4px 7px}
 .touch #wGoal b{font-size:12px;margin:1px 0}
@@ -4508,9 +4511,9 @@ $('hud').insertAdjacentHTML('afterbegin',`<style>
 </style>
 <div id="touch"><div id="tZone"><div id="tBase"><i></i></div></div>
 <div id="tPause" class="tb">II</div><div id="tBag" class="tb">BAG</div>
-<div id="tJump" class="tb">JUMP</div><div id="tSneak" class="tb">SNEAK</div><div id="tSleep" class="tb">SLEEP</div></div>`);
+<div id="tJump" class="tb">JUMP</div><div id="tSneak" class="tb">SNEAK</div><div id="tSleep" class="tb">SLEEP</div><div id="tEat" class="tb"></div></div>`);
 bagEl.insertAdjacentHTML('beforeend','<div id="tClose" class="tb">X</div>');
-menu.insertAdjacentHTML('beforeend','<button id="tSound" class="small"></button><p id="tHelp">LEFT STICK - walk, push it far - run &nbsp; DRAG - look<br>TAP - build, use, hit &nbsp; HOLD - dig<br>IN THE BAG: tap or pull things, hold - half, tap twice - move</p>');
+menu.insertAdjacentHTML('beforeend','<button id="tSound" class="small"></button><p id="tHelp">LEFT STICK - walk, push it far - run &nbsp; DRAG - look<br>TAP - build, use, hit &nbsp; HOLD - dig &nbsp; EAT - eat food<br>IN THE BAG: tap or pull things, hold - half, tap twice - move</p>');
 document.body.insertAdjacentHTML('beforeend','<div id="turn"><i></i>TURN YOUR PHONE</div>');
 
 let touchOn=false,sharp=1;
@@ -4519,6 +4522,7 @@ let walkF=0,walkS=0,runs=false,sneakOn=false,sleepOn=false;
 let look=null,stick=null,pull=null;          // the fingers: on the world, on the stick, in the bag
 // Texts of the game speak of keys. They are changed when they come on the screen, so the other sections need not know about fingers.
 const WORDS=[
+  [/Choose food and press the right button/,'Press EAT'],
   [/Press SPACE two times/,'Press FLY'],[/FLYING .*/,'FLYING'],[/ *\((Z - undo|J - all)\)/,''],[/J - your photos/,'TASKS - your photos'],[/ *\(J - close\)/,''],[/^(BUILDING )?CHALLENGE/,'$1TASK'],
   [/Choose a block for it with 1-9/,'Tap a block in the bar'],[/corners with the mouse/,'corners with your finger'],[/with B and V/,'with BOX and COPY'],
   [/first \(right button\)/,'first (tap it)'],[/HOLD (THE )?LEFT BUTTON/,'HOLD YOUR FINGER'],[/^Right button\./,'Tap the ground.'],[/press the right button/,'tap'],
@@ -4699,7 +4703,25 @@ $('tSleep').addEventListener('pointerdown',()=>{
 });
 $('bar').addEventListener('pointerdown',e=>{
   const i=[...$('bar').children].indexOf(e.target.closest('.slot'));
-  if(touchOn&&playing&&i>=0)choose(i);
+  if(!touchOn||!playing||i<0)return;
+  if(i===cur)eatSlot(i);                     // a second tap on food in the bar eats it
+  choose(i);
+});
+// EAT takes the food in the hand, or else the food in the bag that fits the hunger best. So nothing has to be chosen first.
+function foodSlot(){
+  if(mode==='build')return -1;
+  if(inv[cur]&&FOODS[inv[cur].id])return cur;
+  const want=FOODMAX-LIFE.food,cost=s=>{const f=FOODS[s.id];return s.id===PIE?99:f>want?50+f:want-f;};   // a pie also heals, keep it for last
+  let best=-1;inv.forEach((s,i)=>{if(s&&FOODS[s.id]&&(best<0||cost(s)<cost(inv[best])))best=i;});
+  return best;
+}
+$('tEat').addEventListener('pointerdown',()=>{const i=foodSlot();if(playing&&i>=0){eatSlot(i);barDirty=true;}});
+let eatShown=-1;                             // the item that the button shows now
+hooks.hud.push(()=>{
+  if(!touchOn)return;
+  const i=foodSlot(),id=i<0?0:inv[i].id,b=$('tEat');
+  if(id!==eatShown){eatShown=id;b.style.display=id?'':'none';if(id)b.replaceChildren(iconOf(id),'EAT');}
+  b.classList.toggle('on',LIFE.food<=14);b.style.opacity=LIFE.food>19?.5:1;
 });
 $('tSound').onclick=()=>{mute=!mute;showMute();if(sndOut)sndOut.gain.value=mute?0:.7;save();};
 const heldKeys={};

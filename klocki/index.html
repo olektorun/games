@@ -257,7 +257,7 @@ for(let i=DOOR;i<=RIPE;i++)SHAPE[i]=[i-DOOR];
   for(const b of HALF_OF){SHAPE[BL.length]=[10];BL.push({n:'Half '+BL[b].n.toLowerCase(),t:BL[b].t,kind:1});}
   for(const b of HALF_OF)for(let i=0;i<4;i++){SHAPE[BL.length]=[10,11+i];BL.push({n:BL[b].n.replace(/s$/,'')+' stairs',t:BL[b].t,kind:1});}
 }
-const isStairs=b=>b>=STAIRS&&b<STAIRS+12,isHalf=b=>b>=HALF&&b<STAIRS,isCut=b=>b>=HALF&&b<STAIRS+12;
+const isStairs=b=>b>=STAIRS&&b<STAIRS+12,isHalf=b=>b>=HALF&&b<STAIRS,isCut=b=>b>=HALF&&b<STAIRS+12||isBed(b);
 // The second row of blocks, ids 128 to 153 (64 to 127 are items). The world holds one byte, so 255 is the end.
 const COBBLE=128,MOSSY=129,POLISHED=130,DARKSTONE=131,MARBLE=132,GRAVEL=133,CLAY=134,TILES=135,ROOF=136,THATCH=137,DARKWOOD=138,LIGHTWOOD=139,
   CARVED=140,CLOTH=141,BOOKS=142,HEDGE=143,WINDOW=144,ICE=145,SNOW=146,COPPERB=147,IRONB=148,GLOW=149,LANTERN=150,FLOWERS=151,FENCE=152;   // fence: 152 across z, 153 across x
@@ -321,6 +321,21 @@ const CACTUS=154,REED=155,SHROOM=156,SNOWLEAF=157,TRAVEL=158,BOAT=109;
 }
 const isPlant=b=>b===FLOWERS||b===REED||b===SHROOM;
 const isBlock=id=>id<64||id>127,isFence=b=>b===FENCE||b===FENCE+1,isLight=b=>isTorch(b)||b===LAMP||b===GLOW||b===LANTERN;
+// A bed takes two places: BED + 2 x turn + part. turn: the head is in the west, east, north or south. part: 0 = foot, 1 = head.
+const BED=200,BED_DIR=[[-1,0],[1,0],[0,-1],[0,1]],isBed=b=>b>=BED&&b<BED+8,isLow=b=>isHalf(b)||isBed(b);
+{
+  const quilt=(px,r,x,y)=>px(x,y,hx((x+y)%8<2?'#f0c64a':((x+y)>>3)&1?'#2f8f86':'#287c74').map(v=>v*(.97+r()*.05)));
+  const wood=(px,x,y)=>px(x,y,hx(y&1?'#8a5a2c':'#a06a35'));
+  const foot=tile((px,r)=>{for(let y=0;y<16;y++)for(let x=0;x<16;x++)quilt(px,r,x,y);});
+  // the pillow lies at the side where the head is; u goes from there to the foot
+  const heads=[(x,y)=>[x,y],(x,y)=>[15-x,y],(x,y)=>[y,x],(x,y)=>[15-y,x]].map(f=>tile((px,r)=>{
+    for(let y=0;y<16;y++)for(let x=0;x<16;x++){const [u,v]=f(x,y);if(u>8)quilt(px,r,x,y);else px(x,y,hx(u===0?'#8a5a2c':u>6?'#ffffff':v<2||v>13?'#d9d4c8':v===7||v===8?'#e6e1d6':'#f6f3ec'));}
+  }));
+  // only the lower half of a side is seen
+  const side=c=>tile((px,r)=>{for(let y=0;y<16;y++)for(let x=0;x<16;x++)if(y<12)c?px(x,y,hx(c)):quilt(px,r,x,y);else if(y<14||x<3||x>12)wood(px,x,y);else px(x,y,hx('#3a2614'));});
+  const sideF=side(''),sideH=side('#f1ede4');
+  for(let t=0;t<4;t++)for(const h of [0,1]){BL[BED+2*t+h]={n:'Bed',t:[h?heads[t]:foot,h?sideH:sideF,T_PLANK],kind:1};SHAPE[BED+2*t+h]=[10];}
+}
 // All numbers that set the pace of digging and making things. Change one at a time and play the start again.
 const CRAFT={
   // ores: block, lowest y, highest y, lumps in the world, blocks in a lump
@@ -793,14 +808,14 @@ function hits(x,y,z){
 // Half blocks and stairs. x,y,z = the player's feet, seen from the corner of the block.
 function inHalf(b,x,y,z,w=HW){                // w: half of the width of the body
   if(y<.5)return true;                       // the low half fills the whole square
-  if(isHalf(b)||y>=1)return false;
+  if(isLow(b)||y>=1)return false;
   const s=(b-STAIRS)%4;return s===0?x-w<.5:s===1?x+w>.5:s===2?z-w<.5:z+w>.5;
 }
 // the ray against the real shape, so a look over a half block goes on to what is behind it. o = the eye seen from the corner of the block
 function rayHalf(b,ox,oy,oz,dx,dy,dz){
   let best=null;
   const s=(b-STAIRS)%4,boxes=[[0,0,0,1,.5,1]];
-  if(!isHalf(b))boxes.push([s===1?.5:0,.5,s===3?.5:0,s===0?.5:1,1,s===2?.5:1]);
+  if(!isLow(b))boxes.push([s===1?.5:0,.5,s===3?.5:0,s===0?.5:1,1,s===2?.5:1]);
   for(const q of boxes){
     let t0=0,t1=1e9,n=[0,0,0];
     [[ox,dx],[oy,dy],[oz,dz]].forEach(([o,d],i)=>{
@@ -907,7 +922,7 @@ function drawBox(x,y,z,sx,sy,sz,yaw,col,bright,lines){
   if(lines)gl.drawArrays(gl.LINES,36,24);else gl.drawArrays(gl.TRIANGLES,0,36);
 }
 let curS=null,boxLights;
-hooks.draw.push(()=>{if(target&&playing)drawBox(target.x+.5,target.y-.003,target.z+.5,1.006,isHalf(target.b)?.506:1.006,1.006,0,[.05,.05,.05],true,true);});
+hooks.draw.push(()=>{if(target&&playing)drawBox(target.x+.5,target.y-.003,target.z+.5,1.006,isLow(target.b)?.506:1.006,1.006,0,[.05,.05,.05],true,true);});
 
 // ---------- health, food, air and the lost bag (survival mode only) ----------
 // Other code may call hurtPlayer(), listen on hooks.mob and replace wakeAt.
@@ -1760,7 +1775,7 @@ function useSeed(h){
 }
 let plantT=0;
 hooks.update.push(dt=>{
-  plantT+=dt*(keys.KeyF&&closed?EXPLORE.sleep:1);
+  plantT+=dt*(bedT>0?EXPLORE.sleep*BED_FAST:keys.KeyF&&closed?EXPLORE.sleep:1);
   if(plantT<1)return;
   for(const [i,t] of plants){
     if(world[i]!==BUSH)plants.delete(i);
@@ -1831,7 +1846,7 @@ function make(r,many){                       // many: up to one full stack
 }
 // The list of recipes has tabs. NOW: all I have the things for, sorted when the window opens. All other tabs always keep their order.
 let recTab='NOW';
-const TABS={NOW:0,TOOLS:id=>TOOLS[id]||[STICK,TORCH,WORKBENCH,FURNACE,CHEST,LADDER,BOAT,ARMOUR,ARMOUR+1,ARMOUR+2].includes(id),
+const TABS={NOW:0,TOOLS:id=>TOOLS[id]||[STICK,TORCH,WORKBENCH,FURNACE,CHEST,BED,LADDER,BOAT,ARMOUR,ARMOUR+1,ARMOUR+2].includes(id),
   STONE:id=>[STONE,COBBLE,MOSSY,POLISHED,DARKSTONE,MARBLE,SBRICK,BRICK,CLAY,TILES,ROOF,GRAVEL,ICE,SNOW].includes(id),
   WOOD:id=>[PLANKS,LIGHTWOOD,DARKWOOD,CARVED,BOOKS,CLOTH,THATCH,DOOR].includes(id),
   STAIRS:id=>isHalf(id)||isStairs(id),COLOURS:id=>id>=COLOUR&&id<COLOUR+8,
@@ -3517,7 +3532,7 @@ const BUILD={fly:11,fast:22,rise:9,double:.3,reach:7,dig:.1,place:.1,
   hold:.3,                                   // time before a held right button goes on, so a slow click is still one block
   meshMs:7,pack:20000};                      // ms per frame for drawing big changes again, changed blocks from which the save is packed
 let fly=false,spaceT=-9;                     // spaceT: when SPACE went down last
-const baseOf=b=>isTorch(b)?TORCH:isDoor(b)?DOOR:isLadder(b)?LADDER:isBush(b)?0:isStairs(b)?b-(b-STAIRS)%4:isFence(b)?FENCE:b;   // the block in the bag for each turned form
+const baseOf=b=>isTorch(b)?TORCH:isDoor(b)?DOOR:isLadder(b)?LADDER:isBush(b)?0:isStairs(b)?b-(b-STAIRS)%4:isFence(b)?FENCE:isBed(b)?BED:b;   // the block in the bag for each turned form
 // All blocks for the bag window, in groups. A block that is in no group comes at the end, so none is forgotten.
 const GROUPS=[
   ['STONE AND BRICK',[STONE,COBBLE,MOSSY,POLISHED,DARKSTONE,MARBLE,SBRICK,BRICK,TILES,ROOF]],
@@ -3528,7 +3543,7 @@ const GROUPS=[
   ['GARDEN',[GRASS,DIRT,LEAVES,SNOWLEAF,HEDGE,FLOWERS,REED,SHROOM,CACTUS,FENCE]],
   ['LAND AND WATER',[SAND,GRAVEL,CLAY,SNOW,ICE,WATER]],
   ['ORE AND METAL',[COAL_ORE,COPPER_ORE,IRON_ORE,CRYSTAL_ORE,COPPERB,IRONB]],
-  ['THINGS',[DOOR,LADDER,CHEST,WORKBENCH,FURNACE]],
+  ['THINGS',[BED,DOOR,LADDER,CHEST,WORKBENCH,FURNACE]],
 ];
 function toggleFly(){fly=!fly;spaceT=-9;jumpT=0;say(fly?'FLYING   SPACE - up   C - down   SHIFT - fast':'Flying is off',2);}
 function blockList(){
@@ -3694,7 +3709,7 @@ function copyBox(lo,n){
   clip={w,h,d,b};ghost();setTool('paste');say('Copied. Now choose a place',2.5);
 }
 const TURN=[2,3,1,0];                        // a quarter turn for things on a wall in the west, east, north, south
-const turnBlock=b=>b>TORCH&&b<TORCH+5?TORCH+1+TURN[b-TORCH-1]:isLadder(b)?LADDER+TURN[b-LADDER]:isStairs(b)?baseOf(b)+TURN[(b-STAIRS)%4]:isDoor(b)?DOOR+(b-DOOR^1):isFence(b)?FENCE+(b-FENCE^1):b;
+const turnBlock=b=>b>TORCH&&b<TORCH+5?TORCH+1+TURN[b-TORCH-1]:isLadder(b)?LADDER+TURN[b-LADDER]:isStairs(b)?baseOf(b)+TURN[(b-STAIRS)%4]:isDoor(b)?DOOR+(b-DOOR^1):isFence(b)?FENCE+(b-FENCE^1):isBed(b)?BED+2*TURN[(b-BED)>>1]+(b&1):b;
 function turnClip(){
   const {w,h,d,b}=clip,o=new Uint8Array(b.length);
   for(let y=0;y<h;y++)for(let z=0;z<d;z++)for(let x=0;x<w;x++)o[(y*w+x)*d+d-1-z]=turnBlock(b[(y*d+z)*w+x]);
@@ -3965,7 +3980,7 @@ function useFlowers(h){
 hooks.use.push(useHalf,useFlowers);
 hooks.broke.push((x,y,z)=>{const b=get(x,y+1,z);if(isPlant(b)){setBlock(x,y+1,z,AIR);if(mode!=='build')keep(b);}});   // nothing left to stand on
 hooks.use.unshift(h=>{                       // they would hang in the air above it
-  const s=inv[cur];if(tool||!h||!s||!(isHalf(h.b)||isStairs(h.b))||h.ny<1||s.id!==TORCH&&s.id!==DOOR)return;
+  const s=inv[cur];if(tool||!h||!s||!isCut(h.b)||h.ny<1||s.id!==TORCH&&s.id!==DOOR)return;
   say('It needs a full block to stand on');return true;
 });
 {const c=icons[LANTERN]=document.createElement('canvas');c.width=c.height=TS;const g=c.getContext('2d');g.imageSmoothingEnabled=false;g.drawImage(tileIcon(BL[LANTERN].t[1]),5,7,6,9,3,1,10,15);}
@@ -3973,7 +3988,7 @@ for(let id=HALF;id<STAIRS+12;id++){          // pictures for the bar: the real s
   const c=icons[id]=tileIcon(BL[id].t[1]),g=c.getContext('2d');g.clearRect(0,0,isHalf(id)?16:8,8);
 }
 {
-  const oldDrop=dropOf;dropOf=b=>isStairs(b)||isFence(b)?baseOf(b):oldDrop(b);
+  const oldDrop=dropOf;dropOf=b=>isStairs(b)||isFence(b)||isBed(b)?baseOf(b):oldDrop(b);
   KINDS[0].digs.push(SBRICK,HALF+1,HALF+2);KINDS[1].digs.push(HALF);
   for(let i=0;i<12;i++)KINDS[i<4?1:0].digs.push(STAIRS+i);
   HARD[LAMP]=.4;HARD[SBRICK]=1.6;
@@ -4408,6 +4423,62 @@ addEventListener('keydown',e=>{
 addEventListener('keyup',e=>{keys[e.code]=false;});
 addEventListener('blur',()=>{keys={};mouseL=mouseR=false;});
 addEventListener('contextmenu',e=>e.preventDefault());
+
+// ---------- bed ----------
+const BED_FAST=2.5;                          // a night in a bed goes by this much faster than on the floor of a closed room
+let bedT=0,bedAt=null;                       // bedT > 0: the player sleeps, bedAt: where the player lay down
+const otherHalf=(x,y,z,b)=>{const [i,k]=BED_DIR[(b-BED)>>1],s=b&1?-1:1;return [x+i*s,y,z+k*s];};
+function layBed(h){                          // put a bed down: the foot here, the head further away from the player
+  const s=inv[cur];if(!h||!s||s.id!==BED)return;
+  const x=h.x+h.nx,y=h.y+h.ny,z=h.z+h.nz,a=Math.sin(P.yaw),c=Math.cos(P.yaw);
+  const free=(i,k)=>get(i,y,k)===AIR&&OPAQUE[get(i,y-1,k)],me=(i,k)=>i+1>P.x-HW&&i<P.x+HW&&k+1>P.z-HW&&k<P.z+HW&&y+1>P.y&&y<P.y+PH;
+  const first=Math.abs(a)>Math.abs(c)?a>0?1:0:c>0?2:3,turns=[first,...[0,1,2,3].filter(t=>t!==first)];
+  if(!free(x,z)){say('A bed needs a flat floor and 2 free places');return true;}
+  if(me(x,z)){say('Step back first',1);return true;}
+  const t=turns.find(t=>{const [i,k]=BED_DIR[t];return free(x+i,z+k)&&!me(x+i,z+k);});
+  if(t===undefined){say('A bed needs a flat floor and 2 free places');return true;}
+  const [i,k]=BED_DIR[t];
+  setBlock(x,y,z,BED+2*t);setBlock(x+i,y,z+k,BED+2*t+1);useOne(cur);run('placed',x,y,z,BED);
+  return true;
+}
+function useBed(h){
+  if(tool||!h||!isBed(h.b)||keys.KeyC)return;
+  if(mode==='build')return;                  // always day there, so the bed is a piece of furniture and one can build on it
+  if(bedT>0)return true;
+  W.home=here();
+  if(!isNight()){say('This is your home now. You can sleep here at night',3);return true;}
+  if(isWild()||finalT>=0){say('Nobody can sleep in a wild night',2);return true;}
+  let y=h.y+1;while(y<WY&&!SOLID[get(h.x,y,h.z)])y++;
+  if(y>=WY){say('Put your bed under a roof',2);return true;}
+  if(mobs.some(m=>MOBK[m.kind].bad&&m.hp>0&&Math.hypot(m.x-P.x,m.y-P.y,m.z-P.z)<9)){say('Monsters are near. You can not sleep now!',2);return true;}
+  bedT=30;bedAt=[P.x,P.y,P.z,LIFE.hp];tone(500,250,.5,.1);
+  return true;
+}
+hooks.use.unshift(useBed);hooks.use.push(layBed);
+hooks.update.push(dt=>{
+  if(bedT<=0)return;
+  bedT-=dt;
+  // a hit or a walk wakes the player up
+  if(LIFE.hp<bedAt[3]||Math.hypot(P.x-bedAt[0],P.y-bedAt[1],P.z-bedAt[2])>.6||isWild()){bedT=0;if(LIFE.hp<bedAt[3])say('Something woke you up!',2);return;}
+  dayT=Math.min(.981,dayT+dt/DAYLEN*EXPLORE.sleep*BED_FAST);
+  if(!isNight()){bedT=0;LIFE.hp=HPMAX;banner('GOOD MORNING!','You slept well in your bed');}
+});
+hooks.reset.push(()=>{bedT=0;});
+hooks.broke.push((x,y,z,b)=>{                // the other half goes too, it gives nothing
+  if(!isBed(b))return;
+  const o=otherHalf(x,y,z,b);if(get(...o)===(b^1))setBlock(...o,AIR);
+});
+for(let b=BED;b<BED+8;b++){HARD[b]=.6;SOUNDS[b]=S_WOOD;KINDS.find(k=>k.k==='axe').digs.push(b);}
+addRecipes([[BED,1,[CLOTH,3,PLANKS,3],WORKBENCH]]);
+{
+  const c=icons[BED]=document.createElement('canvas');c.width=c.height=TS;const g=c.getContext('2d'),R=(f,x,y,w,h)=>{g.fillStyle=f;g.fillRect(x,y,w,h);};
+  R('#6a4320',0,4,2,10);R('#8a5a2c',14,8,2,6);R('#8a5a2c',1,10,14,2);R('#2f8f86',5,7,10,3);R('#f0c64a',7,7,1,3);R('#f0c64a',11,7,1,3);R('#f6f3ec',2,6,4,3);R('#d9d4c8',2,8,4,1);
+}
+document.body.insertAdjacentHTML('beforeend','<div id="night" style="position:absolute;inset:0;background:#05070f;color:#b9c8ff;font-size:34px;font-weight:bold;display:flex;align-items:center;justify-content:center;pointer-events:none;opacity:0;transition:opacity .5s">Z z z ...</div>');
+hooks.hud.push(()=>{
+  $('night').style.opacity=bedT>0?.82:0;
+  if(playing&&bedT<=0&&target&&isBed(target.b)&&mode!=='build')$('wHint').textContent=isNight()?'RIGHT BUTTON - SLEEP':'RIGHT BUTTON - MAKE THIS YOUR HOME';
+});
 
 // ---------- touch: phones and tablets ----------
 // touchOn is true only while fingers are used: a touch turns it on, a mouse click or a real key turns it off.

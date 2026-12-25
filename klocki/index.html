@@ -1278,9 +1278,9 @@ function eatSlot(i){                         // false = no food in this slot
   say('Yum!',1);useOne(i);return true;
 }
 hooks.broke.push((x,y,z,b)=>{if(isLeaf(b)&&b!==SNOWLEAF&&b!==PALMLEAF&&mode!=='build'&&Math.random()<.1&&!give(100))say('+1 Berries',1.5);});
-function spawnAnimals(near,far){             // a small group on the grass
+function spawnAnimals(near,far,only){        // a small group on the grass
   const a=Math.random()*6.28,d=near+Math.random()*(far-near),x=Math.floor(P.x+Math.sin(a)*d),z=Math.floor(P.z+Math.cos(a)*d);
-  const like=landAnimal(x,z),kind=like&&Math.random()<.7?like:ANIMALS[Math.random()*3|0],n=1+(Math.random()*3|0);
+  const like=landAnimal(x,z),kind=only||(like&&Math.random()<.7)?only||like:ANIMALS[Math.random()*3|0],n=1+(Math.random()*3|0);
   if(x<2||z<2||x>WX-3||z>WZ-3||inSight(x+.5,topY[z*WX+x]+1.5,z+.5)&&ready)return;
   for(let i=0;i<n;i++){
     const xx=clamp(x+i*2-1,1,WX-2),zz=clamp(z+(i&1),1,WZ-2),y=topY[zz*WX+xx]+1;
@@ -1961,9 +1961,10 @@ noDig=b=>{
   return have?'Take your '+n+' in the hand':'You need '+(/^[aeiou]/.test(n)?'an ':'a ')+n;
 };
 
-const MAKE_GOALS=[PLANKS,STICK,toolId(0,1),WORKBENCH,toolId(0,2),toolId(3,2),TORCH,DOOR,FURNACE,COPPER_BAR,IRON_BAR,toolId(0,3),ARMOUR,LADDER,SEED,toolId(3,3),ARMOUR+1,PIE,CHEST,toolId(0,4),toolId(3,4),ARMOUR+2];   // the way through the game, the first one not made yet is "next"
+const MAKE_GOALS=[PLANKS,STICK,toolId(0,1),WORKBENCH,toolId(0,2),toolId(3,2),TORCH,DOOR,BED,FURNACE,COPPER_BAR,IRON_BAR,toolId(0,3),ARMOUR,LADDER,SEED,toolId(3,3),ARMOUR+1,PIE,CHEST,toolId(0,4),toolId(3,4),ARMOUR+2];   // the way through the game, the first one not made yet is "next"
 const TIPS={
   [WOOD]:'Hold the left button on a tree.',
+  [LEAVES]:'Break the leaves of a green tree.',
   [BERRY]:'Break leaves, some have berries. Plant seeds to grow more.',
   [STONE]:'Dig stairs down through the dirt, not a straight hole.',
   [COAL]:'Look for black lumps in stone.',
@@ -2371,13 +2372,31 @@ function closedRoom(){                       // true = no way out of here for a 
 }
 // The place where the player slept (or built the first hut) is home: the compass shows it and the player wakes there after death.
 wakeAt=()=>{const h=W.home;return h&&canStand(...h)?[h[0]+.5,h[1],h[2]+.5]:findSpawn();};
+// The first cell with sky over it, from the player outwards, is right behind the hole
+function holeText(){
+  const s=here(),seen=new Set([cellOf(...s)]),list=[[...s]];
+  for(const c of list){
+    const [x,y,z,from]=c;
+    if(topY[z*WX+x]<y){
+      const h=from||c;bitsAt(h[0]+.5,h[1]+.5,h[2]+.5,[1,.85,.2],14);bitsAt(x+.5,y+2.5,z+.5,[1,.85,.2],14);     // a wall or the roof
+      return h[0]===s[0]&&h[2]===s[2]?'The hole is over you':'The hole is '+sideOf(h[0]+.5,h[2]+.5);
+    }
+    if(list.length>400)break;
+    for(const [i,j,k] of [[1,0,0],[-1,0,0],[0,0,1],[0,0,-1],[0,1,0],[0,-1,0]]){
+      const a=x+i,b=y+j,d=z+k;
+      if(b<1||b>=WY||a<0||d<0||a>=WX||d>=WZ||SOLID[get(a,b,d)]||seen.has(cellOf(a,b,d)))continue;
+      seen.add(cellOf(a,b,d));list.push([a,b,d,c]);
+    }
+  }
+  return 'Close every hole';
+}
 let closed=false,closedT=0,openT=0;
 hooks.update.push(dt=>{
   if(mode==='build'||!isNight()){closed=false;return;}
   openT-=dt;
   if((closedT-=dt)<=0){
     closedT=.5;closed=closedRoom();
-    if(!closed&&openT<=0&&inHut()){openT=12;say('Your hut is open! Close every hole',4);}
+    if(!closed&&openT<=0&&inHut()){openT=12;say('Your hut is open! '+holeText(),4);}
   }
   if(!keys.KeyF)return;
   if(isWild()||finalT>=0){say('Nobody can sleep in a wild night',1);return;}
@@ -2904,7 +2923,7 @@ GOALS.push(
   {id:'ruin',t:'Find an old ruin',tip:'Follow the ? on the compass',need:1,at:()=>places.some((p,i)=>p.kind==='ruin'&&isFound(i))?1:0,gift:[[GLASS,10]]},
   {id:'box',t:'Open a treasure box',tip:'Look at it and use the right button',need:1,at:()=>W.open.length,gift:[[BRICK,16]]},
   {id:'cave',t:'Find a cave',tip:'Dig down or look for a dark hole',need:1,at:()=>inCave()?1:0,gift:[[TORCH,8]]},
-  {id:'night',t:'Live through a night',tip:'Close your hut and hold F to sleep',need:1,at:()=>LIFE.nights,wait:()=>dayT<.45,gift:[[IRON_BAR,2],[BRICK,20]],survival:true},
+  {id:'night',t:'Live through a night',tip:'Sleep in a bed, or close your hut and hold F',need:1,at:()=>LIFE.nights,wait:()=>dayT<.45,gift:[[IRON_BAR,2],[BRICK,20]],survival:true},
   {id:'farm',t:'Pick berries from your bush',tip:'Break leaves for a berry, make seeds, plant them on grass',need:1,at:()=>W.stat.picked,wait:()=>plants.size>0,gift:[[PIE,2]],survival:true},
   {id:'mob',t:'Beat a monster',tip:'Make a sword. When it gets big, step back',need:1,at:()=>W.stat.mob,gift:[[107,1],[105,8]],survival:true},
   {id:'three',t:'Find 3 places',tip:'Every box has a map to a new place',need:3,at:foundN,gift:[[COPPER_BAR,4],[GLASS,16]]},
@@ -2912,7 +2931,7 @@ GOALS.push(
   {id:'parts',t:'Find the lighthouse parts',tip:'Tower, sunken boat, hidden room, far ruin',get need(){return partCount();},at:()=>W.parts.length,gift:[[GLASS,32]]},
   {id:'light',t:'Repair the lighthouse',tip:'Bring the parts to its machine by the sea',need:1,at:()=>W.lit?1:0,gift:[[GLASS,64],[BRICK,64]]},
   {id:'armour',t:'Make armour',tip:'5 copper bars at a workbench. It works in your bag',need:1,at:()=>armourLevel()?1:0,gift:[[PIE,2]],survival:true},
-  {id:'crystal',t:'Get a crystal',tip:'Blue lumps, very deep. Take an iron pickaxe and ladders',need:1,at:()=>countItem(CRYSTAL)||given(CRYSTAL)?1:0,gift:[[106,2]],survival:true},
+  {id:'crystal',t:'Get a crystal',tip:'Blue lumps, below height 10. Take an iron pickaxe and ladders',need:1,at:()=>countItem(CRYSTAL)||given(CRYSTAL)?1:0,gift:[[106,2]],survival:true},
   {id:'wild',t:'Live through a wild night',tip:'Every third night. Beat monsters for night stars',need:1,at:()=>W.stat.wild,wait:()=>!isWild()&&!wildNo(W.stat.eve+1),gift:[[107,2],[STAR,1]],survival:true},
   {id:'guard',t:'Beat the Guardians',tip:'In the deep halls. Take iron armour, a good sword and pies',get need(){return places.filter(p=>p.kind==='lair').length||1;},at:()=>places.some(p=>p.kind==='lair')?W.slain.length:1,gift:[[CRYSTAL,2]],survival:true},
   {id:'power',t:'Give the light its power',tip:'Bring iron bars, crystals, heart stones and night stars',get need(){return powerNeed().reduce((a,e)=>a+e[1],0);},at:()=>powerNeed().reduce((a,[id])=>a+given(id),0),gift:[[PIE,4],[107,2]],survival:true},
@@ -6476,6 +6495,8 @@ saveParts.machines={
   icons[WIRE]=pic(R=>{const c='#c9763c',d='#7d4420';for(const [x,y,w,h] of [[1,11,6,2],[5,4,2,8],[5,4,7,2],[10,4,2,5],[10,8,5,2]]){R(d,x,y+1,w,h);R(c,x,y,w,h);}R('#ffd94a',0,10,3,4);R('#ffd94a',13,7,3,4);});
   ITEMS[CART]={n:'Cart',tip:'Put it on rails and ride',icon:pic(R=>{R('#f5d473',1,4,14,2);R('#c73d33',2,6,12,6);R('#80241f',2,10,12,2);R('#f5d473',4,8,8,1);R('#33363f',2,12,12,1);R('#33363f',3,12,3,3);R('#33363f',10,12,3,3);R('#d2d6df',4,13,1,1);R('#d2d6df',11,13,1,1);})};
 }
+// After the lands, because that goal gives iron. Nothing else tells the player that there are carts.
+GOALS.splice(GOALS.findIndex(g=>g.id==='lands')+1,0,{id:'ride',t:'Ride a cart',tip:'Look at MACHINES in your bag. Make rails and a cart',need:1,at:()=>{if(ride&&ride.sp>3)learned.ride=1;return learned.ride||0;},gift:[[RAIL,36],[BLAST,4]],survival:true});
 
 // ---------- the Wicklings: candle folk in the villages, and a pet ----------
 // The folk live in the houses the generator built, so old worlds have them too. The generator itself is not touched.
@@ -6496,7 +6517,7 @@ const FOLK={
 // trades: [hearts needed, what they want, how many, what they give, how many, how often a day]. asks: small requests, thanks: for each one, gift: at five hearts
 const JOBS={
   gardener:{n:'Gardener',coat:[.33,.56,.27],trim:[.93,.78,.35],
-    trades:[[0,DIRT,20,SEED,4,4],[0,BERRY,8,PIE,1,3],[1,SAND,16,HEDGE,16,3],[2,DIRT,30,PIE,1,2],[4,DIRT,50,PIE,3,1]],
+    trades:[[0,DIRT,20,SEED,4,4],[0,BERRY,8,PIE,2,3],[1,SAND,16,HEDGE,16,3],[2,DIRT,30,PIE,1,2],[4,DIRT,50,PIE,3,1]],
     asks:[[DIRT,15],[SEED,4],[BERRY,6],[SAND,10],[WOOD,8]],thanks:[PIE,1],gift:[[PIE,6],[SEED,16],[FLOWERS,24]],
     says:['Plants grow fast near water. No, wait, near me!','Break leaves. Some hide berries.','Dirt! Bring me all your dirt!','A Hopli can smell berries from far away.']},
   mason:{n:'Mason',coat:[.5,.52,.58],trim:[.8,.42,.25],
@@ -6504,15 +6525,15 @@ const JOBS={
     asks:[[BRICK,10],[STONE,20],[GLASS,6],[SAND,16],[COAL,6]],thanks:[LANTERN,3],gift:[[MARBLE,64],[LAMP,16],[GLOW,8]],
     says:['Dig stairs, not a straight hole.','A good wall is three blocks high.','Too much stone? I never have too much!','Crystals sleep very deep, below height 10.']},
   smith:{n:'Smith',coat:[.35,.27,.26],trim:[.95,.5,.18],
-    trades:[[0,COAL,10,COPPER_BAR,1,4],[0,COPPER,4,IRON_BAR,1,2],[1,COAL,8,LANTERN,4,3],[2,COAL,20,IRON_BAR,1,2],[3,COPPER_BAR,10,ARMOUR+1,1,1],[4,IRON_BAR,8,CRYSTAL,2,1]],
+    trades:[[0,COAL,10,COPPER_BAR,1,4],[0,COPPER,4,IRON_BAR,1,2],[1,COAL,8,LANTERN,4,3],[2,COAL,12,IRON_BAR,1,2],[3,COPPER_BAR,10,ARMOUR+1,1,1],[4,IRON_BAR,8,CRYSTAL,2,1]],
     asks:[[COAL,8],[COPPER,5],[IRON,3],[STICK,10],[WOOD,10]],thanks:[IRON_BAR,1],gift:[[CRYSTAL,4],[IRON_BAR,6]],
     says:['Iron hides below height 20.','Armour works in your bag. Clever, yes?','Hit, then step back. Works every time.','Coal is black gold to me!']},
   carpenter:{n:'Carpenter',coat:[.62,.4,.2],trim:[.3,.6,.68],
-    trades:[[0,WOOD,10,CLOTH,16,4],[0,WOOD,12,BED,1,1],[1,LEAVES,20,BOOKS,8,3],[2,WOOD,16,COLOUR+5,32,2],[3,WOOD,30,IRON_BAR,1,2],[4,WOOD,40,GLOW,8,1]],
+    trades:[[0,WOOD,10,CLOTH,16,4],[0,WOOD,12,BED,1,1],[1,LEAVES,20,BOOKS,8,3],[2,WOOD,16,COLOUR+5,32,2],[3,WOOD,18,IRON_BAR,1,2],[4,WOOD,40,GLOW,8,1]],
     asks:[[WOOD,12],[PLANKS,20],[LADDER,6],[TORCH,8],[GLASS,4]],thanks:[BOOKS,4],gift:[[BED,1],[GLOW,8],[COPPER_BAR,8]],
     says:['Sleep in a bed. The night is over so fast!','A house without a door is a cave.','I made every door in this village.','Leaves make fine paper.']},
   healer:{n:'Healer',coat:[.48,.34,.62],trim:[.95,.65,.8],
-    trades:[[0,105,4,107,1,3],[0,104,3,106,1,2],[1,101,4,107,1,2],[2,BERRY,12,104,3,2],[3,106,5,STAR,1,1],[4,107,8,CRYSTAL,2,1]],
+    trades:[[0,105,4,107,1,3],[0,104,3,106,1,2],[1,101,4,107,1,2],[2,BERRY,12,104,3,2],[3,106,5,STAR,1,1],[4,107,4,CRYSTAL,2,1]],
     asks:[[105,3],[104,2],[BERRY,8],[101,3],[TORCH,6]],thanks:[107,1],gift:[[STAR,2],[107,5]],
     says:['Monster things make good medicine.','Eat well and you heal faster.','Every third night is wild. Take care!','The sun burns all monsters.']},
 };
@@ -6715,7 +6736,7 @@ hooks.update.push(dt=>{
     });
     for(const m of folk)newDay(m.v);
   }
-  if(folkSay&&(folkSay.t-=dt)<=0)folkSay=null;
+  if(folkSay&&bannerT<=0&&(folkSay.t-=dt)<=0)folkSay=null;     // big news first, the words wait
   for(const m of folk)liveFolk(m,dt);
   if(pet)livePet(dt);
   closeDoors(dt);
@@ -6780,6 +6801,7 @@ function bedSide(){                          // where it sleeps: next to the bed
   return SIDES.map(([a,b])=>[h[0]+a,h[1],h[2]+b]).find(c=>canStand(...c)&&!isDoor(get(...c)))||h;
 }
 const FINDS=[[BERRY,2,4],[SEED,2,3],[COAL,2,4],[STICK,3,2],[COPPER,1,2],[IRON,1,1],[107,1,.5],[CRYSTAL,1,.15]];   // thing, how many, how often
+const petDigs=b=>isEarth(b)||[SAND,SNOW,STONE,ASH,REDSAND].includes(b);
 function livePet(dt){
   const p=pet,d=mobDist(p),flat=Math.hypot(p.x-P.x,p.z-P.z);
   p.t-=dt;p.quiet-=dt;p.alarm-=dt;p.fed=Math.max(0,p.fed-dt);
@@ -6815,7 +6837,7 @@ function livePet(dt){
   }
   if(p.mode==='follow'&&P.ground&&d<12){
     p.walked+=Math.hypot(P.vx,P.vz)*dt*(p.fed>0?2:1);
-    if(p.walked>FOLK.find&&p.ground&&d<7&&p.digs<=0&&p.alarm<=0&&!isNight()&&[GRASS,DIRT,SAND,SNOW,STONE].includes(get(Math.floor(p.x),Math.floor(p.y-.3),Math.floor(p.z)))){p.walked=0;p.digs=1.6;p.way=null;petSound();}
+    if(p.walked>FOLK.find&&p.ground&&d<7&&p.digs<=0&&p.alarm<=0&&!isNight()&&petDigs(get(Math.floor(p.x),Math.floor(p.y-.3),Math.floor(p.z)))){p.walked=0;p.digs=1.6;p.way=null;petSound();}
   }
   const wet=get(Math.floor(p.x),Math.floor(p.y+.3),Math.floor(p.z))===WATER;
   p.k.hop=p.sleep?0:4.6;moveMob(p,dt);
@@ -6832,7 +6854,7 @@ function petHears(){                         // tells the player about a new mon
   const m=mobs.filter(m=>m.k.bad&&!m.heard&&m.hp>0&&Math.hypot(m.x-pet.x,m.y-pet.y,m.z-pet.z)<FOLK.hear).sort((a,b)=>mobDist(a)-mobDist(b))[0];
   if(!m)return;
   m.heard=true;if(inSight(m.x,m.y+1,m.z))return;
-  const a=Math.atan2(m.x-P.x,P.z-m.z)-P.yaw,q=Math.atan2(Math.sin(a),Math.cos(a)),side=Math.abs(q)<.8?'in front of you':Math.abs(q)>2.3?'behind you':q<0?'on your left':'on your right';
+  const side=sideOf(m.x,m.z);
   pet.quiet=FOLK.again;pet.alarm=2.2;pet.digs=0;pet.yaw=Math.atan2(m.x-pet.x,pet.z-m.z);
   tone(1500,1100,.1,.14);tone(1500,1100,.1,.14,.16);tone(1500,1000,.14,.14,.32);
   say(pet.n+' hears a '+m.k.n+' '+side+'!',3);
@@ -7011,7 +7033,7 @@ hooks.key.unshift(c=>{
 });
 $('tPet').addEventListener('pointerdown',()=>{sendKey('keydown','KeyP');sendKey('keyup','KeyP');});
 let tagFor=null;                             // who the button talks to
-$('tTalk').addEventListener('pointerdown',()=>{if(!playing||!tagFor)return;if(tagFor.kind==='hopli')feedHopli(tagFor);else if(tagFor===pet)openFolk(pet);else talkTo(tagFor);});
+$('tTalk').addEventListener('pointerdown',()=>{if(!playing||!tagFor)return;if(tagFor.wild)feedWild(tagFor);else if(tagFor.kind==='hopli')feedHopli(tagFor);else if(tagFor===pet)openFolk(pet);else talkTo(tagFor);});
 
 // --- name and words over a head, the button, the signs on the compass
 let tagT=0,tagKey='';
@@ -7021,12 +7043,13 @@ hooks.hud.push(()=>{
   $('pHud').textContent=pet&&playing?'P - '+pet.n.toUpperCase()+(pet.mode==='follow'?'':pet.mode==='home'?' (at home)':' (waits)'):'';
   if(!playing){e.style.display='none';return;}
   if((tagT-=1)<=0){                          // not every frame
+    // the pet is always the nearest one and has its own button, so everybody else comes first
     tagT=8;const s=inv[cur],berry=s&&s.id===BERRY&&mode!=='build';let bd=FOLK.reach+.5;tagFor=null;
-    for(const m of [...folk,...(pet?[pet]:[]),...(berry?mobs.filter(m=>m.kind==='hopli'&&m.hp>0):[])]){const d=mobDist(m);if(d<bd&&inSight(m.x,m.y+.7,m.z)){bd=d;tagFor=m;}}
+    for(const m of [...folk,...(berry?[...mobs.filter(m=>m.kind==='hopli'&&m.hp>0),...herd.filter(m=>m.full<=0&&m.lift>-.5)]:[]),...(pet?[pet]:[])]){const d=mobDist(m);if(m===pet&&tagFor)break;if(d<bd&&inSight(m.x,m.y+.7,m.z)){bd=d;tagFor=m;}}
   }
   $('tTalk').style.display=tagFor?'':'none';
   if(tagFor){const t=tagFor.kind?'FEED':tagFor===pet?'PET':'TALK';if($('tTalk').textContent!==t)$('tTalk').textContent=t;}
-  const m=folkSay&&mobDist(folkSay.who)<14?folkSay.who:tagFor&&!tagFor.kind?tagFor:null,key=m?(m.v?m.v.n+m.v.pts:m.n)+(folkSay&&folkSay.who===m?folkSay.text:''):'';
+  const m=bannerT>0?null:folkSay&&mobDist(folkSay.who)<14?folkSay.who:tagFor&&!tagFor.kind?tagFor:null,key=m?(m.v?m.v.n+m.v.pts:m.n)+(folkSay&&folkSay.who===m?folkSay.text:''):'';
   if(m){
     const y=m.y+m.k.h+(m.v?1.1:.35),w=M[3]*m.x+M[7]*y+M[11]*m.z+M[15];
     if(w<.1)e.style.display='none';
@@ -7043,6 +7066,25 @@ hooks.hud.push(()=>{
   const put=(m,t,col)=>{const a=Math.atan2(m.x-P.x,P.z-m.z)-P.yaw,x=Math.atan2(Math.sin(a),Math.cos(a))/1.3*180;if(Math.abs(x)<172){compass.fillStyle=col;compass.font='bold 16px "Courier New",monospace';compass.fillText(t,180+x,44);}};
   if(pet){for(const h of heard())put(h,'!','#ff5a4a');if(pet.mode!=='follow'&&mobDist(pet)>10)put(pet,'♥','#ff9ac4');}
 });
+
+// Twelve animals of other kinds could fill the place, then there was no Hopli to win over
+let hopliT=0;
+hooks.update.push(dt=>{
+  if(mode==='build'||(hopliT-=dt)>0)return;
+  hopliT=2;if(!isNight()&&!mobs.some(m=>m.kind==='hopli'&&m.hp>0))spawnAnimals(18,40,'hopli');
+});
+
+// Many hints say "below height 20", so a player with a pickaxe must see the height
+hooks.hud.push(()=>{
+  const t=heldTool();if(mode==='build'||!t||t.kind!==0)return;
+  compass.fillStyle='rgba(8,12,24,.6)';compass.fillRect(0,46,92,18);     // the middle says when the morning comes
+  compass.font='bold 14px "Courier New",monospace';compass.fillStyle='#fff';compass.fillText('HEIGHT '+Math.floor(P.y+.01),46,60);
+});
+
+function sideOf(x,z){
+  const a=Math.atan2(x-P.x,P.z-z)-P.yaw,q=Math.atan2(Math.sin(a),Math.cos(a));
+  return Math.abs(q)<.8?'in front of you':Math.abs(q)>2.3?'behind you':q<0?'on your left':'on your right';
+}
 
 // --- goals
 GOALS.splice(GOALS.findIndex(g=>g.id==='farm')+1,0,{id:'pet',t:'Win over a Hopli',tip:'Orange, long ears. Take berries in your hand and give it '+FOLK.berries,need:1,at:()=>pet?1:0,gift:[[BERRY,6]],survival:true});
@@ -7129,6 +7171,289 @@ $('tEat').insertAdjacentHTML('afterend','<div id="tDrop" class="tb">DROP</div>')
 $('tDrop').addEventListener('pointerdown',()=>{sendKey('keydown','KeyQ');});
 for(const e of ['pointerup','pointercancel','pointerleave'])$('tDrop').addEventListener(e,()=>{if(keys.KeyQ)sendKey('keyup','KeyQ');});
 hooks.hud.push(()=>{if(touchOn)$('tDrop').style.display=inv[cur]?'':'none';});
+
+// ---------- wild friends: peaceful animals in every land ----------
+// They live only in memory: nothing is saved and the generators are not touched, so old worlds have them too.
+// They are not in the list of creatures (mobs): they take no place from monsters, no goal counts them, nothing can hurt them.
+const WILD={
+  most:26,start:16,every:.9,near:20,far:52,gone:72,   // animals at once, right at the start, seconds between two groups, where they come and go
+  scare:8,boom:28,run:3,                     // how near a monster or a blast frightens them, seconds they run
+  sees:9,full:150,friend:45,                 // how far they see food in the hand, seconds until they are hungry again, seconds they follow
+};
+const EYEC=[.1,.07,.12];
+const eyes=(x,y,z,s=.07)=>[[x,y,z,s,s*1.4,.03,EYEC,'','see'],[-x,y,z,s,s*1.4,.03,EYEC,'','see'],[x,y+.02,z,s*1.3,.03,.03,EYEC,'','nap'],[-x,y+.02,z,s*1.3,.03,.03,EYEC,'','nap']];
+const legs4=(x,z,w,h,c)=>[[x,0,z,w,h,w,c,1],[-x,0,z,w,h,w,c,-1],[x,0,-z,w,h,w,c,-1],[-x,0,-z,w,h,w,c,1]];
+// boxes as for the creatures, the ninth value is a pose: the box shows only in this pose. gift: [item, how many]
+const WILDK={
+  petalo:{n:'Petalo',w:.35,h:1.1,sp:1.3,run:4.4,col:[1,.55,.75],gift:[[SEED,3],[FLOWERS,6]],snd:()=>{tone(700,1050,.12,.07);tone(1050,880,.14,.06,.13);},body:[
+    [0,.36,0,.44,.38,.68,[.66,.88,.62]],[0,.34,.02,.34,.06,.56,[.95,.97,.82]],[0,.62,.34,.24,.26,.2,[.66,.88,.62]],[0,.8,.44,.4,.34,.36,[.74,.93,.68]],[0,.84,.65,.2,.14,.08,[.98,.93,.82]],
+    [.25,1.02,.38,.24,.07,.14,[.36,.66,.34]],[-.25,1.02,.38,.24,.07,.14,[.36,.66,.34]],...eyes(.13,.97,.625),...legs4(.14,.22,.13,.38,[.48,.7,.44]),
+    [0,.6,-.36,.07,.62,.07,[.36,.66,.34]],[0,1.2,-.36,.18,.2,.18,[1,.55,.75],'','shut'],
+    [0,1.22,-.36,.62,.07,.22,[1,.55,.75],'','open'],[0,1.22,-.36,.22,.07,.62,[1,.55,.75],'','open'],[0,1.25,-.36,.4,.07,.4,[1,.72,.86],'','open'],[0,1.3,-.36,.18,.09,.18,[1,.87,.3],'','open']]},
+  dozzle:{n:'Dozzle',w:.3,h:.8,sp:1.5,run:4.2,col:[.55,.42,.7],gift:[[STICK,6],[WOOD,3]],snd:()=>{tone(300,190,.4,.07,0,'sine');noise(.3,700,.03,.35);},body:[
+    [0,.14,0,.5,.42,.44,[.5,.38,.64]],[0,.18,.2,.32,.3,.08,[.88,.8,.72]],[0,.5,.06,.46,.34,.4,[.58,.45,.72]],[0,.53,.26,.24,.14,.08,[.88,.8,.72]],[0,.62,.3,.09,.07,.05,EYEC],
+    [.29,.62,.02,.22,.26,.1,[.5,.38,.64]],[-.29,.62,.02,.22,.26,.1,[.5,.38,.64]],[.3,.66,.05,.13,.17,.08,[.95,.68,.72]],[-.3,.66,.05,.13,.17,.08,[.95,.68,.72]],...eyes(.12,.68,.275,.09),
+    [.14,0,.06,.15,.16,.26,[.4,.3,.53],1],[-.14,0,.06,.15,.16,.26,[.4,.3,.53],-1],
+    [0,.2,-.3,.13,.13,.26,[.88,.8,.72],'','walk'],[0,.28,-.42,.13,.3,.13,[.5,.38,.64],'','walk'],[0,.55,-.42,.13,.16,.13,[.88,.8,.72],'','walk']]},
+  slidger:{n:'Slidger',w:.38,h:.6,sp:1.2,run:5.5,col:[.75,.9,1],gift:[[COAL,3],[COPPER,2]],snd:()=>{tone(520,760,.09,.08,0,'square');tone(760,480,.13,.06,.1,'square');},body:[
+    [0,.06,-.05,.62,.36,.9,[.36,.62,.78]],[0,.02,0,.5,.12,.86,[.93,.97,1]],[0,.2,.48,.46,.38,.36,[.42,.7,.86]],[0,.24,.67,.28,.15,.1,[.93,.97,1]],[0,.34,.73,.1,.07,.05,EYEC],...eyes(.14,.42,.665,.075),
+    [.22,.55,.42,.1,.1,.08,[.36,.62,.78]],[-.22,.55,.42,.1,.1,.08,[.36,.62,.78]],[.42,.02,.18,.32,.07,.24,[.28,.5,.66],1],[-.42,.02,.18,.32,.07,.24,[.28,.5,.66],-1],
+    [0,.1,-.6,.26,.16,.3,[.36,.62,.78]],[.17,.1,-.8,.28,.06,.24,[.28,.5,.66]],[-.17,.1,-.8,.28,.06,.24,[.28,.5,.66]],[0,.4,-.1,.3,.05,.5,[.28,.5,.66]]]},
+  duggle:{n:'Duggle',w:.36,h:.75,sp:1.4,run:3.6,col:[.9,.72,.42],gift:[[COPPER,3],[IRON,1],[COAL,4]],snd:()=>{noise(.08,1500,.1);noise(.08,1300,.1,.14);tone(240,330,.1,.08,.26);},body:[
+    [0,.12,-.04,.6,.46,.7,[.86,.6,.32]],[0,.1,.02,.46,.1,.6,[.98,.88,.66]],[0,.52,-.06,.34,.12,.5,[.62,.38,.2]],[0,.24,.38,.42,.34,.26,[.92,.68,.4]],[0,.3,.55,.22,.16,.14,[.98,.88,.66]],[0,.38,.63,.12,.1,.07,[.95,.4,.45]],...eyes(.15,.46,.52),
+    [.36,.04,.28,.2,.14,.36,[.62,.38,.2],1],[-.36,.04,.28,.2,.14,.36,[.62,.38,.2],-1],[.36,.02,.5,.26,.07,.18,[1,.97,.9],1],[-.36,.02,.5,.26,.07,.18,[1,.97,.9],-1],
+    [.2,0,-.28,.16,.14,.24,[.62,.38,.2],-1],[-.2,0,-.28,.16,.14,.24,[.62,.38,.2],1],[0,.24,-.44,.16,.12,.2,[.62,.38,.2]]]},
+  twirlo:{n:'Twirlo',w:.32,h:1,sp:1.6,run:4.6,col:[.95,.5,.15],gift:[[WOOD,4],[BOOKS,2]],snd:()=>{tone(620,930,.08,.07);tone(780,1170,.08,.07,.09);tone(930,1400,.1,.07,.18);},body:[
+    [0,.26,0,.56,.46,.5,[.82,.3,.16]],[0,.3,.2,.4,.34,.14,[1,.82,.5]],[0,.7,0,.62,.1,.56,[.95,.55,.16]],[0,.79,0,.44,.1,.4,[.98,.72,.2]],[0,.88,0,.24,.12,.22,[.9,.36,.14]],[0,1,0,.07,.14,.07,[.45,.28,.15]],
+    ...eyes(.12,.52,.28,.09),[0,.42,.3,.1,.07,.08,[.95,.55,.16]],[.36,.42,0,.2,.09,.26,[.95,.55,.16],1],[-.36,.42,0,.2,.09,.26,[.95,.55,.16],-1],[.13,0,.02,.1,.27,.12,[.45,.28,.15],1],[-.13,0,.02,.1,.27,.12,[.45,.28,.15],-1],
+    [0,.3,-.32,.34,.24,.14,[.95,.55,.16]],[0,.34,-.42,.2,.16,.1,[.98,.72,.2]]]},
+  fluppa:{n:'Fluppa',w:.35,h:.6,sp:2.2,run:5,swim:true,col:[.6,.85,1],gift:[[SHELL,2],[SAND,8],[GLASS,4]],snd:()=>{tone(900,1700,.1,.06,0,'sine');tone(1500,2300,.1,.05,.12,'sine');},body:[
+    [0,.04,.1,.46,.44,.72,[.98,.5,.42]],[0,0,.1,.34,.1,.64,[1,.93,.82]],[0,.06,.18,.48,.42,.12,[1,.86,.4]],[0,.06,-.1,.48,.42,.12,[1,.86,.4]],[0,.1,.54,.36,.32,.22,[.98,.58,.48]],[0,.12,.68,.2,.13,.1,[1,.93,.82]],...eyes(.185,.27,.55,.09).map(b=>[b[0],b[1],b[2],.03,b[4],.1,...b.slice(6)]),
+    [.36,.12,.16,.34,.06,.28,[.2,.65,.72],1],[-.36,.12,.16,.34,.06,.28,[.2,.65,.72],-1],[0,.46,.04,.07,.26,.34,[.2,.65,.72]],
+    [0,.12,-.38,.24,.26,.3,[.98,.5,.42]],[0,.18,-.62,.13,.14,.24,[.98,.5,.42]],[0,.2,-.8,.54,.07,.24,[.2,.65,.72]]]},
+  toastling:{n:'Toastling',w:.32,h:.85,sp:1.7,run:4.6,hop:3,col:[1,.5,.1],gift:[[TORCH,5],[COAL,4]],snd:()=>{noise(.12,2600,.06);tone(180,260,.12,.1);},body:[
+    [0,.2,0,.52,.44,.52,[.3,.26,.32]],[0,.3,0,.54,.05,.54,[1,.5,.12],'eye'],[.14,.35,0,.05,.22,.54,[1,.5,.12],'eye'],[-.1,.2,0,.05,.12,.54,[1,.5,.12],'eye'],[0,.6,.08,.46,.32,.42,[.38,.33,.4]],[0,.62,.31,.24,.14,.08,[.62,.54,.58]],...eyes(.13,.75,.295,.08).map(b=>b[8]==='see'?[...b.slice(0,6),[1,.85,.35],'eye','see']:b),
+    [.15,.9,.04,.09,.16,.09,[.55,.42,.4]],[-.15,.9,.04,.09,.16,.09,[.55,.42,.4]],[.15,1.05,.04,.09,.07,.09,[1,.6,.15],'eye'],[-.15,1.05,.04,.09,.07,.09,[1,.6,.15],'eye'],
+    ...legs4(.16,.15,.15,.22,[.22,.19,.24]),[0,.34,-.36,.1,.1,.22,[.38,.33,.4]],[0,.4,-.5,.16,.2,.12,[1,.6,.15],'eye'],[0,.66,.36,.2,.1,.05,[1,.75,.3],'eye','puff']]},
+  lumble:{n:'Lumble',w:.4,h:.8,sp:1,run:3.4,fly:true,col:[.6,.95,.8],gift:[[GLOWSHROOM,3],[LANTERN,1]],snd:()=>{tone(420,560,.35,.06,0,'sine');tone(630,840,.4,.05,.18,'sine');},body:[
+    [0,.3,0,.7,.4,.7,[.45,.82,.76]],[0,.68,0,.5,.14,.5,[.62,.93,.84]],[0,.8,0,.24,.08,.24,[.8,1,.92]],[0,.22,0,.56,.1,.56,[.95,1,.6],'eye'],...eyes(.16,.44,.36,.09),[.25,.38,.355,.09,.06,.02,[1,.62,.68]],[-.25,.38,.355,.09,.06,.02,[1,.62,.68]],
+    [.2,-.14,.16,.1,.38,.1,[.62,.93,.84],1],[-.2,-.14,.16,.1,.38,.1,[.62,.93,.84],-1],[.2,-.1,-.18,.1,.34,.1,[.62,.93,.84],-1],[-.2,-.1,-.18,.1,.34,.1,[.62,.93,.84],1],[.42,.4,0,.2,.07,.34,[.95,.72,.95],1],[-.42,.4,0,.2,.07,.34,[.95,.72,.95],-1]]},
+};
+let herd=[],herdT=0;
+// which animal belongs to this place. Worlds of the first generator have no lands: there the ground decides
+function wildKind(x,z){
+  if(get(x,SEA,z)===WATER)return get(x,SEA-2,z)===WATER?'fluppa':null;
+  const l=gen>1?landMap[z*WX+x]:0,g=get(x,topY[z*WX+x],z),own=[0,'slidger','duggle','lumble','dozzle','petalo','twirlo','duggle','toastling','slidger','lumble','duggle'][l];
+  if(own)return own;
+  return g===SNOW||g===ICE?'slidger':g===SAND?'duggle':g===GRASS?oneOf(['petalo','petalo','dozzle','dozzle','twirlo','lumble']):null;
+}
+const wildGround=(x,z)=>{const b=get(x,topY[z*WX+x],z);return b===GRASS||b===DIRT||b===SNOW||b===SAND||b===ICE||b===STONE||b===HOTROCK||gen>1&&SOIL.includes(b);};
+function addWild(kind,x,y,z){
+  const m={wild:kind,kind,k:WILDK[kind],x,y,z,vx:0,vy:0,vz:0,yaw:Math.random()*6.28,gx:0,gz:0,ground:false,wall:false,stun:0,t:0,walk:0,flee:0,dir:null,lift:0,tilt:0,size:1,
+    act:'',at:0,wait:0,next:2+Math.random()*7,snd:3+Math.random()*12,full:0,friend:0,lt:0,fx:x,fz:z,by:y,ph:Math.random()*6};
+  herd.push(m);return m;
+}
+function wildGroup(near,far){                // two to four of one kind, where the player does not look
+  const a=Math.random()*6.28,d=near+Math.random()*(far-near),x=Math.floor(P.x+Math.sin(a)*d),z=Math.floor(P.z+Math.cos(a)*d);
+  if(x<4||z<4||x>WX-5||z>WZ-5)return;
+  const kind=wildKind(x,z),y0=topY[z*WX+x]+1;
+  if(!kind||herd.filter(m=>m.kind===kind).length>11||isNight()&&kind!=='lumble'&&kind!=='dozzle'||near>12&&inSight(x+.5,Math.max(y0,SEA)+1,z+.5))return;
+  for(let i=0,n=2+(Math.random()*3|0);i<n;i++){
+    const xx=clamp(x+i*2-2,2,WX-3),zz=clamp(z+(i&1)*2,2,WZ-3),y=topY[zz*WX+xx]+1;
+    if(WILDK[kind].swim){if([0,1,-1].every(o=>get(xx+o,SEA-1,zz)===WATER&&get(xx,SEA-1,zz+o)===WATER&&get(xx+o,SEA,zz+o)===WATER))addWild(kind,xx+.5,SEA-.6,zz+.5);continue;}
+    if(get(xx,SEA,zz)===WATER||!wildGround(xx,zz)||!mobFree(xx,y,zz)||!mobFree(xx,y+1,zz))continue;
+    const m=addWild(kind,xx+.5,y+(kind==='lumble'?1.5:0),zz+.5);
+    if(kind==='dozzle')climb(m,true);
+  }
+}
+hooks.reset.push(()=>{herd=[];herdT=0;for(let i=0;i<70&&herd.length<WILD.start;i++)wildGroup(9,40);});
+
+// --- what each kind does. go(m,a) = walk that way for a moment
+const go=(m,a)=>{m.dir=a;m.t=.3;},way2=(m,x,z)=>Math.atan2(x-m.x,m.z-z);
+const start=(m,act,sec)=>{m.act=act;m.at=sec;};
+const quietPlace=(m,vol)=>mobDist(m)<18?vol:0;                                 // sounds only from near animals
+function findFlower(m){
+  for(let i=0;i<50;i++){const x=Math.floor(m.x)+(Math.random()*19|0)-9,z=Math.floor(m.z)+(Math.random()*19|0)-9,y=topY[clamp(z,0,WZ-1)*WX+clamp(x,0,WX-1)]+1;if(get(x,y,z)===FLOWERS&&Math.abs(y-m.y)<3)return [x+.5,z+.5];}
+  return null;
+}
+function climb(m,now){                       // looks for leaves with free air below, there it hangs head down
+  for(let i=0;i<(now?90:30);i++){
+    const x=Math.floor(m.x)+(Math.random()*13|0)-6,z=Math.floor(m.z)+(Math.random()*13|0)-6;if(x<1||z<1||x>WX-2||z>WZ-2)continue;
+    const f=topY[z*WX+x]+1;let y=f;while(y<f+9&&!get(x,y,z))y++;
+    if(!isLeaf(get(x,y,z))||y-f<3)continue;
+    m.tree=[x+.5,y,z+.5,f];if(now){m.x=x+.5;m.z=z+.5;m.y=y-1.25;m.act='hang';m.at=40+Math.random()*60;}
+    return true;
+  }
+  return false;
+}
+const WILDACT={
+  petalo(m,dt){                              // goes from flower to flower. There it sits down and its own flower opens
+    if(m.act==='sit'){m.dir=null;m.t=.3;if(m.at<=0){m.act='';m.next=4+Math.random()*6;}return;}
+    if(m.act==='seek'){
+      if(Math.hypot(m.to[0]-m.x,m.to[1]-m.z)<.9){start(m,'sit',5);addBits(m.x,m.y+1.3,m.z,6,[1,.87,.3],1.2);if(quietPlace(m,1))m.k.snd();}
+      else if(m.at<=0)m.act='';else go(m,way2(m,...m.to));
+      return;
+    }
+    if(m.next<=0){m.next=5;m.to=findFlower(m);if(m.to)start(m,'seek',12);else start(m,'sit',4);}
+  },
+  dozzle(m,dt){                              // hangs from the leaves by day. Wakes up when somebody comes too near
+    if(m.act==='hang'){
+      m.gx=m.gz=m.vx=m.vz=0;m.y=m.tree[1]-1.25+Math.sin(clock*1.3+m.ph)*.05;m.yaw+=Math.sin(clock*.9+m.ph)*dt*.25;
+      if(m.flee>0||mobDist(m)<3.2||m.friend>0||!isLeaf(get(Math.floor(m.tree[0]),m.tree[1],Math.floor(m.tree[2])))||isNight()&&m.at<20||m.at<0){m.act='';m.next=14+Math.random()*12;m.vy=0;if(quietPlace(m,1))tone(500,900,.12,.08);}
+      return true;
+    }
+    if(m.act==='climb'){
+      const [x,y,z]=m.tree;if(m.flee>0||m.at<=0){m.act='';return;}
+      if(Math.hypot(x-m.x,z-m.z)>.3&&!m.up1){go(m,way2(m,x,z));return;}
+      m.up1=true;m.x+=(x-m.x)*Math.min(1,dt*6);m.z+=(z-m.z)*Math.min(1,dt*6);m.vx=m.vy=m.vz=m.gx=m.gz=0;m.y+=2.2*dt;   // up on its own long tail
+      if(m.y>=y-1.25){m.up1=false;start(m,'hang',40+Math.random()*60);}
+      return true;
+    }
+    m.up1=false;
+    if(m.next<=0&&!isNight()&&m.friend<=0&&mobDist(m)>4){m.next=3;if(climb(m))start(m,'climb',12);}
+  },
+  slidger(m,dt){                             // a run, then a long slide on the belly, and a spin at the end
+    if(m.act==='slide'){
+      if(m.dir===null||m.wall||m.at<=0){start(m,'spin',.7);return;}
+      m.t=.3;m.fast=Math.max(3,3+m.at*3.6);
+      if(Math.random()<dt*16)addBits(m.x-Math.sin(m.yaw)*.6,m.y+.1,m.z+Math.cos(m.yaw)*.6,1,[.95,.98,1],1.4);
+      return;
+    }
+    if(m.act==='spin'){m.dir=null;m.t=.2;m.yaw+=dt*16*m.at;if(m.at<=0)m.act='';return;}
+    if(m.next<=0){m.next=5+Math.random()*7;m.dir=Math.random()*6.28;start(m,'slide',1.5);if(quietPlace(m,1)){noise(.9,1800,.06);m.k.snd();}}
+  },
+  duggle(m,dt){                              // digs itself in, runs below the ground and comes out somewhere else
+    const sandy=()=>addBits(m.x,m.y+.15,m.z,2,bitColor(get(Math.floor(m.x),Math.floor(m.y-.5),Math.floor(m.z))||SAND),2.6);
+    if(m.act==='in'){m.dir=null;m.t=.2;m.lift=-(1-m.at/.6)*.95;m.yaw+=dt*9;if(Math.random()<dt*25)sandy();if(m.at<=0){start(m,'under',2.5+Math.random()*2);m.dir=Math.random()*6.28;}return;}
+    if(m.act==='under'){m.lift=-1;if(m.dir===null)m.dir=Math.random()*6.28;m.t=.4;m.fast=3;if(Math.random()<dt*7)sandy();if(m.at<=0&&m.flee<=0){start(m,'out',.35);m.vy=5;for(let i=0;i<5;i++)sandy();if(quietPlace(m,1)){noise(.2,900,.12);tone(200,520,.14,.1);}}return;}
+    if(m.act==='out'){m.lift=-m.at/.35;if(m.at<=0){m.lift=0;m.act='';m.next=6+Math.random()*8;}return;}
+    m.lift=0;
+    if((m.next<=0&&m.friend<=0||m.flee>0)&&m.ground){start(m,'in',.6);if(quietPlace(m,1)){noise(.5,1100,.1);noise(.4,800,.08,.2);}}
+  },
+  twirlo(m,dt){                              // throws leaves into the air and dances below them
+    if(m.act==='twirl'){
+      m.dir=null;m.t=.2;m.yaw+=dt*13;if(m.ground)m.vy=3.4;
+      if(Math.random()<dt*12)addBits(m.x,m.y+1.1,m.z,1,oneOf([[.95,.55,.16],[.82,.3,.16],[.98,.78,.25]]),2.6);
+      if(m.at<=0)m.act='';return;
+    }
+    if(m.next<=0){m.next=6+Math.random()*7;start(m,'twirl',2);if(quietPlace(m,1)){m.k.snd();noise(.5,3000,.05);}for(const o of herd)if(o!==m&&o.kind==='twirlo'&&Math.hypot(o.x-m.x,o.z-m.z)<6&&!o.act){start(o,'twirl',1.7);o.next=8;}}     // the others dance too
+  },
+  toastling(m,dt){                           // a big sneeze with sparks. It is so strong that it jumps back
+    if(m.act==='sneeze'){
+      m.dir=null;m.t=.2;m.size=1+(1.1-m.at)*.2;
+      if(m.at<=0){m.act='';m.size=1;const s=Math.sin(m.yaw),c=Math.cos(m.yaw);m.vx=-s*5;m.vz=c*5;m.vy=5;addBits(m.x+s*.6,m.y+.75,m.z-c*.6,14,()=>oneOf([[1,.8,.2],[1,.45,.1]]),4,true);if(quietPlace(m,1)){noise(.18,2400,.22);tone(700,240,.16,.14);}}
+      return;
+    }
+    if(m.next<=0){m.next=7+Math.random()*8;start(m,'sneeze',1.1);if(quietPlace(m,1))tone(260,640,1,.06,0,'sine');}
+  },
+};
+function stepWild(m,d,dt){                   // moving costs the most time: who stands still or is far away moves less often
+  const rest=m.ground&&!m.gx&&!m.gz&&m.vy<=0&&Math.abs(m.vx)+Math.abs(m.vz)<.05;
+  if((m.wait+=dt)<(rest?.12:d>20?.03:0))return;
+  moveMob(m,Math.min(m.wait,.05));m.wait=0;
+}
+function scares(m){                          // monsters, thorns and blasts
+  for(const b of mobs)if(b.k.bad&&b.hp>0&&Math.abs(b.y-m.y)<8&&Math.hypot(b.x-m.x,b.z-m.z)<WILD.scare)return b;
+  for(const b of booms)if(b.t<.4&&Math.hypot(b.x-m.x,b.z-m.z)<WILD.boom)return b;
+  for(const s of mobShots)if(Math.hypot(s.x-m.x,s.y-m.y,s.z-m.z)<4)return s;
+  return null;
+}
+function fright(m,x,z){m.fx=x;m.fz=z;m.flee=WILD.run;m.friend=0;m.t=0;if(m.act!=='under'&&m.act!=='in')m.act=m.act==='jump'||m.act==='hang'?m.act:'';m.size=1;}
+function wildSwim(m,dt){                     // stays below the top of the water and jumps out of it
+  const deep=(x,z)=>get(Math.floor(x),SEA,Math.floor(z))===WATER&&get(Math.floor(x),SEA-1,Math.floor(z))===WATER,wet=(x,z)=>deep(x-.36,z-.36)&&deep(x+.36,z-.36)&&deep(x-.36,z+.36)&&deep(x+.36,z+.36);
+  if(m.act==='jump'){
+    m.vy-=13*dt;m.y+=m.vy*dt;m.tilt=clamp(m.vy*.16,-.9,.9);
+    const x=m.x+m.vx*dt,z=m.z+m.vz*dt;if(wet(x,z)){m.x=x;m.z=z;}
+    if(m.y<SEA-.5&&m.vy<0){m.act='';m.next=3+Math.random()*7;addBits(m.x,SEA+.95,m.z,9,[.75,.9,1],3.2);if(quietPlace(m,1))splashSound(.13);}
+    return;
+  }
+  m.t-=dt;if(m.t<=0){m.t=1.5+Math.random()*3;m.dir=(m.dir||0)+(Math.random()-.5)*1.8;}
+  if(m.flee>0)m.dir=way2(m,m.fx,m.fz)+Math.PI;else if(m.friend>0||m.like){if(Math.hypot(P.x-m.x,P.z-m.z)>2)m.dir=way2(m,P.x,P.z);}
+  if(m.dir===null)m.dir=m.yaw;
+  const sp=m.flee>0?m.k.run:m.k.sp,free=a=>wet(m.x+Math.sin(a)*1.3,m.z-Math.cos(a)*1.3);
+  for(let i=0;i<8&&!free(m.dir);i++)m.dir+=.8*(m.ph>3?1:-1);
+  if(!free(m.dir)){m.vx=m.vz=0;}else{mobGo(m,m.dir,sp);const q=Math.min(1,dt*2.5);m.vx+=(m.gx-m.vx)*q;m.vz+=(m.gz-m.vz)*q;}
+  const x=m.x+m.vx*dt,z=m.z+m.vz*dt;if(wet(x,z)){m.x=x;m.z=z;}else m.vx=m.vz=0;
+  m.y+=(SEA-(m.like?.05:.35)+Math.sin(clock*1.7+m.ph)*.18-m.y)*Math.min(1,dt*2);m.vy=0;m.tilt=Math.sin(clock*1.7+m.ph+1.5)*.15;m.walk+=dt*7;
+  let a=Math.atan2(m.vx,-m.vz)-m.yaw;a-=Math.round(a/6.2832)*6.2832;m.yaw+=a*Math.min(1,dt*5);
+  if(m.next<=0&&!m.like){
+    m.next=2;const s=Math.sin(m.yaw),c=Math.cos(m.yaw);
+    if([1.5,3,4.5].every(d=>wet(m.x+s*d,m.z-c*d))&&!SOLID[get(Math.floor(m.x),SEA+2,Math.floor(m.z))]){start(m,'jump',9);m.vx=s*3.6;m.vz=-c*3.6;m.vy=7.6;addBits(m.x,SEA+.95,m.z,7,[.75,.9,1],3);if(quietPlace(m,1)){splashSound(.09);m.k.snd();}}
+  }
+}
+function wildFly(m,dt){                      // floats over the ground. Sometimes it fills itself with air, goes up and lets sparkles fall
+  m.t-=dt;if(m.t<=0){m.t=2+Math.random()*4;m.dir=Math.random()<.3?null:Math.random()*6.28;}
+  const d=Math.hypot(P.x-m.x,P.z-m.z);let up=1.5;
+  if(m.flee>0){m.dir=way2(m,m.fx,m.fz)+Math.PI;up=5;}
+  else if(m.like||m.friend>0){m.dir=d>2.4?way2(m,P.x,P.z):null;m.t=.3;up=P.y-m.by<3?.9:1.6;}
+  if(m.act==='puff'){up=5.5;m.size+=((m.at>0?1.3:1)-m.size)*Math.min(1,dt*3);if(Math.random()<dt*6)addBits(m.x,m.y+.2,m.z,1,[.95,1,.6],.5,true);if(m.at<=0){m.act='';}}
+  else{m.size+=(1-m.size)*Math.min(1,dt*3);if(m.next<=0){m.next=9+Math.random()*10;start(m,'puff',3);if(quietPlace(m,1))tone(300,700,1.2,.06,0,'sine');}}
+  if(m.dir===null)m.gx=m.gz=0;else mobGo(m,m.dir,m.flee>0?m.k.run:m.like||m.friend>0?2.4:m.k.sp);
+  const q=Math.min(1,dt*2);m.vx+=(m.gx-m.vx)*q;m.vz+=(m.gz-m.vz)*q;
+  m.by=Math.max(topY[Math.floor(m.z)*WX+Math.floor(m.x)],SEA)+1;
+  m.vy+=((m.by+up+Math.sin(clock*1.6+m.ph)*.25-m.y)*1.4-m.vy)*q;
+  for(const [a,v] of [['x','vx'],['z','vz'],['y','vy']]){const o=m[a];m[a]=clamp(o+m[v]*dt,2,a==='y'?WY-3:a==='x'?WX-2:WZ-2);if(mobHits(m.k,m.x,m.y,m.z)){m[a]=o;if(a!=='y'){m[v]=0;m.dir=(m.dir||0)+2;m.y+=dt*2;}else m.vy=0;}}
+  m.walk+=dt*4;
+  if(Math.hypot(m.vx,m.vz)>.2){let a=Math.atan2(m.vx,-m.vz)-m.yaw;a-=Math.round(a/6.2832)*6.2832;m.yaw+=a*Math.min(1,dt*4);}
+}
+hooks.update.push(dt=>{
+  if((herdT-=dt)<=0){herdT=WILD.every;if(herd.length<WILD.most-3)wildGroup(WILD.near,WILD.far);}
+  const id=inv[cur]&&inv[cur].id,night=isNight();
+  for(const m of herd){
+    const d=mobDist(m),k=m.k;
+    if(d>WILD.gone){m.out=true;continue;}
+    if(d>56)continue;                        // asleep
+    m.at-=dt;m.next-=dt;m.full-=dt;m.friend-=dt;m.stun-=dt;
+    if((m.lt-=dt)<=0){
+      m.lt=.4+Math.random()*.2;const x=Math.floor(m.x),y=Math.floor(m.y+.5),z=Math.floor(m.z);m.sky=skyAt(x,y,z)/255;m.lamp=torchLight(x,y,z,boxLights)/63;
+      const s=scares(m);if(s)fright(m,s.x,s.z);
+      m.like=m.flee<=0&&d<WILD.sees&&(id===BERRY&&mode!=='build'&&m.full<=0||m.kind==='petalo'&&id===FLOWERS);          // food in the hand, a Petalo also follows a flower
+    }
+    if((m.snd-=dt)<=0){m.snd=9+Math.random()*16;if(d<13&&!m.nap&&m.act!=='hang'&&m.lift>-.5)k.snd();}
+    m.nap=night&&m.flee<=0&&m.friend<=0&&!m.like&&d>3.5&&!k.fly&&!k.swim&&m.kind!=='dozzle'&&!m.act;
+    if(k.swim||k.fly){m.flee-=dt;if(k.swim)wildSwim(m,dt);else wildFly(m,dt);continue;}
+    m.fast=0;
+    if(m.nap){m.gx=m.gz=0;stepWild(m,d,dt);continue;}
+    if(m.flee<=0&&(m.like||m.friend>0)&&m.act!=='hang'){       // comes to the player, but not too near
+      if(m.act&&m.act!=='in'&&m.act!=='under'&&m.act!=='out')m.act='';
+      m.size=1;m.dir=d>2.2?way2(m,P.x,P.z):null;m.t=.3;if(d<=2.2){m.yaw=way2(m,P.x,P.z);if(m.like&&m.ground&&Math.random()<dt*1.5)m.vy=4;}
+      if(m.kind==='duggle'||m.act==='under')if(WILDACT.duggle(m,dt))continue;
+      if(d>5)m.fast=k.sp*1.8;
+    }else{
+      if(WILDACT[m.kind](m,dt))continue;
+      if(m.flee>0&&m.t<=dt){m.t=.6+dt;m.dir=way2(m,m.fx,m.fz)+Math.PI+(Math.random()-.5)*1.2;}
+      if(mode==='build'&&d<2.5&&m.act!=='under')go(m,way2(m,P.x,P.z)+Math.PI);        // not in the way of somebody who builds
+    }
+    thinkAnimal(m,dt);
+    if(m.fast&&m.dir!==null&&m.flee<=0)mobGo(m,m.dir,m.fast);
+    stepWild(m,d,dt);
+  }
+  if(herd.some(m=>m.out))herd=herd.filter(m=>!m.out);
+});
+
+// --- food for them: a berry. Then it brings something, stays with the player for a while, and is full
+function aimWild(){
+  if(!herd.length)return null;
+  const h=castBlock(P.x,P.y+EYE,P.z,...lookDir(),REACH,false),w=touchOn?.15:.05;let best=null,bt=Math.min(h?h.t+.2:99,FOLK.reach+.4);
+  for(const m of herd){if(m.lift<-.5||mobDist(m)>6)continue;const t=rayBox(m.x,m.y-.05,m.z,m.k.w+w,m.k.h+.2);if(t<bt){bt=t;best=m;}}
+  return best;
+}
+function feedWild(m){
+  if(eatCool>0||!inv[cur]||inv[cur].id!==BERRY)return;
+  eatCool=.5;
+  if(m.full>0){addBits(m.x,m.y+.9,m.z,3,[1,.4,.6],1.4,true);say(m.k.n+' is full. Come back later',2);return;}
+  const [id,n]=oneOf(m.k.gift);
+  useOne(cur);loveBits(m);noise(.06,1500,.2);m.k.snd();m.flee=0;m.full=WILD.full;m.friend=WILD.friend;m.like=false;
+  if(keep(id,n)){addBits(m.x,m.y+.6,m.z,8,isBlock(id)?bitColor(id):m.k.col,3);popSound();say(m.k.n+' has a gift for you: +'+n+' '+itemName(id),3);}
+  else say(m.k.n+' is happy. But your bag is full',3);
+}
+hooks.use.unshift(()=>{
+  if(mode==='build'||!inv[cur]||inv[cur].id!==BERRY||badNear(P,9))return;
+  const m=aimWild();if(m){feedWild(m);return true;}
+});
+hooks.hit.push(()=>{const m=aimWild();if(m&&m.flee<=0){fright(m,P.x,P.z);addBits(m.x,m.y+.6,m.z,4,m.k.col,2.5);m.k.snd();}return false;});      // a hit only frightens it, and digging goes on
+hooks.hud.push(()=>{
+  const e=$('wHint');if(!playing||bedT>0||e.textContent)return;
+  const m=aimWild();if(!m)return;
+  const food=mode!=='build'&&inv[cur]&&inv[cur].id===BERRY,n=m.k.n.toUpperCase();
+  e.textContent=mode==='build'?n:m.full>0?n+' - IS YOUR FRIEND':food?(touchOn?n:'RIGHT BUTTON - GIVE A BERRY'):n+' - LIKES BERRIES';
+});
+
+// --- pictures. A bit more than drawBody(): hanging upside down, looking up in a jump, growing
+function drawWild(m){
+  const s=Math.sin(m.yaw),c=Math.cos(m.yaw),k=m.k,g=m.size,sw=Math.sin(m.walk)*.16*Math.min(1,k.fly||k.swim?.7:Math.hypot(m.vx,m.vz)),l=curS.light.map(v=>Math.max(v*m.sky,m.lamp,.15)),least=mobDist(m)*.0065;
+  const hang=m.act==='hang'||m.up1,shut=m.nap||m.act==='hang'&&mobDist(m)>4.5||m.act==='sneeze';
+  if(m.lift<=-.9){drawBox(m.x,m.y-.08,m.z,.8,.24,.8,m.yaw,[.62*l[0],.46*l[1],.28*l[2]],true);return;}         // only a small hill moves over the ground
+  if(hang){const y=m.y+k.h-.2,h=m.tree[1]-y;if(h>0)drawBox(m.x,y,m.z,.1,h,.1,m.yaw,[.88*l[0],.8*l[1],.72*l[2]],true);}
+  for(const b of k.body){
+    const p=b[8],q=b[6];
+    if(b[3]<least||b[4]<least*.6)continue;    // too small to see from here
+    if(p&&(p==='see'?shut:p==='nap'?!shut:p==='open'?!(m.act==='sit'||m.friend>0||m.like):p==='shut'?m.act==='sit'||m.friend>0||m.like:p==='walk'?hang:p==='puff'?m.act!=='sneeze':false))continue;
+    const f=(b[2]+(b[7]===1?sw:b[7]===-1?-sw:0))*g,o=b[0]*g,y=hang?k.h-b[1]-b[4]:b[1]+b[2]*m.tilt;
+    drawBox(m.x+o*c+f*s,m.y+y*g+m.lift*.9,m.z+o*s-f*c,b[3]*g,b[4]*g,b[5]*g,m.yaw,b[7]==='eye'?q:[q[0]*l[0],q[1]*l[1],q[2]*l[2]],true);
+  }
+}
+hooks.draw.push(()=>{for(const m of herd)if(m.sky!==undefined&&mobDist(m)<58&&inView(m.x-1,m.y-1,m.z-1,m.x+1,m.y+2.2,m.z+1))drawWild(m);});
 
 // ---------- start ----------
 let last=performance.now();

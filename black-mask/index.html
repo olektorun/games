@@ -2498,10 +2498,11 @@ function raceStart(){
   say('RACE! 5 cars, '+n+' lights. First place: $'+racePrize());
 }
 function raceEnd(text,cash){
+  const bet=betPaid(text.startsWith('YOU WON'));
   for(const q of race.cars)if(q.ai===3){q.ai=1;q.lost=0;}   // they drive home on the lanes
   if(race.sea)cars=cars.filter(q=>!race.cars.includes(q)||q.wreck);
   if(cash)money+=cash;
-  banner={text,sub:cash?'+$'+cash:'',t:3,bad:!cash}; tone(cash?520:300,.3,'square',.06,cash?1040:120);
+  banner={text,sub:(cash?'+$'+cash:'')+bet,t:3,bad:!cash}; tone(cash?520:300,.3,'square',.06,cash?1040:120);
   race=null; raceOff=8;
 }
 // how far a racer is: lights done, then how near the next one is
@@ -2564,7 +2565,7 @@ function raceCar(c,dt){
 }
 function raceHud(){
   if(!race)return;
-  if(race.wait>0){const n=Math.ceil(race.wait);if(n<4)hudBig(n,380,232,11,'#fd4',0,1+Math.max(0,race.wait%1-.7));return;}
+  if(race.wait>0){const n=Math.ceil(race.wait);if(n<4)hudBig(n,380,232,11,'#fd4',0,1+Math.max(0,race.wait%1-.7));betHud();return;}
   if(race.t<1)hudBig('GO!',380,232,11,'#6d6');
   const n=racePlace(), y=chase?232:92;   // under the box of the chase
   hudStrip(8,y,190,48); hudBig('PLACE '+n+'/'+(race.cars.length+1),18,y+24,2,n===1?'#6d6':'#fd4','left');
@@ -4597,6 +4598,29 @@ function seaWon(){
 }
 const newSea=()=>({seaWins:0,seaBest:0});
 function loadSea(s){prog.seaWins=Math.floor(num(s.seaWins,0,9999,0));prog.seaBest=num(s.seaBest,0,9999,0);}
+// ---------- vehicles: a bet on my own race ----------
+// Before GO the horn raises the bet: a part of my money, so it stays exciting when I am rich. The rivals drive harder for it.
+const BET={part:[0,.05,.1,.2],skill:.05,min:1000,time:2.5};   // part of my money, extra skill for every step, the money I need, seconds left after a press
+const betOpen=()=>!!race&&race.wait>0&&!!P.car&&money>=BET.min;
+const betSum=n=>{const v=money*BET.part[n], k=10**Math.max(1,Math.floor(Math.log10(v||1))-1);return Math.floor(v/k)*k;};   // a round number
+function betKey(){
+  if(!betOpen())return false;
+  const old=race.betN||0, n=race.betN=(old+1)%BET.part.length;
+  race.bet=betSum(n); race.wait=Math.max(race.wait,BET.time);   // time to press again
+  for(const q of race.cars)q.skill+=(n-old)*BET.skill;
+  tone(n?440+n*160:260,.18,'square',.06,n?700+n*200:160);
+  return true;
+}
+// the text for the end of the race. A lost race of any kind costs the bet
+function betPaid(won){
+  const b=race.bet||0; if(!b)return'';
+  money=Math.max(0,money+(won?b:-b)); return (won?'  BET +$':'  BET -$')+b;
+}
+function betHud(){
+  if(!betOpen())return;
+  const k=touchUsed?'BET':'G';
+  hudHint(race.bet?'YOUR BET: $'+race.bet+'   '+k+(race.betN<BET.part.length-1?': more':': no bet'):k+': bet on yourself, $'+betSum(1),300,18,race.bet?'#fd4':'#fff');
+}
 const seaHint=()=>!race&&!job&&near(SEARACE.x,SEARACE.y,6)?['BOAT RACE: stop here with a boat. First place: $'+seaPrize()+(prog.seaBest?'   Your best: '+prog.seaBest.toFixed(1)+' s':''),'race']:null;
 
 // ---------- input ----------
@@ -4626,6 +4650,7 @@ function act(code){
   if(code==='KeyM'){state='map';mAtk=false;if(document.exitPointerLock)document.exitPointerLock();return;}
   if(code==='KeyT')taxiKey();
   if(code==='KeyZ'){radio=(radio+1)%RADIO.length;say('Radio: '+(radio?RADIO[radio].name:'off'));}
+  if(code==='KeyG'&&betKey())return;
   if(code==='KeyG'&&P.car){tone(440,.3,'square',.07);scare(P.x+dirX*3,P.y+dirY*3,5);}   // the horn makes people jump away
   if(code==='KeyE'||code==='KeyF')useKey();
   if(code==='KeyQ')swap();
@@ -4678,7 +4703,8 @@ function touchBtns(){
   if(car)add('OUT',x-228,392,46,'KeyE',P.wet); else{const u=canUse();add('USE',x-228,392,46,'KeyE',u,!u);}   // dark, but it always works
   const nitro=car&&car.k.own&&prog.tune&&prog.tune.nitro;   // it comes from the workshop (branch play-side)
   if(nitro&&!gun)add('NITRO',x-128,455,42,'KeyC');
-  if(banner);   // its big letters need this place
+  if(betOpen())add('BET',ex,ey,34,'KeyG',1);
+  else if(banner);   // its big letters need this place
   else if(nitro&&gun)add('NITRO',ex,ey,34,'KeyC');
   else if(car)add('HORN',ex,ey,34,'KeyG'); else if(gun&&P.reload<=0&&P.mags[P.weapon]<k.cap&&P.res[P.weapon]>0)add('RELOAD',ex,ey,34,'KeyR');
   if(P.med>0&&P.hp<maxHp()*.7)add('MED',x-318,375,36,'KeyH',P.hp<=30);

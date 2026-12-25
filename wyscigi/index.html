@@ -524,7 +524,8 @@ function payRace(place,bonus=0){
 }
 // how fast the rivals are in a single race (the cups have their own steps):
 // k = their speed, car = the part of my better car that they get too, pay = prize money
-const LEVELS=[{name:'EASY',k:.88,car:0,pay:.6},{name:'NORMAL',k:1,car:0,pay:1},{name:'HARD',k:1.06,car:.9,pay:1.5}];
+// fast = the same, but only the fastest rivals get all of it, and never for a slow car: a strong car still has somebody to fight with
+const LEVELS=[{name:'EASY',k:.88,car:0,pay:.6},{name:'NORMAL',k:1,car:0,fast:.85,pay:1},{name:'HARD',k:1.06,car:.9,pay:1.5}];
 const LUCK=9;   // how many places a rival can move up or down in the list of speeds
 const level=()=>LEVELS[save.level];
 const levelOn=()=>mode===RACE&&!inCup;
@@ -537,7 +538,7 @@ function careerStart(){
     cars.map((c,i)=>[i+Math.random()*LUCK,c]).sort((a,b)=>a[0]-b[0]).forEach(([,c],j)=>{c.top=tops[j];c.rank=j/(RIVALS-1);c.nit=RUSH*(.4+.6*c.rank);});
   }
   if(inCup)for(const c of cars)c.top*=CUPS[csel].hard*cupEase(CUPS[csel])*seasonHard()*(.97+Math.random()*.06);
-  if(levelOn())for(const c of cars)c.top*=level().k*(1+level().car*(myMax()/CARS[0].max-1));
+  if(levelOn())for(const c of cars){const more=myMax()/CARS[0].max-1; c.top*=level().k*(1+level().car*more+(level().fast||0)*c.rank*Math.max(0,more));}
 }
 function raceDone(old){   // old = the record before this race
   const was=old?medal(tsel,old.time):3, now=medal(tsel,time), next=tsel+1;
@@ -1797,7 +1798,7 @@ function modeBest(){
   if(mode===OUT)return (b?'Best place '+b:'Not played yet')+(outLevel()?'  LEVEL '+(outLevel()+1):'');
   return b?'Best '+km(b):'Not played yet';
 }
-function endKeys(what){T('ENTER - '+what,480,402,30,'#fff');T(touchUsed?'TAP HERE - menu':'ESC - menu',480,438,22,'#8ac');}
+function endKeys(what){T('ENTER - '+what,480,402,30,'#fff');T((touchUsed?'TAP HERE - ':'ESC - ')+(own&&ownFrom==='edit'?'change your track':'menu'),480,438,22,'#8ac');}
 // a value box in the status bar, over the one that the normal race shows
 function modeBox(i,name,val,col){
   const x=8+i*158;
@@ -2179,11 +2180,14 @@ function ownRandom(){
       if(q===last&&!PIECES[q].c)continue;
       if('NBOTJ'.includes(q)&&s.includes(q)&&Math.random()<.7)continue;
       if(q==='O'&&'HJV'.includes(last)&&last)continue;    // oil behind a hill is not fair
+      if(q==='N'&&'LR'.includes(last)&&last)continue;     // a hard curve pushes the car out, right into the cones
       s+=q;
     }
     const plan=ownPlan(s), kinds=new Set(s).size, sharp=[...s].filter(p=>PIECES[p].c).length;
     const own=plan.marks[n]/plan.n;   // the part of the lap that the pieces make
-    const score=own*3+kinds*.35-plan.hits*.6-Math.abs(plan.n-1450)/500-(sharp<4?2:0)-(s.includes('J')?0:.6);
+    // the longest straight of the road that closes the lap: nothing happens there
+    const plain=Math.max(...plan.parts.slice(1+[...s].reduce((v,p)=>v+ownParts[p].length,0)).map(p=>p[3]?0:p[1]*STRETCH));
+    const score=own*3+kinds*.35-plan.hits*.6-Math.max(0,plain-80)/40-Math.abs(plan.n-1450)/500-(sharp<4?2:0)-(s.includes('J')?0:.6);
     if(plan.n>=OWNSHORT&&(!best||score>best.score))best={score,s};
   }
   return {pieces:best.s,place:Math.random()*OWNPLACES.length|0,sky:pickOf([0,0,0,1,2])};
@@ -2374,7 +2378,7 @@ function ownHud(){
     if(state==='count')T(own.name,480,60,28,'#fd4');
     if(state==='finish'||state==='over'){
       if(ownWon.length)T(ownWon[0]+' TIME!',480,290,40,ownWon[1]);
-      if(overT<=0)T(ownFrom==='edit'?(touchUsed?'Tap "menu" to change your track':'ESC: change your track'):'My tracks are for fun: no money here',480,492,18,'#3cf');
+      if(overT<=0&&ownFrom!=='edit')T('My tracks are for fun: no money here',480,492,18,'#3cf');
     }
     return true;
   }
@@ -2590,9 +2594,12 @@ const DUOKEYS=[
   {up:['ArrowUp'],down:['ArrowDown'],left:['ArrowLeft'],right:['ArrowRight'],nitro:['Enter','NumpadEnter','Numpad0'],drift:['ShiftRight']}];
 const DUOHELP=['W A S D   nitro: SPACE   drift: F','ARROWS  nitro: ENTER  drift: R SHIFT'];
 const DUOWAIT=30;                    // seconds for the second one after the first one has finished
-const DUOEASE=.06, DUOEASEDIST=12000, DUOCLOSE=4000;   // equal cars: the one behind drives up to this much faster, but not when it is close: skill decides the end
+// equal cars: the more the gap grows, the faster the one behind drives, and in a duel the leader gets slower.
+// Closer than DUOCLOSE nobody gets help: skill decides the end
+const DUOEASE=.2, DUOHOLD=.12, DUOEASEDIST=24000, DUOCLOSE=4000, DUOGRASS=2;
 const BOMBFUSE=40, BOMBFREE=1.5;     // seconds: the bomb, and the time after a touch when it can not come back
-const BOMBFAST=.1, BOMBFAR=.3;       // the one with the bomb is this much faster, and more when far away
+const BOMBFAST=.1, BOMBFAR=.3, BOMBDIST=12000;       // the one with the bomb is this much faster, and more when far away
+const BOMBJUMP=5;                    // seconds with the bomb before it starts to jump
 const BOMBSLOW=.3;                   // and slower while in front, so the other one has to come past
 let duo=null, VX=0, VW=W;            // VX, VW = left side and width of the picture, wider with two players
 const BOMBIMG=spr(16,18,x=>{R(x,'#fff',3,4,8,14);R(x,'#fff',0,7,14,8);R(x,'#fff',1,5,12,12);R(x,'#111',3,5,8,12);R(x,'#111',1,7,12,8);R(x,'#777',4,7,3,3);R(x,'#ca8',7,2,2,4);R(x,'#ca8',9,1,2,2);R(x,'#fd3',11,0,3,3);});
@@ -2624,7 +2631,7 @@ function duoCar(p){
   const s=duo.set, c={...CARS[s.cars[p]],tank:1}, k=CARS[0];
   if(s.equal)Object.assign(c,{max:k.max,acc:k.acc,turn:k.turn,off:k.off,ram:0});
   if(p&&s.cars[0]===s.cars[1]){c.body=c.body==='#28d'?'#e4a':'#2ad';c.dark='#146';c.imgs=[-2,0,2].map(l=>carSprite(c,l));}   // two equal cars need two colours
-  c.top=c.max;
+  c.top=c.max; c.grass=c.off;
   return c;
 }
 function duoMatch(){duo.wins=[0,0];duo.rounds=[];duo.first=Math.random()<.5?0:1;duoRound();}
@@ -2645,7 +2652,7 @@ function duoRound(){
     // q = how I see the other player: a car that nobody drives. A lane = it does not count for the place
     return {s:me,img:me.car.imgs[1],q:{who:-1,drive(){},ph:0,pdz:0,col:DUOCOL[1-p],...(s.game===2?{lane:0}:{})}};
   });
-  duo.bomb=s.game===2?{who:duo.first,t:BOMBFUSE,free:0,tick:0}:null; duo.boom=0;
+  duo.bomb=s.game===2?{who:duo.first,t:BOMBFUSE,free:0,tick:0,held:0}:null; duo.boom=0;
   duo.wait=DUOWAIT; duo.t=0; duo.quit=0; duo.page='race'; duoView(true);
 }
 // the other player as a car, seen by player p
@@ -2671,8 +2678,17 @@ function duoPass(p,real,dt){
   put(me.s);
   // how fast my car is now: help for the one behind, or for the one with the bomb
   let k=1;
-  if(B){if(B.who===p){const d=duoGap(p);k+=d>0?BOMBFAST+BOMBFAR*Math.min(1,d/DUOEASEDIST):d<-CARLEN*2?-BOMBSLOW:0;}}
-  else if(duo.set.equal)k+=DUOEASE*clamp((duoDist(1-p)-duoDist(p)-DUOCLOSE)/DUOEASEDIST,0,1);
+  if(B){
+    const d=duoGap(p), far=clamp(d/BOMBDIST,0,1), mine=B.who===p;
+    car.off=car.grass*(mine?1+DUOGRASS*far:1);
+    if(mine)k+=d>0?BOMBFAST+BOMBFAR*far:d<-CARLEN*2?-BOMBSLOW:0;
+    else k-=BOMBSLOW*clamp((-d-3000)/BOMBDIST,0,1);   // a runner far in front gets slower
+  }
+  else if(duo.set.equal&&!b.over){
+    const d=duoDist(1-p)-duoDist(p), far=clamp((Math.abs(d)-DUOCLOSE)/DUOEASEDIST,0,1);
+    car.off=car.grass*(d>0?1+DUOGRASS*far:1);   // beginners lose most of their time on the grass
+    k+=d>0?DUOEASE*far:duo.set.game?-DUOHOLD*far:0;   // in a race the rivals would pass a slower leader
+  }
   car.max=car.top*k;
   for(const c of cars)Object.assign(c,c.v[p]);
   cars.push(q); for(const i in keys)keys[i]=0;
@@ -2717,9 +2733,11 @@ function duoBomb(dt){
     for(const p of [0,1]){put(P[p].s);duoFinish(p===B.who?1e9:0);if(p===B.who){shake=1;speed*=.3;}P[p].s=grab();}
     return;
   }
-  // a crash leaves the cars just next to each other, so the touch reaches a bit further
-  if(B.free>0||Math.abs(duoGap(0))>CARLEN*1.2||Math.abs(a.px-b.px)>CARWID*1.2||Math.abs(a.jumpH-b.jumpH)>150)return;
-  B.who=1-B.who; B.free=BOMBFREE; chime(300,900);
+  // a crash leaves the cars just next to each other, so the touch reaches a bit further.
+  // After some seconds it reaches further and further, so a good driver cannot dodge until the end
+  B.held+=dt; const reach=1.2+clamp((B.held-BOMBJUMP)*.2,0,1.6);
+  if(B.free>0||Math.abs(duoGap(0))>CARLEN*reach||Math.abs(a.px-b.px)>CARWID*reach||Math.abs(a.jumpH-b.jumpH)>150)return;
+  B.who=1-B.who; B.free=BOMBFREE; B.held=0; chime(300,900);
   const h1=P[B.who].s, h2=P[1-B.who].s;
   h1.speed*=.75; h1.shake=.25; h2.speed=Math.max(h2.speed,h2.car.top*.8);   // time to get away
 }
@@ -2860,7 +2878,7 @@ function duoHud(p,q){
     if(FS.slip>.3)T('SLIPSTREAM',480,180,20,'#dff');
     if(B){
       const d=duoGap(p);
-      if(B.who===p)T(d>0?'YOU HAVE THE BOMB! TOUCH P'+(o+1):'P'+(o+1)+' IS BEHIND YOU: BLOCK!',480,92,24,frame%20<10?'#f66':'#fff');
+      if(B.who===p)T(d>0?(B.held>BOMBJUMP?'GET CLOSE, THE BOMB JUMPS TO P':'YOU HAVE THE BOMB! TOUCH P')+(o+1):'YOU HAVE THE BOMB! P'+(o+1)+' IS BEHIND: BLOCK!',480,92,24,frame%20<10?'#f66':'#fff');
       else T(B.free>0?'BOMB GONE!':d>0?'GO PAST P'+(o+1)+', DO NOT TOUCH!':'RUN!',480,92,24,'#6f6');
     }
     const x=duo.P[o].s.over; if(x&&!B)T('P'+(o+1)+' is at the finish! '+Math.ceil(duo.wait)+' s left',480,92,22,'#f66');

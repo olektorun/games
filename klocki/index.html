@@ -116,7 +116,7 @@ body:not(.touch) .rec .need canvas{width:20px;height:20px}
   <button id="play" style="display:none">PLAY</button>
   <button id="other" class="small" style="display:none"></button>
   <button id="new" class="small" style="display:none"></button>
-  <p id="help">WASD - walk &nbsp; MOUSE - look &nbsp; SPACE - jump &nbsp; SHIFT - run<br>LEFT BUTTON - dig &nbsp; RIGHT BUTTON - build &nbsp; 1-9 or WHEEL - choose &nbsp; ESC - pause</p>
+  <p id="help">WASD - walk &nbsp; MOUSE - look &nbsp; SPACE - jump &nbsp; SHIFT - run<br>LEFT BUTTON - dig &nbsp; RIGHT BUTTON - build &nbsp; 1-9 or WHEEL - choose &nbsp; Q - throw away (hold: all) &nbsp; ESC - pause</p>
 </div>
 <script>
 'use strict';
@@ -687,9 +687,9 @@ function skyAt(x,y,z){
 // Torches: world index -> [x,y,z]. The light only looks at the distance, so a little of it goes through walls. That is cheap.
 const torches=new Map(),TORCH_R=CRAFT.torch;
 function torchLight(x,y,z,list){             // 0 to 63
-  let m=0;
-  for(const t of list||torches.values()){const dx=t[0]-x,dy=t[1]-y,dz=t[2]-z,q=dx*dx+dy*dy+dz*dz;if(q<TORCH_R*TORCH_R)m=Math.max(m,1-Math.sqrt(q)/TORCH_R);}
-  return m*63|0;
+  let m=TORCH_R*TORCH_R;
+  for(const t of list||torches.values()){const dx=t[0]-x,dy=t[1]-y,dz=t[2]-z,q=dx*dx+dy*dy+dz*dz;if(q<m)m=q;}
+  return (1-Math.sqrt(m)/TORCH_R)*63|0;
 }
 const torchNear=(x,y,z,r=CRAFT.safe)=>{for(const t of torches.values())if(Math.hypot(t[0]+.5-x,t[1]+.5-y,t[2]+.5-z)<r)return true;return false;};
 function findTorches(){
@@ -709,8 +709,10 @@ function meshChunk(c){
   }
   const near=fewLights([...torches.values()].filter(t=>t[0]>bx-TORCH_R-1&&t[0]<bx+CS+TORCH_R&&t[2]>bz-TORCH_R-1&&t[2]<bz+CS+TORCH_R));
   c.gear=[];
+  let litLo=999,litHi=-1;                    // no light gets below or above these, so the caves far down need no search
+  for(const t of near){litLo=Math.min(litLo,t[1]-TORCH_R);litHi=Math.max(litHi,t[1]+TORCH_R);}
   for(let lz=0;lz<CS;lz++)for(let lx=0;lx<CS;lx++){
-    const x=bx+lx,z=bz+lz,base=(z*WX+x)*WY;
+    const x=bx+lx,z=bz+lz,base=(z*WX+x)*WY,mine=near.filter(t=>(t[0]-x)**2+(t[2]-z)**2<(TORCH_R+1)**2);
     for(let y=0;y<WY;y++){
       const b=world[base+y];if(!b)continue;
       if(isGear(b)){c.gear.push([x,y,z]);continue;}
@@ -721,7 +723,7 @@ function meshChunk(c){
         const si=(az-bz+1)*18+ax-bx+1,sk=ay>skyHi[si]?255:ay<=skyLo[si]?DARK:skyAt(ax,ay,az),k=!kind&&sk===DARK?3:kind;
         if(ml[k]+48>mb[k].length){const nb=new Uint8Array(mb[k].length*2);nb.set(mb[k]);mb[k]=nb;}
         const a=mb[k],C=F[4],t=f===2?tl[0]:f===3?tl[2]:tl[1];
-        const tq=tb?63:Math.max(SHINE[b]||0,near.length?torchLight(ax,ay,az,near):0);
+        const tq=tb?63:Math.max(SHINE[b]||0,mine.length&&ay>litLo&&ay<litHi?torchLight(ax,ay,az,mine):0);
         let o=ml[k];
         for(let i=0;i<6;i++){
           const v=ORDER[i],q=v*3;
@@ -758,10 +760,11 @@ function meshAround(x,z,r=3){                // skyAt looks 2 columns away and f
 function setBlock(x,y,z,b){
   if(x<0||z<0||x>=WX||z>=WZ||y<1||y>=WY)return false;
   const i=(z*WX+x)*WY+y;
-  const lamp=isLight(b)||isLight(world[i]);
+  const lamp=isLight(b)||isLight(world[i]),thin=isGear(b)&&isGear(world[i]);
   if(isLight(b))torches.set(i,[x,y,z]);else torches.delete(i);
   machNote(i,b);
-  note(i);world[i]=b;changes.set(i,b);colTop(x,z);meshAround(x,z,lamp?TORCH_R+1:3);
+  note(i);world[i]=b;changes.set(i,b);colTop(x,z);
+  if(thin)gearDirty.add(chunkOf(i));else meshAround(x,z,lamp?TORCH_R+1:3);   // a lever that turns changes no full block
   return true;
 }
 // the first block the ray meets (water does not count), with the side it came in through; null = nothing in reach
@@ -2132,7 +2135,7 @@ function drawBag(){
 function drawSide(){
   const g=$('sideG');
   if(mode==='build'){
-    $('sideT').textContent='ALL BLOCKS AND TOOLS';g.className='grid';
+    groupJump(g);g.className='grid';
     const top=g.scrollTop;g.replaceChildren(...blockList());g.scrollTop=top;
   }else drawRecipes();
 }
@@ -2793,7 +2796,7 @@ hooks.update.push(dt=>{
   if(W.mach!=='bag'||(machT-=dt)>0)return;
   machT=3;
   const is=s=>s&&s.id===MACHINE;
-  if(![held,...inv,...[...chests.values()].flat(),...lostBags.flatMap(b=>b.items.map(e=>e[1]))].some(is)&&!W.owed.some(e=>e[0]===MACHINE))W.owed.push([MACHINE,1]);
+  if(![held,...inv,...[...chests.values()].flat(),...lostBags.flatMap(b=>b.items.map(e=>e[1])),...thrown.map(t=>t.s)].some(is)&&!W.owed.some(e=>e[0]===MACHINE))W.owed.push([MACHINE,1]);
 });
 function nearestUnknown(p){                  // the deep halls are hard, so they come last
   let best=-1,bd=1e9;
@@ -3735,9 +3738,10 @@ document.head.insertAdjacentHTML('beforeend',`<style>
 #bag.list #bagN{order:2}
 #bag.list #side,.touch #bag.list #side{width:min(738px,calc(100vw - 80px))}
 #bag.list #side .grid{grid-template-columns:repeat(auto-fill,54px)}
-#bag.list #sideG.grid{max-height:calc(100vh - 230px)}
+#bag.list #sideG.grid{max-height:calc(100vh - 250px)}
 .touch #bag.list #side .grid{grid-template-columns:repeat(auto-fill,var(--s))}
 .touch #bag.list #sideG.grid{max-height:calc(var(--h,100vh) - 118px - var(--s))}
+@media(min-height:500px){.touch #bag.list #sideG.grid{max-height:calc(var(--h,100vh) - 164px - var(--s))}}   /* the group buttons need two lines */
 </style>`);
 hooks.key.push(c=>{
   if(mode!=='build'||!playing)return;
@@ -3745,9 +3749,20 @@ hooks.key.push(c=>{
     if(clock-spaceT<BUILD.double)toggleFly();
     else spaceT=clock;
   }
-  if(c==='KeyQ'){pickBlock();return true;}
+  if(c==='KeyR'&&!tool){pickBlock();return true;}   // the box tool has its own R
 });
 cv.addEventListener('mousedown',e=>{if(e.button===1){e.preventDefault();if(playing&&mode==='build')pickBlock();}});   // preventDefault: no scroll sign
+// The list is long, so its title is a row of buttons that go to a group.
+function groupJump(g){
+  if($('gJump'))return;
+  const d=document.createElement('div');d.id='gJump';
+  d.append(...GROUPS.map(([n])=>{
+    const b=document.createElement('button');b.textContent=n.split(' ')[0];
+    b.onclick=()=>{const p=[...g.querySelectorAll('p')].find(p=>p.textContent===n);if(p)g.scrollTop+=p.getBoundingClientRect().top-g.getBoundingClientRect().top;};
+    return b;
+  }));
+  $('sideT').replaceChildren(d);
+}
 // --- undo: in the building mode every change is written down ---
 const undo=[];                               // an action = [world index, old block, world index, old block, ...]
 let undoNew=true,undoing=false;              // one press of a button is one action, also when it stays down
@@ -3796,8 +3811,8 @@ function editDone(){
 hooks.update.push(()=>{
   if(!mouseL&&!mouseR)undoNew=true;
   if(!dirty.size)return;
-  const t=performance.now(),d=c=>Math.hypot(c.cx*CS+8-P.x,c.cz*CS+8-P.z);
-  for(const c of [...dirty].sort((a,b)=>d(a)-d(b))){remesh(c);dirty.delete(c);if(performance.now()-t>BUILD.meshMs)break;}
+  const t=performance.now(),d=c=>Math.hypot(c.cx*CS+8-P.x,c.cz*CS+8-P.z);let k=0;
+  for(const c of [...dirty].sort((a,b)=>d(a)-d(b))){remesh(c);dirty.delete(c);if((performance.now()-t)*(1+1/++k)>BUILD.meshMs)break;}   // the next one takes about as long
 });
 // A wall of lamps has hundreds of lights near one chunk. Then one of each 4 x 4 x 4 is enough.
 function fewLights(a){
@@ -3944,7 +3959,7 @@ hooks.hud.push(()=>{
       n?'BOX '+boxText(n)+'\nR - fill   T - walls   X - clear\nV - copy   WHEEL - height\nB - close':
       tool==='box'?'BOX TOOL: mark '+(boxA?'the other':'a')+' corner\nLEFT BUTTON - this block\nRIGHT BUTTON - the place next to it\nB - close':
       tool==='paste'?'COPY '+boxText([clip.w,clip.h,clip.d])+'\nRIGHT BUTTON - put it here\nR - turn   B - close':
-      [['KeyE','E - all blocks'],['KeyQ','Q - take the block you look at'],['KeyB','B - box tool'],['KeyZ','Z - undo']].filter(k=>!keysUsed.has(k[0])).map(k=>k[1]).concat(clip?['V - paste']:[]).join('\n');
+      [['KeyE','E - all blocks'],['KeyR','R - take the block you look at'],['KeyQ','Q - throw it away'],['KeyB','B - box tool'],['KeyZ','Z - undo']].filter(k=>!keysUsed.has(k[0])).map(k=>k[1]).concat(clip?['V - paste']:[]).join('\n');
   }
   if(t===toolShown)return;
   toolShown=t;$('bTool').textContent=t;$('bTool').style.display=t?'':'none';
@@ -4058,6 +4073,12 @@ hooks.update.push(dt=>{
 });
 document.body.insertAdjacentHTML('beforeend',`<style>
 #bag #sideG.grid{grid-template-columns:repeat(auto-fill,54px);max-height:430px;overflow-y:auto;color-scheme:dark}   /* all blocks, also in a narrow window */
+#gJump{display:flex;flex-wrap:wrap;gap:4px}
+#gJump button{padding:5px 8px;font:bold 13px "Courier New",monospace;color:#c8d4ec;background:#1d2438;border:2px solid #3a4462;cursor:pointer}
+#gJump button:hover{color:#ffd94a;border-color:#ffd94a}
+.touch #gJump{padding-right:34px}
+.touch #gJump button{padding:9px 8px}
+@media(max-height:500px){.touch #gJump{gap:3px;padding-right:26px}.touch #gJump button{padding:9px 3px;font-size:11px;flex:1}}
 #sideG.grid p{grid-column:1/-1;margin:4px 0 0;font-size:13px;color:#c8d4ec}
 #gal{position:absolute;inset:0;z-index:5;background:rgba(8,12,24,.6);display:none;overflow:auto}
 #gal .win{margin:auto;background:#27304a;border:4px solid #fff;padding:14px 20px;box-shadow:6px 6px 0 rgba(0,0,0,.6);max-width:1080px}
@@ -4110,7 +4131,7 @@ hooks.hud.push(()=>{
 hooks.reset.push(()=>{CH.t=.3;CH.left=[];});
 hooks.reset.push(()=>{setTool('');clip=null;undo.length=0;undoNew=true;dirty.clear();area=null;});
 hooks.update.push(()=>{if(fly&&P.ground&&keys.KeyC)fly=false;});   // C down to the ground = landing
-saveParts.build={get:()=>({keys:[...keysUsed].filter(k=>/Key[EQBZ]/.test(k)),fly,done:CH.done,houses:CH.houses,pin:CH.pin}),set(v){
+saveParts.build={get:()=>({keys:[...keysUsed].filter(k=>/Key[EQRBZ]/.test(k)),fly,done:CH.done,houses:CH.houses,pin:CH.pin}),set(v){
   v=v||{};keysUsed.clear();for(const k of v.keys||[])keysUsed.add(k);fly=mode==='build'&&!!v.fly;spaceT=-9;CH.done=v.done||{};CH.houses=v.houses||[];CH.pin=v.pin||'';
 }};
 // --- the new blocks: how to put them down, dig them and make them (both modes) ---
@@ -4179,7 +4200,7 @@ for(let id=HALF;id<STAIRS+12;id++){          // pictures for the bar: the real s
   HALF_OF.forEach((b,i)=>addRecipes([[HALF+i,6,[b,3],WORKBENCH],[STAIRS+4*i,4,[b,6],WORKBENCH]]));
 }
 hooks.reset.push(()=>{if(mode==='build'&&!fly)say('Press SPACE two times to fly',6);});
-$('help').innerHTML+='<br>BUILDING WORLD: SPACE SPACE - fly &nbsp; Q - take the block you look at<br>B - box tool: fill, walls, clear, copy &nbsp; Z - undo &nbsp; J - challenges';
+$('help').innerHTML+='<br>BUILDING WORLD: SPACE SPACE - fly &nbsp; R - take the block you look at<br>B - box tool: fill, walls, clear, copy &nbsp; Z - undo &nbsp; J - challenges';
 
 // ---------- lands: the big world (gen 2) ----------
 const LAND={size:512,high:96,main:205,isles:4};   // main: the big island and its beaches end about here, the small islands are behind it
@@ -5290,6 +5311,21 @@ setTouch(phone);
 const WORLDS={most:8,name:22,pic:[160,96],low:'There is little room left for saving. Delete a world, or save it to a file first.'};
 menu.insertAdjacentHTML('beforeend',`<style>
 #menu.list>*:not(#worlds){display:none!important}
+#menu{box-sizing:border-box;overflow:auto;padding:8px;justify-content:safe center}
+@media(max-width:1000px),(max-height:820px){   /* a small window: the buttons side by side, smaller letters */
+#menu{flex-flow:row wrap;align-content:safe center;gap:10px 12px}
+#menu h1,#menu p{flex:0 0 100%}
+#menu h1{font-size:48px}
+#menu p{font-size:14px;line-height:1.6}
+#menu #play{margin:0 calc(50% - 130px);width:260px;padding:8px 0}
+}
+@media(max-height:480px){
+body:not(.touch) #menu{gap:6px 10px}
+body:not(.touch) #menu h1{font-size:28px;letter-spacing:5px;text-shadow:3px 3px 0 #7a4a12}
+body:not(.touch) #menu p{font-size:12px;line-height:1.35}
+body:not(.touch) #menu #play{font-size:20px;padding:4px 0}
+body:not(.touch) #menu button.small{font-size:13px;padding:6px 12px;border-width:3px}
+}
 #worlds{position:absolute;inset:0;box-sizing:border-box;display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px;background:rgba(8,12,24,.45)}
 .list #worlds{display:flex}
 #worlds h2{margin:0;font-size:44px;letter-spacing:6px;color:#ffd94a;text-shadow:3px 3px 0 #7a4a12}
@@ -5610,7 +5646,7 @@ const MACH={                              // distances in blocks, speeds in bloc
   fuse:3,chain:[.1,.4],                      // time to run away, how fast the next blast block follows
   blast:3.3,hurt:5.5,dmg:13,mobDmg:24,loot:.3,ms:3,   // size of the hole, how far and how much it hurts, part of the plain blocks one gets, ms per frame for a chain
   flat:10,up:7,down:17,curve:.75,push:1.4,pull:9,brake:16,carts:60,   // cart: speeds, how much faster with W, how fast it starts and stops
-  lay:18,far:20,wire:40,                     // longest line of rails in one go, how far one can tap, longest wire in one go
+  lay:30,far:20,wire:40,                     // longest line of rails in one go, how far one can tap, longest wire in one go
   near:4,button:3,plate:.5,                  // how far a switch works without wire, how long a button and a plate stay down
   jump:[24,31,38],bounce:.45,                // launcher: speed with 1, 2, 3 on top of each other. Soft block: how much of the fall comes back
 };
@@ -5966,7 +6002,12 @@ function useRail(){
   if(st){layRails([g],false,true);useOne(cur);run('placed',...g,STATION);say('Station: carts stop here',2);return;}
   const w=!keys.KeyC&&railTip&&railOpen(...railTip)?railWay(railTip,g):null;
   if(w){if(!buyRails(w.length-1))return;layRails(w,true);}
-  else{if(!buyRails(1))return;layRails([g],false);}
+  else{
+    if(!buyRails(1))return;
+    const t=!keys.KeyC&&railTip&&railOpen(...railTip)&&railTip;
+    if(t)say(Math.abs(t[0]-g[0])+Math.abs(t[2]-g[2])>MACH.lay?'New line: the last rail is more than '+MACH.lay+' blocks away':'New line: no free way from the last rail',3);
+    layRails([g],false);
+  }
   railTip=railOpen(...g)?g:null;
   if(!railTip)say('Joined!',1.5);
   run('placed',...g,RAIL);
@@ -6255,7 +6296,7 @@ function useWire(h){
 }
 
 // --- launcher and soft block ---
-let launchT=0;const pads=[];                 // pads: the plates that fly up, only a picture
+let launchT=0,padWait=-1;const pads=[];                 // pads: the plates that fly up, only a picture
 function launch(x,y,z){                      // throws up all that stands on it
   let n=0;while(n<2&&get(x,y-1-n,z)===LAUNCH)n++;
   const v=MACH.jump[n],on=(m,w)=>Math.abs(m.x-x-.5)<.5+w&&Math.abs(m.z-z-.5)<.5+w&&m.y>y+.9&&m.y<y+1.7;
@@ -6273,6 +6314,8 @@ hooks.update.unshift(dt=>{                   // before the fall is counted
   if(soft&&fallV<-9){P.vy=Math.min(13,-fallV*MACH.bounce);P.ground=false;airT=9;tone(420,140,.2,.2,0,'sine');noise(.15,500,.15);addBits(P.x,P.y+.1,P.z,8,[.9,.55,.78],3);}
   const p=launchT<=0&&!keys.KeyC&&underFeet(LAUNCH),i=p&&cellOf(...p);
   if(p&&(!power.has(i)||power.get(i)>0))launch(...p);          // joined to a switch it waits for the switch
+  else if(p&&padWait!==i)say('This launcher waits for its switch',3);
+  if(launchT<=0)padWait=p?i:-1;
 });
 hooks.update.push(dt=>{
   for(let i=pads.length-1;i>=0;i--)if((pads[i].t+=dt)>.35)pads.splice(i,1);
@@ -7006,6 +7049,86 @@ GOALS.splice(GOALS.findIndex(g=>g.id==='farm')+1,0,{id:'pet',t:'Win over a Hopli
 GOALS.splice(GOALS.findIndex(g=>g.id==='parts'),0,
   {id:'folk',t:'Talk to a Wickling',tip:'Candle folk live in the villages. Follow the ? on the compass',need:1,at:()=>W.stat.talk||0,wait:()=>!places.some((p,i)=>p.kind==='village'&&(W.known.includes(i)||isFound(i))),gift:[[COAL,10]],gen:2,survival:true},
   {id:'help',t:'Help the Wicklings 3 times',tip:'Look for a ! over a head. Bring what they ask for',need:3,at:()=>W.stat.helped||0,wait:()=>!W.stat.talk,gift:[[107,2],[LANTERN,8]],gen:2,survival:true});
+
+// ---------- things thrown away (Q) ----------
+const THROW={speed:6,up:2.5,reach:1.5,leave:2.3,hold:.5,most:80,buildTime:30};
+let thrown=[];                               // {s: the slot, x,y,z, vx,vy,vz, t: age, out: the player has left it once, so it may come back}
+let qT=-1;                                   // how long Q is held, -1 = it is up
+function throwHeld(all){
+  const s=inv[cur];if(!s)return;
+  if(thrown.length>=THROW.most){say('Too much lies around. Pick something up first.',3);return;}
+  const n=all||mode==='build'?s.n:1,[x,y,z]=lookDir();
+  thrown.push({s:{...s,n},x:P.x,y:P.y+1.2,z:P.z,vx:x*THROW.speed+P.vx*.5,vy:y*THROW.speed+THROW.up,vz:z*THROW.speed+P.vz*.5,t:0,out:false});
+  s.n-=n;if(!s.n)inv[cur]=null;
+  digT=0;barDirty=true;noise(.09,1500,.1);
+}
+hooks.key.push(c=>{if(c==='KeyQ'&&playing){qT=0;throwHeld();return true;}});
+hooks.update.push(dt=>{
+  if(qT>=0){
+    if(!keys.KeyQ)qT=-1;
+    else if((qT+=dt)>THROW.hold){qT=-1;throwHeld(true);}
+  }
+  for(const t of thrown){
+    t.t+=dt;
+    const at=(x,y,z)=>get(Math.floor(x),Math.floor(y),Math.floor(z)),wet=at(t.x,t.y+.1,t.z)===WATER;
+    if(SOLID[at(t.x,t.y+.05,t.z)]&&!isCut(at(t.x,t.y+.05,t.z))){t.y+=3*dt;t.vx=t.vy=t.vz=0;}   // a block was put into it: come up
+    else{
+      t.vy=wet?t.vy+(1.2-t.vy)*Math.min(1,dt*4):Math.max(-18,t.vy-18*dt);
+      let q=t.x+t.vx*dt;if(q>1&&q<WX-1&&!SOLID[at(q,t.y+.1,t.z)])t.x=q;else t.vx=0;
+      q=t.z+t.vz*dt;if(q>1&&q<WZ-1&&!SOLID[at(t.x,t.y+.1,q)])t.z=q;else t.vz=0;
+      q=t.y+t.vy*dt;
+      const b=at(t.x,q,t.z),top=Math.floor(q)+(isLow(b)?.5:1);
+      if(SOLID[b]&&q<top&&t.vy<=0){t.y=top;t.vy=0;t.vx*=Math.max(0,1-9*dt);t.vz*=Math.max(0,1-9*dt);}
+      else if(SOLID[b]&&t.vy>0)t.vy=0;
+      else t.y=Math.max(.1,q);
+      if(wet){t.vx*=Math.max(0,1-3*dt);t.vz*=Math.max(0,1-3*dt);}
+    }
+    const d=Math.hypot(t.x-P.x,t.y-P.y-.5,t.z-P.z);
+    if(d>THROW.leave)t.out=true;
+    if(t.out&&d<THROW.reach&&(mode!=='build'||t.t>1)){
+      const n=t.s.n;
+      if(putInto(inv,t.s,0,mode==='build'?9:36))popSound();
+      if(t.s.n!==n)barDirty=true;
+    }
+  }
+  thrown=thrown.filter(t=>t.s.n>0&&(mode!=='build'||t.t<THROW.buildTime));   // building mode has enough of everything
+});
+// The picture of the thing as small boxes, one for each run of the same colour in a row
+const thrownPics={};
+function thrownPic(id){
+  if(thrownPics[id])return thrownPics[id];
+  const g=iconOf(id).getContext('2d'),d=g.getImageData(0,0,TS,TS).data,out=[],k=TS/8;
+  for(let y=0;y<8;y++)for(let x=0,run=null;x<8;x++){
+    const i=(((y+.5)*k|0)*TS+((x+.5)*k|0))*4,c=[d[i]/255,d[i+1]/255,d[i+2]/255];
+    if(d[i+3]<90){run=null;continue;}
+    if(run&&Math.abs(run.c[0]-c[0])+Math.abs(run.c[1]-c[1])+Math.abs(run.c[2]-c[2])<.18)run.n++;
+    else out.push(run={x,y:7-y,n:1,c});
+  }
+  return thrownPics[id]=out;
+}
+hooks.draw.push(()=>{
+  for(const t of thrown){
+    const d=Math.hypot(t.x-P.x,t.z-P.z);if(d>48)continue;
+    const a=clock*1.4+t.x,y=t.y+.12+Math.sin(clock*2.5+t.x)*.05,id=t.s.id;
+    if(isBlock(id)&&!BL[id].kind&&!SHAPE[id]){
+      const c=b=>{const p=tiles[BL[id].t[b]],m=[0,0,0];for(let i=0;i<p.length;i+=68)for(let j=0;j<3;j++)m[j]+=p[i+j]/255;return m.map(v=>v/Math.ceil(p.length/68));};
+      const q=t.c||(t.c=[c(0),c(1)]);
+      drawBox(t.x,y,t.z,.3,.22,.3,a,q[1]);drawBox(t.x,y+.22,t.z,.3,.08,.3,a,q[0]);
+      continue;
+    }
+    const s=.056,cs=Math.cos(a),sn=Math.sin(a);
+    for(const r of thrownPic(id)){const u=(r.x+r.n/2-4)*s;drawBox(t.x+u*cs,y+r.y*s,t.z+u*sn,r.n*s,s,s,a,r.c);if(d>16&&r.y>3)break;}
+  }
+});
+saveParts.thrown={
+  get:()=>mode==='build'?undefined:thrown.map(t=>[t.s,+t.x.toFixed(2),+t.y.toFixed(2),+t.z.toFixed(2)]),
+  set(v){qT=-1;thrown=(Array.isArray(v)?v:[]).filter(e=>e&&e[0]&&(isBlock(e[0].id)||ITEMS[e[0].id])).map(e=>({s:{...e[0]},x:e[1],y:e[2],z:e[3],vx:0,vy:0,vz:0,t:9,out:true}));}
+};
+document.head.insertAdjacentHTML('beforeend','<style>#tDrop{right:108px;bottom:132px;width:64px;height:42px;font-size:14px}</style>');
+$('tEat').insertAdjacentHTML('afterend','<div id="tDrop" class="tb">DROP</div>');
+$('tDrop').addEventListener('pointerdown',()=>{sendKey('keydown','KeyQ');});
+for(const e of ['pointerup','pointercancel','pointerleave'])$('tDrop').addEventListener(e,()=>{if(keys.KeyQ)sendKey('keyup','KeyQ');});
+hooks.hud.push(()=>{if(touchOn)$('tDrop').style.display=inv[cur]?'':'none';});
 
 // ---------- start ----------
 let last=performance.now();

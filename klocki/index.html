@@ -4388,7 +4388,17 @@ function setPlaying(on){
   $('hud').style.display=on||uiEl?'block':'none';
   if(!on&&ready)menuText(saveBad?'Paused. The world could not be saved!':'Paused. Your world is saved.');
 }
-function grab(){if(touchOn){touchPlay();return;}const p=cv.requestPointerLock();if(p&&p.catch)p.catch(()=>setPlaying(false));}
+function grab(){if(touchOn){touchPlay();return;}lockMouse(true);}
+// Some browsers do not let a game catch the mouse, and none does it right after ESC. Then the game goes on with a free mouse:
+// moving it looks around, at the left and right edge of the window the view keeps turning. The next click tries to catch it again.
+let freeMouse=false,edge=0;
+function noCatch(){if(document.pointerLockElement===cv||uiEl||freeMouse&&playing)return;freeMouse=true;edge=0;setPlaying(true);}
+function lockMouse(start){
+  if(start)freeMouse=false;
+  try{const p=cv.requestPointerLock();if(p&&p.catch)p.catch(()=>{if(start)noCatch();});}catch(e){if(start)noCatch();}
+}
+setInterval(()=>{if(playing&&freeMouse&&edge)P.yaw+=edge*.035;},16);
+document.addEventListener('mouseleave',()=>{edge=0;});
 function openUi(el){uiEl=el;el.style.display='flex';document.exitPointerLock();setPlaying(false);}
 // the game goes on at once, so a key pressed before the mouse is caught again is not lost
 function closeUi(){if(uiEl){uiEl.style.display='none';uiEl=null;setPlaying(true);grab();}}
@@ -4412,17 +4422,20 @@ $('new').onclick=()=>{
 };
 cv.addEventListener('mousedown',e=>{
   if(!playing)return;
+  if(freeMouse&&!touchOn)lockMouse(false);
   if(e.button===0&&!run('hit',target))mouseL=tapL=true;
   if(e.button===2){mouseR=tapR=true;useT=0;}
 });
 addEventListener('mouseup',e=>{if(e.button===0)mouseL=false;if(e.button===2)mouseR=false;});
 addEventListener('wheel',e=>{if(playing)choose(cur+(e.deltaY>0?1:-1));},{passive:true});
-document.addEventListener('pointerlockchange',()=>{const on=document.pointerLockElement===cv;if(!on||!playing)setPlaying(on);});
+document.addEventListener('pointerlockchange',()=>{const on=document.pointerLockElement===cv;if(on)freeMouse=false;if(!on||!playing)setPlaying(on);});
 document.addEventListener('mousemove',e=>{
-  if(!playing||document.pointerLockElement!==cv)return;
+  if(!playing||touchOn||document.pointerLockElement!==cv&&!freeMouse)return;
+  edge=freeMouse?e.clientX<innerWidth*.06?-1:e.clientX>innerWidth*.94?1:0:0;
   P.yaw+=e.movementX*.0024;P.pitch=clamp(P.pitch-e.movementY*.0024,-1.55,1.55);
 });
 addEventListener('keydown',e=>{
+  if(freeMouse&&playing&&e.code==='Escape'){setPlaying(false);return;}   // a caught mouse does this by itself
   if(!e.repeat&&(playing||uiEl)&&!run('key',e.code)&&playing&&/^Digit[1-9]$/.test(e.code))choose(+e.code[5]-1);
   keys[e.code]=true;if(playing&&(e.code==='Space'||e.code.startsWith('Arrow')))e.preventDefault();});
 addEventListener('keyup',e=>{keys[e.code]=false;});
